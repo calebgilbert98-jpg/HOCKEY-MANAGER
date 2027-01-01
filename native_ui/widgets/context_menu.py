@@ -371,36 +371,12 @@ class EntityContextMenu(QMenu):
         The player is added through the screen's own _block_add helper --
         the exact code path the screen's 'Add Players' dialog uses
         (pid-deduped, pool-validated) -- so the screen opens with the
-        player already on the block. The verify-and-repair below covers
-        a latent bug in that helper: `block = getattr(...) or []`
-        rebinds to a throwaway list when the block starts empty, so the
-        add is silently dropped. Not our file to fix; flagged for the
-        owning team. Navigation always happens regardless.
+        player already on the block. Navigation always happens regardless.
         """
         try:
             from ..screens.trade_block import _block_add, _pid, _user_team
             pid = _pid(player)
             _block_add(game, [pid])
-            block = getattr(game, "trade_block", None)
-            if not isinstance(block, list):
-                try:
-                    game.trade_block = block = []
-                except Exception:
-                    block = []
-            if all(_pid(p) != pid for p in block):
-                # Repair for _block_add's empty-block rebind bug
-                # (flagged for the owning team): pool-validated,
-                # pid-deduped append so the add actually lands.
-                pool = []
-                for lst in ("roster", "ahl_roster", "prospects"):
-                    try:
-                        pool.extend(list(getattr(
-                            _user_team(game), lst, None) or []))
-                    except Exception:
-                        pass
-                target = next((p for p in pool if _pid(p) == pid), None)
-                if target is not None:
-                    block.append(target)
         except Exception as e:
             print(f"[ctx] trade block add failed: {e}")
         main_window.show_screen("trade_block")

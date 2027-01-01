@@ -321,7 +321,7 @@ def estimate_completion_days(app, player, scout):
         viewing_chance = 0.25 * efficiency
         if viewing_chance <= 0:
             return None
-        skill_bonus = int((jpa + jpp) // 10)
+        skill_bonus = int((jpa + jpp) // 50)  # as ScoutingReport.update_report
         viewings = 0
         reports = reports_of(app)
         report = reports.get(getattr(player, "id", None))

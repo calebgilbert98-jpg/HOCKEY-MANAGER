@@ -119,6 +119,7 @@ GOALIE_ATTRS = [
     "adaptability",
     "skating", "speed", "agility", "balance", "strength", "stamina",
     "endurance", "durability", "injury_proneness", "aggressiveness",
+    "acceleration",
 ]
 
 # Display labels for the tab (card-list labels from modern_profile, plus

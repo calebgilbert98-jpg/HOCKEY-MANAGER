@@ -719,8 +719,8 @@ class PlayoffBracket:
     
     def _is_eastern_team(self, team: Team) -> bool:
         """Determine if team is in Eastern Conference"""
-        eastern_divisions = ['Atlantic', 'Metropolitan']
-        return hasattr(team, 'division') and team.division in eastern_divisions
+        # Same rule as qualification, so custom conferences stay whole.
+        return self._conference_of(team) == 'Eastern'
     
     def _create_conference_first_round(self, schedule_games=True,
                                        start_date=None):

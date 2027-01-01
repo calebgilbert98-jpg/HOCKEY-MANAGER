@@ -151,6 +151,15 @@ def _bought_out(player, team, current_date=None):
         player, getattr(team, "team_name", ""), current_date)
 
 
+def _need_position(player):
+    """The position a club shops for. Needs say "D"; real defencemen are
+    LEFT_DEFENSE or RIGHT_DEFENSE, so both count as D."""
+    pos = getattr(player, "primary_position", None)
+    if pos in (PlayerPosition.LEFT_DEFENSE, PlayerPosition.RIGHT_DEFENSE):
+        return PlayerPosition.DEFENSE
+    return pos
+
+
 def _losing_streak(team, league) -> int:
     """Straight losses right now, from the results on file (0 if winning)."""
     import trade_storylines as _tsl
@@ -462,7 +471,7 @@ class AITeamManager:
         
         balance_score = 0
         for pos, ideal_count in ideal_ratios.items():
-            actual_count = sum(1 for p in roster if p.primary_position == pos)
+            actual_count = sum(1 for p in roster if _need_position(p) == pos)
             ratio = min(actual_count / ideal_count, ideal_count / max(actual_count, 1))
             balance_score += ratio
         
@@ -477,7 +486,7 @@ class AITeamManager:
         position_quality = {}
         
         for player in team.roster:
-            pos = player.primary_position
+            pos = _need_position(player)
             position_counts[pos] = position_counts.get(pos, 0) + 1
             
             if pos not in position_quality:
@@ -1700,7 +1709,7 @@ class AITeamManager:
                 _is_impact = _tix(_tt(ovr)) <= 2
                 _needs = strategy.position_needs or []
                 _missing = (bool(_needs)
-                            and player.primary_position == _needs[0]
+                            and _need_position(player) == _needs[0]
                             and _is_impact)
             except Exception:
                 _missing = False
@@ -1845,7 +1854,7 @@ class AITeamManager:
         # calls (~50ms each). Was scanning all 1000+ FAs per team (14s).
         _prefiltered = [
             fa for fa in free_agents
-            if fa.primary_position in strategy.position_needs
+            if _need_position(fa) in strategy.position_needs
             and not (strategy.prefer_youth and fa.age > strategy.max_roster_age)
             and not (strategy.prefer_experience and fa.age < strategy.min_roster_age)
         ]
@@ -2458,7 +2467,7 @@ class AITeamManager:
                 elif _tidx == 3 and age >= 20:
                     deserve = min(1.0, deserve + 0.10)
                 # Fills a positional hole on the big club.
-                if p.primary_position in strategy.position_needs \
+                if _need_position(p) in strategy.position_needs \
                         and p.overall_rating() >= 68:
                     deserve = min(1.0, deserve + 0.15)
 
@@ -2576,7 +2585,7 @@ class AITeamManager:
                 return False
             strategy = self.team_strategies.get(team.team_name)
             if strategy is None or \
-                    getattr(p, "primary_position", None) not in \
+                    _need_position(p) not in \
                     (strategy.position_needs or []):
                 return False
             # Terms: 6-year external max (new CBA). The offer itself may be
@@ -3242,7 +3251,7 @@ class AITeamManager:
         # fall back to fewest-signings (biggest asks first).
         def _need_hit(p):
             try:
-                return getattr(p, "primary_position", None) in needs
+                return _need_position(p) in needs
             except Exception:
                 return False
         try:
@@ -4556,7 +4565,7 @@ class AITeamManager:
         ovr = overall if overall is not None else player.overall_rating()
 
         # Position need bonus
-        if player.primary_position in strategy.position_needs:
+        if _need_position(player) in strategy.position_needs:
             priority += 0.4
 
         # Overall rating bonus

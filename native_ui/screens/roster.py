@@ -1793,6 +1793,24 @@ class RosterScreen(BaseScreen):
         except Exception:
             _gc = None
         moved, errors = 0, []
+        _gm_live = getattr(self.game, "game_manager", None) or self.game
+        if getattr(_gm_live, "mp_client", None) is not None \
+                and getattr(_gm_live, "mp_host", None) is None:
+            # Multiplayer client: the host owns the roster and checks the
+            # rules. A move made only here would vanish at the next sync.
+            action = {("ahl", "nhl"): "call_up",
+                      ("nhl", "ahl"): "send_to_minors",
+                      ("nhl", "prospects"): "return_to_junior",
+                      ("ahl", "prospects"): "return_to_junior",
+                      }.get((frm, to))
+            if action is None:
+                return 0, ["In multiplayer the host signs prospects to "
+                           "the club; this move isn't sent yet."]
+            for player in wanted:
+                if self._mp_route(action, {
+                        "player_id": str(getattr(player, "id", ""))}):
+                    moved += 1
+            return moved, errors
         is_promotion = frm == "prospects" and to in ("nhl", "ahl")
         is_recall = frm == "ahl" and to == "nhl"
         is_demotion = frm == "nhl" and to == "ahl"
@@ -1918,6 +1936,13 @@ class RosterScreen(BaseScreen):
                 except Exception:
                     pass
             # --- Execute via the Team APIs (never raw list surgery) ---
+            if is_recall:
+                import roster_limits as _rl_cap
+                if not _rl_cap._recall_fits_cap(team, player):
+                    player.playing_where = "AHL"
+                    errors.append(
+                        f"{name}: not enough cap space to recall him")
+                    continue
             try:
                 team.remove_player(player)
                 team.add_player(player, roster_type)

@@ -904,7 +904,9 @@ def store_mandate(team: Any, fields: Dict[str, Any],
         fields = dict(fields or {})
         season = fields.get("season")
         try:
-            season = int(season) if season is not None else _calendar_year()
+            # The meeting screen sends the label "2026-27".
+            season = (int(str(season).split("-")[0])
+                      if season is not None else _calendar_year())
         except (TypeError, ValueError):
             season = _calendar_year()
         expectation = normalize_expectation(fields.get("expectation")) or "playoffs"

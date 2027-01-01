@@ -505,7 +505,9 @@ def observe_team_season(hist: Dict[str, Any], team: Any,
         "goal_differential": gf - ga,
     }
     # A team that has not played cannot hold the fewest-GA record.
-    if _num(getattr(team, "games_played", 0)) <= 0:
+    # Nor can one that is partway through: few goals against after ten
+    # games is not a season record.
+    if _num(getattr(team, "games_played", 0)) < 80:
         values.pop("goals_against_fewest", None)
         values.pop("goal_differential", None)
     for cat, value in values.items():

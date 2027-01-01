@@ -3,6 +3,21 @@
 All notable changes to Puck Dynasty are documented here. Dates are in
 America/Halifax time.
 
+## [0.26.113] - 2027-01-01
+- Injuries: a player who returns from a three-year LTIR absence starts short of conditioning and recovers; he used to lose skating, shooting and passing for good. One who retires instead stays on LTIR until the summer, then leaves the league. Game injuries only hit players who dressed.
+- AI clubs count LD and RD as defencemen. They always believed they needed a D, and their free-agent search never matched one.
+- Tactics: system fit reads real attributes for decisions, puck handling and nerve (three misspelled names always counted as 50), and goalies no longer count as skaters. Opponents get back the familiarity they give up for a one-night adjustment.
+- PP2 hot-hand swaps leave the even-strength lines alone. Playoff overtime keeps its power plays in ice-time credit. A coach's scratch is never covered by a goalie.
+- Position training: one session per player per game day. Only non-contenders sell rentals in the rumours. Stripping and handing back a captaincy has a 30-day cooldown.
+- Playoffs: series scores are kept per team, not per home and away side; the series page shows them. Custom conferences stay together when rounds reseed. The Conn Smythe winner is saved.
+- Records: partial seasons no longer set team records; NY Rangers and NY Islanders get their real history; season and career landmarks read the stats the game keeps.
+- Multiplayer: the fantasy draft waits for clubs run by friends (the host enters their pick or uses Auto-pick). On a client, trades with AI clubs, waivers, AHL moves and the trade block go to the host; sim-to-date is off.
+- Fog: AHL pages, camp and people rows show scouted ratings for other clubs' players.
+- Screens: daily results show last night's games; division rank, assist pairs, season reviews, Record Chase and injury return dates are right; a sealed season meeting stays sealed; changing one setting keeps interface size and colour vision.
+- Scouts are judged on graded tips only. A full opinion book drops its oldest entry. Asking a staff member twice on the same day for the same money gives the same answer.
+- Release workflow: one release at a time, only from `native-ui`, and never a version that is already published for another commit (`packaging/check_release_ref.py`).
+- Tests: `tests/test_quick_fixes_batch2.py` and `tests/test_quick_fixes_batch3.py`. Rows are from `reviews/quick-fix-queue.md`.
+
 ## [0.26.112] - 2027-01-01
 - Merged Claude C's #56 to #69, #71, #72 and #74: multiplayer AI moves stay off human clubs; client lines, captaincy, buyouts and practice reach the host; join and async-league fixes; ticket pricing, shortlist, season goals, standings tabs and playoff views, Dressing Room, trade deadline and free-agent pricing. #61's buyout test now fakes the current `execute_buyout`.
 - Trade block: "Add players" opens again (it raised on every non-empty roster).

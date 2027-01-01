@@ -349,6 +349,15 @@ def _claim_waiver(game, player):
                   f"first.")
 
 
+def _send_to_host(game, action, player):
+    """On a multiplayer client the host makes the move. True when sent."""
+    gm = _resolve_gm(game)
+    if getattr(gm, "mp_host", None) is not None:
+        return False
+    from mp_routes import _mp_route
+    return _mp_route(gm, action, {"player_id": str(getattr(player, "id", ""))})
+
+
 def _place_on_waivers(game, player):
     """Place a roster player on the wire (mirrors the bridge op:
     window gate, NMC block, 2-day wire, news). Returns (ok, message)."""
@@ -393,6 +402,8 @@ def _place_on_waivers(game, player):
                            "clause — waiver placement blocked.")
     except Exception:
         pass
+    if _send_to_host(game, "place_on_waivers", player):
+        return True, "Sent to the host."
     try:
         player.on_waivers = True
         player.waiver_days = 2
@@ -450,6 +461,8 @@ def _demote_exempt(game, player):
                            "clause — assignment blocked.")
     except Exception:
         pass
+    if _send_to_host(game, "send_to_minors", player):
+        return True, "Sent to the host."
     try:
         roster = list(getattr(team, "roster", None) or [])
         if player not in roster:

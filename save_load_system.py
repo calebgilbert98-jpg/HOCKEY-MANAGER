@@ -4608,6 +4608,8 @@ class GameSaveManager(SaveReferencesMixin):
                 'current_round': getattr(b, 'current_round', 'wild_card'),
                 'is_projection': bool(getattr(b, 'is_projection', False)),
                 'champion': getattr(champ, 'team_name', None),
+                'conn_smythe_name': str(
+                    getattr(b, 'conn_smythe_name', '') or ''),
                 'season_year': getattr(league, 'season_year', None),
                 # Series-id counter: later rounds must mint fresh ids
                 # after a restore, never reuse a completed round's.
@@ -4845,6 +4847,8 @@ class GameSaveManager(SaveReferencesMixin):
             except Exception:
                 pass
             b._series_seq = _seq
+            if data.get('conn_smythe_name'):
+                b.conn_smythe_name = str(data['conn_smythe_name'])
             for name in data.get('eastern', None) or []:
                 if name in by_name:
                     b.eastern_teams.append(by_name[name])

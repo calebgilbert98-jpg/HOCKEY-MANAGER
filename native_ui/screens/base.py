@@ -1117,6 +1117,11 @@ def set_draft_row_selected(frame, selected):
     frame.style().unpolish(frame); frame.style().polish(frame)
 
 
+def _own_players(team):
+    return [p for pool in ("roster", "ahl_roster", "prospects")
+            for p in (getattr(team, pool, None) or [])]
+
+
 def people_dict(player, team_name="", badge="", ovr_override=None,
                 team=None):
     """Player object -> fog-safe dict for draft_people_row. Retains
@@ -1147,6 +1152,14 @@ def people_dict(player, team_name="", badge="", ovr_override=None,
         except Exception:
             _logger.debug("people_dict pot_text failed",
                           exc_info=True)
+        if team is not None and player not in _own_players(team):
+            # Another club's man: the bar shows what your scouts think.
+            try:
+                from scouting_profiles import displayed_overall
+                d["overall"] = int(round(displayed_overall(player, team)))
+            except Exception:
+                _logger.exception("people_dict scouted overall failed")
+                d["overall"] = 0
     if ovr_override is not None:
         # fog: (bar_value, display_text) e.g. scout estimate range
         d["overall"], d["ovr_text"] = ovr_override

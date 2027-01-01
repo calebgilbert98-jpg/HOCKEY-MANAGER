@@ -255,6 +255,25 @@ def _team_block_list(game):
     return block
 
 
+def _is_client(game):
+    gm = getattr(game, "game_manager", None) or game
+    return (getattr(gm, "mp_client", None) is not None
+            and getattr(gm, "mp_host", None) is None)
+
+
+def _send_block(game, block):
+    """On a multiplayer client the host keeps the real block: send it."""
+    if not _is_client(game):
+        return
+    from mp_routes import _mp_route
+    _mp_route(getattr(game, "game_manager", None) or game,
+              "set_trade_block", {"player_ids": [_pid(p) for p in block]})
+
+
+_HOST_ONLY = ("In multiplayer the host's computer runs the trade market. "
+              "Your block is sent to it; offers come to your inbox.")
+
+
 def _block_add(game, pids):
     block = _team_block_list(game)
     if block is None:
@@ -273,6 +292,7 @@ def _block_add(game, pids):
                     break
             except Exception:
                 continue
+    _send_block(game, block)
 
 
 def _block_remove(game, pids):
@@ -288,6 +308,7 @@ def _block_remove(game, pids):
                     break
             except Exception:
                 continue
+    _send_block(game, block)
 
 
 def _shop(game, player):
@@ -341,6 +362,12 @@ def _simulate_offers(game):
         fn = getattr(game, "process_trade_block_offers", None)
         if not callable(fn):
             return False, "Offer simulation unavailable."
+        if _is_client(game):
+            return False, _HOST_ONLY
+        # The engine reads the manager's list; this screen edits the
+        # club's. Hand it the players you can see here.
+        gm = getattr(game, "game_manager", None) or game
+        gm.trade_block = list(_team_block_list(game) or [])
         fn()
         return True, ""
     except Exception as e:
@@ -351,6 +378,8 @@ def _generate_interest(game):
     """Generate Interest: mirror of TradeBlockWindow.generate_trade_interest
     -- sync the manual block into real trade_market listings, then run the
     genuine AI bidder computation per listing. Returns (ok, message)."""
+    if _is_client(game):
+        return False, _HOST_ONLY
     try:
         import trade_market as tm
         league = _user_league(game)
@@ -881,6 +910,12 @@ class TradeBlockScreen(BaseScreen):
         from native_ui.team_colors import colors
         colours = colors(getattr(team, "team_name", "") if team else "")
         clear_layout(self._ctx_lay)
+        # The captions sit inside the panels just thrown away, so they
+        # are made again with them.
+        for key in list(labels):
+            labels[key] = QLabel("")
+            style_text(labels[key], "muted", 12, 600)
+            labels[key].setWordWrap(True)
 
         # Row 1: expiring people | cap bars + top paid | depth bars
         row1 = QHBoxLayout(); row1.setSpacing(8)

@@ -75,7 +75,7 @@ FORECHECK_SYSTEMS: Dict[str, Dict[str, Any]] = {
         "shot_vol": 1.00, "shot_qual": 1.00, "physical": 1.00,
         "pressure": 1.05, "discipline": 1.00, "blocks": 1.00, "rush": 0.98,
         "wants": {"anticipation": 1.2, "positioning": 1.2, "work_rate": 1.2,
-                  "decisions": 1.1},
+                  "decision_making": 1.1},
     },
     "forecheck_212_swarm": {
         "name": "2-1-2 Swarm Forecheck",
@@ -111,7 +111,7 @@ NEUTRAL_ZONE_SYSTEMS: Dict[str, Dict[str, Any]] = {
         "attack": 0.98, "defense": 0.93, "pace": 0.90,
         "shot_vol": 0.97, "shot_qual": 1.00, "physical": 0.95,
         "pressure": 1.05, "discipline": 1.06, "blocks": 1.00, "rush": 0.94,
-        "wants": {"positioning": 1.3, "anticipation": 1.2, "decisions": 1.2,
+        "wants": {"positioning": 1.3, "anticipation": 1.2, "decision_making": 1.2,
                   "discipline": 1.1},
     },
     "nz_regroup": {
@@ -126,8 +126,8 @@ NEUTRAL_ZONE_SYSTEMS: Dict[str, Dict[str, Any]] = {
         "attack": 1.02, "defense": 1.00, "pace": 1.00,
         "shot_vol": 1.00, "shot_qual": 1.03, "physical": 0.95,
         "pressure": 0.95, "discipline": 1.02, "blocks": 1.00, "rush": 1.02,
-        "wants": {"passing": 1.3, "puckhandling": 1.2, "skating": 1.2,
-                  "decisions": 1.1},
+        "wants": {"passing": 1.3, "puck_handling": 1.2, "skating": 1.2,
+                  "decision_making": 1.1},
     },
     "nz_counterpress": {
         "name": "NZ Delay & Pinch (Counter-Press)",
@@ -161,7 +161,7 @@ DZONE_SYSTEMS: Dict[str, Dict[str, Any]] = {
         "attack": 1.00, "defense": 0.96, "pace": 1.00,
         "shot_vol": 1.00, "shot_qual": 0.96, "physical": 1.00,
         "pressure": 1.02, "discipline": 1.00, "blocks": 1.06, "rush": 1.00,
-        "wants": {"anticipation": 1.3, "positioning": 1.2, "decisions": 1.2,
+        "wants": {"anticipation": 1.3, "positioning": 1.2, "decision_making": 1.2,
                   "skating": 1.1},
     },
     "dz_box": {
@@ -175,7 +175,7 @@ DZONE_SYSTEMS: Dict[str, Dict[str, Any]] = {
         "attack": 0.98, "defense": 0.92, "pace": 0.95,
         "shot_vol": 0.98, "shot_qual": 0.94, "physical": 1.05,
         "pressure": 0.90, "discipline": 1.08, "blocks": 1.25, "rush": 0.95,
-        "wants": {"bravery": 1.3, "positioning": 1.2, "strength": 1.1,
+        "wants": {"determination": 1.3, "positioning": 1.2, "strength": 1.1,
                   "shot_blocking": 1.2},
     },
     "dz_slide_match": {
@@ -210,8 +210,8 @@ OZONE_SYSTEMS: Dict[str, Dict[str, Any]] = {
         "attack": 1.04, "defense": 1.00, "pace": 1.00,
         "shot_vol": 1.00, "shot_qual": 1.06, "physical": 0.95,
         "pressure": 1.00, "discipline": 1.00, "blocks": 1.00, "rush": 1.02,
-        "wants": {"passing": 1.3, "puckhandling": 1.3, "skating": 1.2,
-                  "flair": 1.2, "decisions": 1.1},
+        "wants": {"passing": 1.3, "puck_handling": 1.3, "skating": 1.2,
+                  "flair": 1.2, "decision_making": 1.1},
     },
     "oz_cycle": {
         "name": "Cycle & Point-Shot Volume",
@@ -226,8 +226,8 @@ OZONE_SYSTEMS: Dict[str, Dict[str, Any]] = {
         "attack": 1.03, "defense": 0.99, "pace": 0.95,
         "shot_vol": 0.98, "shot_qual": 1.08, "physical": 1.25,
         "pressure": 1.06, "discipline": 1.00, "blocks": 1.00, "rush": 0.90,
-        "wants": {"strength": 1.3, "work_rate": 1.2, "bravery": 1.1,
-                  "puckhandling": 1.1, "flair": 0.7},
+        "wants": {"strength": 1.3, "work_rate": 1.2, "determination": 1.1,
+                  "puck_handling": 1.1, "flair": 0.7},
     },
     "oz_flow": {
         "name": "Five-Man Flow",
@@ -241,7 +241,7 @@ OZONE_SYSTEMS: Dict[str, Dict[str, Any]] = {
         "shot_vol": 1.02, "shot_qual": 1.03, "physical": 1.00,
         "pressure": 1.00, "discipline": 1.00, "blocks": 1.00, "rush": 1.04,
         "wants": {"skating": 1.2, "passing": 1.2, "flair": 1.2,
-                  "anticipation": 1.1, "decisions": 1.1},
+                  "anticipation": 1.1, "decision_making": 1.1},
     },
     "oz_rush": {
         "name": "Stretch & Speed (Rush Offense)",
@@ -269,7 +269,7 @@ OZONE_SYSTEMS: Dict[str, Dict[str, Any]] = {
         "attack": 1.04, "defense": 1.00, "pace": 1.02,
         "shot_vol": 1.10, "shot_qual": 1.02, "physical": 1.20,
         "pressure": 1.06, "discipline": 0.94, "blocks": 1.00, "rush": 0.94,
-        "wants": {"bravery": 1.3, "strength": 1.2, "work_rate": 1.2,
+        "wants": {"determination": 1.3, "strength": 1.2, "work_rate": 1.2,
                   "deflections": 1.2, "flair": 0.7},
     },
 }
@@ -289,7 +289,7 @@ BREAKOUT_SYSTEMS: Dict[str, Dict[str, Any]] = {
         "attack": 1.01, "defense": 0.99, "pace": 0.99,
         "shot_vol": 1.00, "shot_qual": 1.01, "physical": 0.95,
         "pressure": 1.00, "discipline": 1.02, "blocks": 1.00, "rush": 1.00,
-        "wants": {"passing": 1.3, "decisions": 1.2, "puckhandling": 1.2,
+        "wants": {"passing": 1.3, "decision_making": 1.2, "puck_handling": 1.2,
                   "positioning": 1.1},
     },
     "bo_stretch": {

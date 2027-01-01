@@ -230,7 +230,14 @@ class WorldEventScheduler:
                                     "date": until.isoformat(),
                                     "kind": "ban_expiry", "news": news})
 
-        for ev in self.due(d):
+        # A yearly event books its next date while it is applied, so a long
+        # jump keeps asking until nothing new is due.
+        tried = set()
+        while True:
+            ev = next((e for e in self.due(d) if id(e) not in tried), None)
+            if ev is None:
+                break
+            tried.add(id(ev))
             _expire_bans(_as_date(ev.date))
             try:
                 news = self._apply(ev, world, rule_book, handlers)

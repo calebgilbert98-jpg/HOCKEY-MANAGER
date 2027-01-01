@@ -519,7 +519,10 @@ class FranchiseRecords:
     def _normalize_team_name(name: str) -> str:
         n = (name or "").strip().lower()
         n = n.replace("\u00e9", "e").replace("\u00e8", "e")
-        return " ".join(n.split())
+        n = " ".join(n.split())
+        # The clubs are listed as "NY Rangers"; the record book says
+        # "New York Rangers".
+        return "new york " + n[3:] if n.startswith("ny ") else n
 
     def seed_historical_records(self, seed: dict) -> int:
         """Seed the record book with real NHL franchise history.

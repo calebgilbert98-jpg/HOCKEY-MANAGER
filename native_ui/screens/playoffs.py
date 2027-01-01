@@ -245,9 +245,12 @@ def _series_detail(game, series_id):
                                     or []), [], context="playoffs/_series_detail") or []:
             try:
                 detail["games"].append({
-                    "game": g.get("game_number", len(detail["games"]) + 1),
+                    "game": (g.get("game_number") or g.get("game")
+                             or len(detail["games"]) + 1),
                     "team1_won": bool(g.get("team1_won")),
-                    "score": str(g.get("score", "") or ""),
+                    "score": str(g.get("score") or (
+                        f"{g['t1_score']}-{g['t2_score']}"
+                        if "t1_score" in g else "")),
                     "ot": bool(g.get("ot", False)),
                 })
             except Exception:

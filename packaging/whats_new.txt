@@ -1,3 +1,17 @@
+What's new in Puck Dynasty 0.26.113
+==================================
+0.26.113 (2027-01-01)
+- Players coming back from very long injuries are rusty for a while, then recover. They used to lose skill for good.
+- Computer clubs finally understand their defence and go after defencemen in free agency.
+- Your tactics fit now uses your players' real decision making, puck handling and determination.
+- Only players who dressed can get hurt in a game.
+- Playoff series show the right scores, and the Conn Smythe winner is remembered after loading.
+- Team records are only set by full seasons, and the New York clubs have their real history.
+- Daily results show last night's games again.
+- Multiplayer: the fantasy draft waits for your friends' clubs, and waivers, AHL moves and trades with computer clubs reach the host.
+- Changing one setting no longer resets your interface size.
+- Still a playtest build, not beta.
+
 What's new in Puck Dynasty 0.26.112
 ==================================
 0.26.112 (2027-01-01)

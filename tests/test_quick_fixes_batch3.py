@@ -267,3 +267,150 @@ def test_618_camp_invites_only_young_prospects():
               prospects=[NS(id=3, rights_team="T", age=19),
                          NS(id=4, rights_team="T", age=27)])
     assert [p.id for p in tc._camp_invitees(team)] == [1, 2, 3]
+
+
+def test_1103_left_and_right_defencemen_fill_the_defence():
+    from ai_team_management import AITeamManager, _need_position
+    P = PlayerPosition
+    roster = ([_player(f"c{i}", 80, P.CENTER) for i in range(4)]
+              + [_player(f"l{i}", 80, P.LEFT_WING) for i in range(4)]
+              + [_player(f"r{i}", 80, P.RIGHT_WING) for i in range(4)]
+              + [_player(f"ld{i}", 80, P.LEFT_DEFENSE) for i in range(4)]
+              + [_player(f"rd{i}", 80, P.RIGHT_DEFENSE) for i in range(4)]
+              + [_player(f"g{i}", 80, P.GOALIE) for i in range(2)])
+    needs = AITeamManager._identify_position_needs
+    assert needs(None, NS(roster=roster)) == []
+    thin = [p for p in roster if not p.id.startswith("rd")]
+    assert needs(None, NS(roster=thin)) == [P.DEFENSE]
+    assert _need_position(_player("x", pos=P.RIGHT_DEFENSE)) == P.DEFENSE
+
+
+def test_1228_elite_stragglers_all_land_inside_the_floor():
+    from team_draft_boards import AWARENESS_FLOOR as floor
+    ordered = list(range(40))
+    late = ["a", "b", "c"]
+    for i, p in enumerate(late):
+        ordered.insert(max(0, floor - len(late)) + i, p)
+    assert [ordered.index(p) for p in late] == [floor - 3, floor - 2,
+                                                floor - 1]
+
+
+def test_1232_new_york_clubs_get_their_record_book():
+    from league_history import FranchiseRecords
+    norm = FranchiseRecords._normalize_team_name
+    assert norm("NY Rangers") == norm("New York Rangers")
+    assert norm("NY Islanders") == norm("New York Islanders")
+
+
+def test_1255_partial_seasons_set_no_team_records():
+    import history_engine as he
+    hist = he.from_dict({})
+    team = NS(team_name="T", goals_for=20, goals_against=12, points=14,
+              wins=7, games_played=10)
+    cats = {e["category"] for e in he.observe_team_season(hist, team, 2026)}
+    assert "goals_against_fewest" not in cats
+    team.games_played = 84
+    cats = {e["category"] for e in he.observe_team_season(hist, team, 2026)}
+    assert "goals_against_fewest" in cats
+
+
+def test_1348_custom_conferences_stay_together():
+    from playoff_system import PlayoffBracket
+    a = NS(team_name="a", conference="Aurora", division="North")
+    b = NS(team_name="b", conference="Boreal", division="South")
+    me = NS(league=NS(teams=[a, b]))
+    me._conference_of = lambda t: PlayoffBracket._conference_of(me, t)
+    assert PlayoffBracket._is_eastern_team(me, a)
+    assert not PlayoffBracket._is_eastern_team(me, b)
+
+
+def test_1354_every_wanted_attribute_exists():
+    from dataclasses import fields
+
+    import tactics
+    from game_classes import Player
+    real = {f.name for f in fields(Player)}
+    for name, catalog in tactics.CATALOGS.items():
+        for key, system in catalog.items():
+            missing = set(system.get("wants", {})) - real
+            assert not missing, (name, key, missing)
+
+
+def test_972_mandate_keeps_the_season_from_its_label():
+    import coach_season_meeting as csm
+    team = NS(team_name="T", staff=[], roster=[])
+    out = csm.store_mandate(team, {"season": "2031-32",
+                                   "expectation": "playoffs"})
+    assert out["season"] == 2031
+
+
+def test_1273_yearly_events_catch_up_over_a_long_jump():
+    from world_event_scheduler import WorldEventScheduler
+    sched = WorldEventScheduler()
+    sched.schedule(date(2026, 7, 1), "retirement", {"player": "P"},
+                   repeat_years=1)
+    out = sched.advance_to(date(2029, 8, 1), {},
+                           handlers={"retirement": lambda ev, world: "n"})
+    assert [r["date"][:4] for r in out] == ["2026", "2027", "2028", "2029"]
+
+
+def test_1256_no_private_calendar_in_multiplayer():
+    from native_ui.sim_to_date import run_sim_to_date
+    game = NS(current_date=date(2026, 11, 1), mp_client=object(),
+              simulate_day=lambda: 1 / 0)
+    out = run_sim_to_date(game, date(2026, 11, 5))
+    assert out.error and out.days_done == 0
+
+
+class _Client:
+    def __init__(self):
+        self.sent = []
+
+    def send_action(self, action, params):
+        self.sent.append((action, params))
+
+
+def test_1190_client_waiver_moves_go_to_the_host():
+    from native_ui.screens import waivers
+    p = _player("p1", on_waivers=False, is_injured=False, ir_status="None")
+    client = _Client()
+    team = NS(team_name="Mine", roster=[p], ahl_roster=[])
+    game = NS(mp_client=client, mp_host=None, user_team=team,
+              current_date=date(2026, 11, 1), waiver_list=[])
+    ok, _ = waivers._place_on_waivers(game, p)
+    assert ok and not p.on_waivers and game.waiver_list == []
+    assert client.sent[0][0] == "place_on_waivers"
+
+
+def test_1290_client_trade_block_goes_to_the_host():
+    from native_ui.screens import trade_block as tb
+    p = _player("p1")
+    client = _Client()
+    game = NS(mp_client=client, mp_host=None, user_team=NS(
+        team_name="Mine", roster=[p], trade_block=[]))
+    tb._block_add(game, ["p1"])
+    assert client.sent == [("set_trade_block", {
+        "player_ids": ["p1"], "team_id": "Mine"})]
+    assert tb._simulate_offers(game)[0] is False
+
+
+def test_1045_simulate_offers_reads_the_block_on_screen():
+    from native_ui.screens import trade_block as tb
+    p = _player("p1")
+    seen = []
+    game = NS(user_team=NS(team_name="Mine", roster=[p], trade_block=[p]),
+              trade_block=[])
+    game.process_trade_block_offers = lambda: seen.extend(game.trade_block)
+    assert tb._simulate_offers(game)[0]
+    assert seen == [p]
+
+
+def test_1044_other_clubs_players_show_the_scouted_overall(monkeypatch):
+    import scouting_profiles
+    from native_ui.screens import base
+    monkeypatch.setattr(scouting_profiles, "displayed_overall",
+                        lambda p, team=None: 61.0)
+    mine, theirs = _player("mine", 88), _player("theirs", 88)
+    team = NS(team_name="Mine", roster=[mine])
+    assert base.people_dict(mine, team=team)["overall"] == 88
+    assert base.people_dict(theirs, team=team)["overall"] == 61

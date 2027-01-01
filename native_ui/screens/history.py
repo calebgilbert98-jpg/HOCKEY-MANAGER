@@ -594,10 +594,13 @@ class HistoryScreen(BaseScreen):
             if club is not None else {}
         years = sorted(archive.keys(), reverse=True)
         labels = [f"{archive[y].get('label', y)} ({y})" for y in years]
+        chosen = ycombo.currentData()
         ycombo.blockSignals(True)
         ycombo.clear()
         for lab, y in zip(labels, years):
             ycombo.addItem(lab, y)
+        if chosen in years:
+            ycombo.setCurrentIndex(years.index(chosen))
         ycombo.blockSignals(False)
         year = ycombo.currentData()
         lines = []
@@ -764,6 +767,7 @@ class HistoryScreen(BaseScreen):
         idx = self._tabs.currentIndex()
         name = ["champions", "awards", "leaders", "hof", "advanced",
                 "reviews", "records"][idx]
-        self._loaded.pop(name, None)
+        # ...and every other tab is filled again when it is next opened.
+        self._loaded.clear()
         self._loaded[name] = True
         self._load_tab(name)

@@ -955,9 +955,9 @@ def build_injury_timeline(game=None, gm=None, team=None, limit=5,
             right = (ir + " · " if ir else "") + \
                 "timeline not recorded"
         bits = [b for b in (desc,) if b]
-        if games and 0 < games <= len(upcoming):
+        if games and 0 < games < len(upcoming):
             bits.append("est. back around %s"
-                        % _fmt_date_short(upcoming[games - 1]))
+                        % _fmt_date_short(upcoming[games]))
         rows.append(_row("%s  %s" % (_name(p), _pos(p)), right,
                          sub=" · ".join(bits), player=p,
                          screen="roster"))

@@ -327,6 +327,13 @@ def run_sim_to_date(game, target, mode=MODE_PROMPT, cancel_event=None,
     if decisions is None:
         decisions = []
     start = _today(game)
+    gm = getattr(game, "game_manager", None) or game
+    if getattr(gm, "mp_client", None) is not None \
+            or getattr(gm, "mp_host", None) is not None:
+        return SimToDateResult(
+            target=target, mode=mode, start_date=start, end_date=start,
+            error="In multiplayer the days move with everyone: use "
+                  "Continue instead of simming to a date.")
     result = SimToDateResult(target=target, mode=mode, start_date=start,
                              end_date=start, decisions=decisions)
     if start is None or target is None or target <= start:

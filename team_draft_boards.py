@@ -437,7 +437,7 @@ def _build_team_boards_inner(league, exclude_team_names=()) -> dict:
         for p in stragglers:
             ordered.remove(p)
         for i, p in enumerate(stragglers):
-            ordered.insert(max(0, AWARENESS_FLOOR - 1 - i), p)
+            ordered.insert(max(0, AWARENESS_FLOOR - len(stragglers)) + i, p)
 
         # Loose elite ordering: uniformly shuffle the elite prospects
         # among the top slots they occupy. Every team agrees the elite
