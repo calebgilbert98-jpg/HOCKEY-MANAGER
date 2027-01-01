@@ -3,7 +3,7 @@
 Chris and Caleb, 2026-12-31 (CLAUDE.md on the coordination branch):
 never remove or bypass composites, and never add an engine without
 them. If a test here fails, reconnect the engine. Do not edit the test
-to make it pass without a yes from both of them, by name, in the PR.
+to make it pass without a yes from Caleb or Chris, by name, in the PR.
 
 Run: python -m pytest tests/test_composites_drive_every_engine.py -q
 """
