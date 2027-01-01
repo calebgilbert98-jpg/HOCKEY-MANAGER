@@ -157,7 +157,15 @@ def _log(team: Any, line: str, cap: int = 40) -> None:
 # --------------------------------------------------------------------------
 
 def tenure_years(player: Any) -> int:
-    """Tenure in years from the native team_tenure string."""
+    """Seasons with his club. The dealt team_tenure string never moves, so
+    it only speaks for a man with no seasons on record."""
+    try:
+        if any(isinstance(s, dict) and s.get("gp")
+               for s in getattr(player, "season_history", None) or ()):
+            from league_history import years_with_club
+            return years_with_club(player)
+    except Exception:
+        pass
     return _TENURE_YEARS.get(str(getattr(player, "team_tenure", "This season")), 0)
 
 

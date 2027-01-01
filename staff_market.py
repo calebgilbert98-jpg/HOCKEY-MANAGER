@@ -160,8 +160,12 @@ def acceptance_chance(staff: Any, team: Any, salary: int,
     mult = salary / ask
     p = 0.45 + (mult - 1.0) * 1.4
     try:
-        prestige = float(getattr(team, "prestige", 50) or 50)
-        p += (prestige - 50) / 400.0
+        # People want to work for a winner.
+        won, lost, extra = (int(getattr(team, k, 0) or 0)
+                            for k in ("wins", "losses", "ot_losses"))
+        played = won + lost + extra
+        if played >= 10:
+            p += ((2 * won + extra) / (2.0 * played) - 0.55) * 0.5
     except Exception:
         pass
     if promotion:

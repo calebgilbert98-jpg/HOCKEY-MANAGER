@@ -99,3 +99,49 @@ def test_every_event_an_engine_sends_is_a_known_one():
         unknown |= {(os.path.basename(path), e) for e in sent
                     if e not in CANONICAL_EVENT_TYPES}
     assert not unknown
+
+
+def test_staff_prefer_a_winning_club():
+    import staff_market
+    man = NS(reputation=60, overall=60, ambition="", salary=500_000)
+    ask = staff_market.ask_of(man)
+    good = NS(wins=30, losses=8, ot_losses=2)
+    bad = NS(wins=8, losses=28, ot_losses=4)
+    assert staff_market.acceptance_chance(man, good, ask) > \
+        staff_market.acceptance_chance(man, bad, ask) + 0.1
+
+
+def test_time_with_a_club_grows_and_starts_again_after_a_move():
+    import dressing_room
+    season = {"gp": 70, "team": "BOS"}
+    man = NS(team_name="Boston Bruins", team_tenure="This season",
+             season_history=[dict(season, season=y) for y in (2024, 2025)])
+    from game_classes import _team_abbr_safe
+    for s in man.season_history:
+        s["team"] = _team_abbr_safe("Boston Bruins")
+    assert dressing_room.tenure_years(man) == 2
+    man.team_name = "Calgary Flames"
+    assert dressing_room.tenure_years(man) == 0
+    assert dressing_room.tenure_years(
+        NS(team_tenure="3 years", season_history=[])) == 3
+
+
+def test_mvp_talk_can_reach_the_rumour_page(world):
+    import media_rumors
+    clubs = [t for t in world.league.teams
+             if t.league_name == "National Hockey League"]
+    star = next(p for p in clubs[0].roster if p.primary_position.name == "CENTER")
+    old = (star.stats.games_played, star.stats.goals, star.stats.assists)
+    star.stats.games_played, star.stats.goals = 40, 40
+    star.stats.assists = 50
+    try:
+        pct = {t: 0.5 for t in clubs}
+        ctx = NS(league=world.league, teams=clubs, roster=[
+            (t, p) for t in clubs for p in t.roster],
+            team_by_name={t.team_name: t for t in clubs},
+            standings=[(t, 20, 20, 0, 40, s) for t, s in pct.items()])
+        told = repr(media_rumors._b_award_races(ctx))
+    finally:
+        (star.stats.games_played, star.stats.goals,
+         star.stats.assists) = old
+    assert "MVP" in told

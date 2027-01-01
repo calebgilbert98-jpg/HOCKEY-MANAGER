@@ -589,7 +589,10 @@ def _b_award_races(ctx):
         except Exception:
             pass
         try:
-            hart = ar.hart_race(players, min_gp=20)[:1]
+            hart = ar.hart_race(
+                players, {t.team_name: pct for t, *_rest, pct
+                          in ctx.standings},
+                min_gp=20, roster_map=ar.roster_team_map(ctx.teams))[:1]
             if hart:
                 p = hart[0]["player"]
                 tname = getattr(p, "team_name", "")

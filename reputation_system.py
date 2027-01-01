@@ -3998,6 +3998,11 @@ FAN_TIERS = [
 
 
 def _tenure_years(player: Any) -> int:
+    """Seasons with his club: from the record when he has one, else as
+    dealt at generation (that string never moves)."""
+    if getattr(player, "season_history", None):
+        from dressing_room import tenure_years
+        return tenure_years(player)
     t = str(getattr(player, "team_tenure", "") or "")
     try:
         if "This season" in t:

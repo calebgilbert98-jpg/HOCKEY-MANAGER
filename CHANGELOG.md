@@ -8,6 +8,9 @@ America/Halifax time.
 - Space plays the day again after the first-day card is closed; it opened the inbox.
 - Analytics: opening the page or picking an older game no longer makes it refresh itself without end.
 - Back-to-backs and travel tire every club again. Since 0.26.114 the All-Star Game and the other calendar events broke that lookup, and every club counted as rested.
+- Composed players finish better, and nervous ones worse, late in close games and in overtime. The game read a rating nobody has, so the moment never mattered.
+- Staff are easier to hire for a winning club, and time with a club counts the seasons a player has really been there.
+- Talk of who leads the MVP race can appear on the rumour page (it always failed), and the value column in Season Summary's leaders is gold as intended.
 - A club with no goalie left gets an emergency one at puck drop. The full game sim used to stop, and a simpler one stood in without saying so.
 - Watched games: wingers and defence pairs keep to their own side of the ice. Scoring is unchanged.
 - Rebound second chances count in expected goals, the shot map and chance grades.

@@ -7899,13 +7899,14 @@ class GameSim:
             adjusted_save_prob *= (1.0 - morale_edge)
         except Exception:
             pass
-        # E6: poise matters in clutch moments (late/close games, playoffs).
-        # High-poise shooters are less likely to be denied when it counts.
+        # E6: composure decides late in close games and in overtime: up to
+        # 15% more or fewer goals around the average man's 63. ("poise"
+        # was read here, which no player has, so the moment never mattered.)
         try:
             if self._is_clutch_moment():
-                poise = getattr(shooter, 'poise', 50)
-                clutch_edge = (poise - 50) / 500.0  # +/-10%
-                adjusted_save_prob *= (1.0 - clutch_edge)
+                edge = max(-0.15, min(0.15, (shooter.composure - 63) / 200.0))
+                adjusted_save_prob = 1.0 - min(0.98, (
+                    1.0 - adjusted_save_prob) * (1.0 + edge))
         except Exception:
             pass
 

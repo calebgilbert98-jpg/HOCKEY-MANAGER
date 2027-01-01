@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor
 
 from .base import BaseScreen, clear_layout
 from native_ui.safe import safe_call
@@ -500,7 +501,7 @@ class SeasonSummaryScreen(BaseScreen):
                         [str(i + 1), str(name), str(team), str(value)]):
                     item = QTableWidgetItem(txt)
                     if col == 3:
-                        style_text(item, "gold")
+                        item.setForeground(QColor(TOKENS["gold"]))
                     table.setItem(i, col, item)
             cl.addWidget(table)
             self._leaders_layout.addWidget(card)
