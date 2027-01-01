@@ -4,6 +4,8 @@ All notable changes to Puck Dynasty are documented here. Dates are in
 America/Halifax time.
 
 ## [Unreleased]
+
+## [0.26.115] - 2027-01-01
 - Player faces are cropped to the head: the shipped pictures carried NHL, EA Sports and maker's logos. They take 0.8 MB instead of 8.5.
 - Space plays the day again after the first-day card is closed; it opened the inbox.
 - Analytics: opening the page or picking an older game no longer makes it refresh itself without end.

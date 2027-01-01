@@ -1,3 +1,19 @@
+What's new in Puck Dynasty 0.26.115
+==================================
+0.26.115 (2027-01-01)
+- Continue is much faster on quiet days.
+- Analytics no longer refreshes itself without end.
+- Back-to-backs and long trips tire teams again.
+- Scoring is back at NHL level, about three goals a team per game.
+- Morale and form move again, so hot and cold spells stand out.
+- The press covers every new career, and milestone nights reach your inbox.
+- Composed players finish better late in close games and in overtime.
+- Clubs play their own systems, and having the answer to a rival's system gives you a small edge.
+- Cards fit their column, and the main screens fit a laptop display far better.
+- Card lists show your scouts' read of other clubs' players, never the exact number.
+- No two players share a full name when a new league starts.
+- Still a playtest build, not beta.
+
 What's new in Puck Dynasty 0.26.114
 ==================================
 0.26.114 (2027-01-01)
