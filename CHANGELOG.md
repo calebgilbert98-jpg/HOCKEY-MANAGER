@@ -4,6 +4,8 @@ All notable changes to Puck Dynasty are documented here. Dates are in
 America/Halifax time.
 
 ## [Unreleased]
+
+## [0.26.117] - 2027-01-01
 - Fantasy draft: a computer-run club could now and then finish under the salary floor when nobody well paid was left to sign. It now makes an even swap with a club that can spare the payroll.
 - KHL and ECHL careers: their games are now played. Before this only NHL and AHL games ever were, so a club there stayed at 0-0 all season. Both leagues have their real clubs, season length, players from the right countries, squads of up to 28 and no salary cap, and the Standings page shows your own league. Playoffs and the summer are still NHL only.
 - The background leagues have their full club lists: 20 clubs in the OHL, 23 in the WHL, 18 in the QMJHL, 62 NCAA programs, 30 in the ECHL, 36 in the NAHL, 22 in the KHL and 17 in Liiga, with real names in place of stand-ins. The CHL, NCAA, KHL and ECHL send 16 clubs to the playoffs. In a career already under way, new clubs join at the start of the next season.

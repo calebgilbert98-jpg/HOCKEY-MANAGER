@@ -1,3 +1,14 @@
+What's new in Puck Dynasty 0.26.117
+==================================
+0.26.117 (2027-01-01)
+- Themes now have their own layouts: where the menu sits, what leads on Home, and how boxes and tables look. Rink Night is unchanged.
+- A Home you arranged yourself stays as you made it in every theme.
+- Goalies get nights off, about 64 starts of 82 for a regular starter. Set your own lines and your first goalie starts every night.
+- The world's big leagues have their full club lists and real names, from the CHL and NCAA to the KHL. In your current career, new clubs join next season.
+- KHL and ECHL careers: their games are now played. Playoffs and the summer are still NHL only.
+- The High Contrast theme's Continue button is easy to read.
+- Still a playtest build, not beta.
+
 What's new in Puck Dynasty 0.26.116
 ==================================
 0.26.116 (2027-01-01)
