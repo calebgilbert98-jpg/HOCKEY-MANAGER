@@ -1679,6 +1679,44 @@ def resolve_team_tactics(team: Any) -> Dict[str, float]:
     return out
 
 
+# What one answer is worth, before familiarity mutes it. Small on purpose:
+# what one side gains the other loses, so league scoring stays put.
+ANSWER_EDGE = 0.012
+ANSWER_EDGE_ST = 0.04
+
+
+def answers_held(team: Any, opponent: Any) -> List[tuple]:
+    """The opponent's systems this team has the answer to tonight:
+    [(opponent's category, their system, own category, own system, why)]."""
+    mine, theirs = team_tactics(team), team_tactics(opponent)
+    out = []
+    for cat, *_rest in ALL_CATEGORIES:
+        answer = TACTICAL_COUNTERS.get(theirs.get(cat))
+        if answer and mine.get(answer[0]) == answer[1]:
+            out.append((cat, theirs[cat]) + tuple(answer))
+    return out
+
+
+def answer_edges(attacker: Any, defender: Any) -> tuple:
+    """(even strength, power play) multipliers on the attacker's goals from
+    who has whose systems answered."""
+    even = pp = 1.0
+    try:
+        for team, other, sign in ((attacker, defender, 1),
+                                  (defender, attacker, -1)):
+            learned = _familiarity_factor(team)
+            for _cat, _system, own_cat, *_rest in answers_held(team, other):
+                if own_cat == "pp":
+                    pp += ANSWER_EDGE_ST * learned if sign > 0 else 0.0
+                elif own_cat == "pk":
+                    pp -= ANSWER_EDGE_ST * learned if sign < 0 else 0.0
+                else:
+                    even += sign * ANSWER_EDGE * learned
+    except Exception:
+        return 1.0, 1.0
+    return even, pp
+
+
 def matchup_modifiers(home: Any, away: Any) -> Dict[str, float]:
     """The numbers the sim applies for this game.
 
@@ -1690,6 +1728,8 @@ def matchup_modifiers(home: Any, away: Any) -> Dict[str, float]:
     # Geometric: a trap team drags the tempo down more than a rush team
     # lifts it -- (1+x)(1-x) < 1.
     pace = (h["pace"] * a["pace"]) ** 0.5
+    h_even, h_st = answer_edges(home, away)
+    a_even, a_st = answer_edges(away, home)
     return {
         # Your attack vs their structure, including shot volume x
         # quality: the event engines scale GF with attack x vol x qual
@@ -1702,18 +1742,18 @@ def matchup_modifiers(home: Any, away: Any) -> Dict[str, float]:
         # caller) applies shot_qual separately on top of home_goals;
         # reviving it must drop that channel or qual double-counts.
         "home_goals": (h["attack"] * h["shot_vol"] * h["shot_qual"]
-                       * a["defense"]),
+                       * a["defense"] * h_even),
         "away_goals": (a["attack"] * a["shot_vol"] * a["shot_qual"]
-                       * h["defense"]),
+                       * h["defense"] * a_even),
         "pace": pace,
         # Your power play vs their kill (pk>1 suppresses: invert around
         # 1). pp_shots folded in (divided by its seeded product mean)
         # for the same parity reason: event PP expectancy is
         # conversion x volume.
         "home_pp": (h["pp"] * h.get("pp_shots", 1.0) / _PP_SEED_PROD
-                    * (2.0 - a["pk"])),
+                    * (2.0 - a["pk"]) * h_st),
         "away_pp": (a["pp"] * a.get("pp_shots", 1.0) / _PP_SEED_PROD
-                    * (2.0 - h["pk"])),
+                    * (2.0 - h["pk"]) * a_st),
         # Your SH threat rises when their PP overcommits.
         "home_sh_threat": h["sh_threat"] * a.get("pp_sh_risk", 1.0),
         "away_sh_threat": a["sh_threat"] * h.get("pp_sh_risk", 1.0),

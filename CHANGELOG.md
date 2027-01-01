@@ -11,6 +11,9 @@ America/Halifax time.
 - Composed players finish better, and nervous ones worse, late in close games and in overtime. The game read a rating nobody has, so the moment never mattered.
 - Staff are easier to hire for a winning club, and time with a club counts the seasons a player has really been there.
 - Talk of who leads the MVP race can appear on the rumour page (it always failed), and the value column in Season Summary's leaders is gold as intended.
+- System match-ups count. Having the answer to a rival's system (a box against a cycle, a stretch pass against a 1-2-2) is a small edge in every kind of game, and theirs against you costs the same. The Tactics screen's analyst tab shows who holds what before your next game. Rivals used to change systems to answer you and gain nothing by it.
+- A defence pair caught on the ice past a normal shift gives up better chances.
+- Auto-demote no longer picks a healthy man who is still on injured reserve.
 - A club with no goalie left gets an emergency one at puck drop. The full game sim used to stop, and a simpler one stood in without saying so.
 - Watched games: wingers and defence pairs keep to their own side of the ice. Scoring is unchanged.
 - Rebound second chances count in expected goals, the shot map and chance grades.

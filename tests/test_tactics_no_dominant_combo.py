@@ -75,10 +75,17 @@ def test_bulk_matchup_parity_with_event_ratio():
     # old meta stack gains nothing there either.
     default = _team(tx.DEFAULT_TACTICS)
     for tk in _all_combos():
-        mm = tx.matchup_modifiers(_team(tk), default)
-        assert abs(mm["home_goals"] / mm["away_goals"] - 1.0) < 0.002
-    mm = tx.matchup_modifiers(_team(META), default)
-    assert abs(mm["home_goals"] - mm["away_goals"]) < 0.002
+        club = _team(tk)
+        mm = tx.matchup_modifiers(club, default)
+        # Who has whose systems answered is the one honest edge; every
+        # engine multiplies by the same numbers, so take it out here.
+        edge = (tx.answer_edges(club, default)[0]
+                / tx.answer_edges(default, club)[0])
+        assert abs(mm["home_goals"] / mm["away_goals"] / edge - 1.0) < 0.002
+    meta = _team(META)
+    mm = tx.matchup_modifiers(meta, default)
+    assert abs(mm["home_goals"] / tx.answer_edges(meta, default)[0]
+               - mm["away_goals"] / tx.answer_edges(default, meta)[0]) < 0.002
 
 
 def test_every_module_prices_both_sides():

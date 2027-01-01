@@ -82,6 +82,13 @@ _ACRONYMS = {"pp": "PP", "pk": "PK", "nhl": "NHL", "ahl": "AHL",
              "nz": "Neutral Zone"}
 
 
+def _system_name(category, key):
+    """What the whiteboard calls an installed system."""
+    import tactics as _tx
+    return _humanize(_tx.CATALOGS.get(category, {}).get(key, {})
+                     .get("name", key))
+
+
 def _humanize(value):
     """Display label for a raw engine key/value: never show snake_case.
 
@@ -1282,7 +1289,44 @@ class TacticsScreen(BaseScreen):
         except Exception:
             pass
 
-        # 3. Opponent intel
+        # 3. The next opponent: whose systems are answered
+        try:
+            from .systems_circumstance import SystemsCircumstanceScreen
+            upcoming = SystemsCircumstanceScreen._next_game(
+                self._gm.league, team, getattr(self._gm, "current_date", None))
+            rival = next((c for c in (upcoming or ())[1:]
+                          if getattr(c, "team_name", "")
+                          not in ("", team.team_name)), None)
+            if rival is not None:
+                def _say(held):
+                    return "; ".join(
+                        f"{_system_name(own_cat, own)} against "
+                        f"{_system_name(cat, theirs)}: {why}"
+                        for cat, theirs, own_cat, own, why in held[:3])
+                ours = _tx.answers_held(team, rival)
+                theirs = _tx.answers_held(rival, team)
+                lead = len(ours) - len(theirs)
+                cards.append({
+                    "kind": "opponent",
+                    "title": (f"Next, {rival.team_name}: "
+                              + ("you hold more answers" if lead > 0 else
+                                 "they hold more answers" if lead < 0 else
+                                 "even on paper")),
+                    "text": ((f"You answer them with {_say(ours)}. "
+                              if ours else
+                              "None of your systems answers theirs. ")
+                             + (f"They answer you with {_say(theirs)}. "
+                                if theirs else
+                                "Nothing of theirs answers yours. ")
+                             + "Each answer is a small edge, and only as "
+                               "good as the room knows the system."),
+                    "action_label": None,
+                    "action": None,
+                })
+        except Exception:
+            pass
+
+        # 3b. Opponent intel
         try:
             league = safe_call(lambda: self._gm.league,
                              context="tactics/league_teams")

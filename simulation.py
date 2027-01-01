@@ -13738,6 +13738,7 @@ class GameSim:
             import tactics as _tx
             _att = self._tactics(attacking_team)
             _dfn = self._tactics(defending_team)
+            _even, _st = _tx.answer_edges(attacking_team, defending_team)
             factor *= _att["attack"] * _dfn["defense"]
             # O-zone system sets chance quality: cycle/volume teams get
             # better looks, rush teams get more looks. SHOT_LIFT_DILUTION
@@ -13745,7 +13746,9 @@ class GameSim:
             # worse shots).
             factor *= _att.get("shot_qual", 1.0) / _tx.SHOT_LIFT_DILUTION
             if sit_att == SpecialSituation.POWER_PLAY:
-                factor *= _att["pp"] * (2.0 - _dfn["pk"])
+                factor *= _att["pp"] * (2.0 - _dfn["pk"]) * _st
+            else:
+                factor *= _even
         except Exception:
             pass
 
