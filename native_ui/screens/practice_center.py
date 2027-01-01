@@ -470,7 +470,9 @@ class PracticeCenterScreen(BaseScreen):
                     "player_id": str(getattr(self._selected_player, "id", "")),
                     "practice_type": drill.value,
                     "intensity": intensity.value,
-                    "total_sessions": int(total)}, self._user_team()):
+                    "total_sessions": int(total),
+                    "per_week": int(self._sessions_spin.value())},
+                    self._user_team()):
                 modal.information(
                     self, "Practice Scheduled",
                     "Sent to the host: "
@@ -481,8 +483,9 @@ class PracticeCenterScreen(BaseScreen):
             modal.warning(self, "Practice", f"Couldn't reach the host: {e}")
             return
         try:
-            result = eng.schedule_practice(self._selected_player, drill,
-                                           intensity, total)
+            result = eng.schedule_practice(
+                self._selected_player, drill, intensity, total,
+                per_week=self._sessions_spin.value())
         except Exception as e:
             modal.warning(self, "Practice",
                                 f"Failed to schedule practice: {e}")

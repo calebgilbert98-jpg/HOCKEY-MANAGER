@@ -6160,6 +6160,12 @@ NHL League Office""",
                 _ph = getattr(_eps, "_SHARED_PLAYER_HISTORIES", None) or {}
                 if _ph:
                     _peng = _eps.PracticeEngine()
+                    # Scheduled practices run each day (Caleb, 2027-01-01),
+                    # before today's recovery, one session per game day.
+                    _peng.process_scheduled_practices(
+                        getattr(self, "league", None),
+                        getattr(self, "current_date", None),
+                        gate=self._practice_gate, stamp=self._stamp_practice)
                     for _pid, _hist in list(_ph.items()):
                         try:
                             if getattr(_hist, "current_fatigue", 0) > 0:

@@ -3685,6 +3685,8 @@ class MultiplayerMixin:
             ptype = PracticeType(params.get("practice_type", ""))
             intensity = PracticeIntensity(params.get("intensity", ""))
             total = int(params.get("total_sessions", 0))
+            per_week = params.get("per_week")
+            per_week = int(per_week) if per_week not in (None, "") else None
         except (ValueError, TypeError):
             return False, "Invalid practice plan parameters."
         if total <= 0:
@@ -3696,7 +3698,8 @@ class MultiplayerMixin:
                 # histories are module-level shared state).
                 PracticeEngine = importlib.import_module("enhanced_practice_system").PracticeEngine
                 engine = PracticeEngine()
-            result = engine.schedule_practice(player, ptype, intensity, total)
+            result = engine.schedule_practice(player, ptype, intensity, total,
+                                              per_week=per_week)
         except Exception as e:
             return False, f"Practice scheduling failed: {e}"
         if getattr(result, "success", False):

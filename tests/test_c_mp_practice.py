@@ -81,7 +81,7 @@ def test_client_schedule_goes_to_host(monkeypatch):
     PCS._start_schedule(s)
     assert routes[0] == ("start_practice_plan", {
         "player_id": "7", "practice_type": "skating",
-        "intensity": "moderate", "total_sessions": 6})
+        "intensity": "moderate", "total_sessions": 6, "per_week": 3})
     assert "sched" not in eng.calls
 
 
