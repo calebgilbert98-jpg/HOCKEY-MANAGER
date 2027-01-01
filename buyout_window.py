@@ -274,6 +274,20 @@ def _is_user_team(league, team):
         return False
 
 
+def _is_human_club(league, team):
+    """A person runs this club: the local user's club, or (multiplayer)
+    a club a remote GM claimed. AI buyouts must never touch it, and its
+    GM gets the interactive window instead."""
+    try:
+        if _is_user_team(league, team) \
+                or bool(getattr(team, "is_user_team", False)):
+            return True
+        from game_classes import is_human_managed
+        return bool(is_human_managed(team))
+    except Exception:
+        return False
+
+
 def _record_ledger(league, team, player, total, annual, byears, app=None):
     try:
         from narrative_ledger import get_ledger
@@ -312,14 +326,18 @@ def process_buyout_window(league, app=None, rng=None):
     # buyout hits 2027-28 onward).
     season_year = summary["window_year"]
 
-    user_team = None
+    # Every human club (the local user's and, in multiplayer, each club a
+    # remote GM claimed) gets its own interactive window; only AI clubs
+    # are bought out by the AI. A remote club used to fall through to the
+    # AI list here, so the AI could buy out a human GM's players.
+    human_teams = []
     ai_teams = []
     for team in list(getattr(league, "teams", []) or []):
         try:
             if not _is_nhl_team(team):
                 continue
-            if _is_user_team(league, team) or bool(getattr(team, "is_user_team", False)):
-                user_team = team
+            if _is_human_club(league, team):
+                human_teams.append(team)
             else:
                 ai_teams.append(team)
         except Exception:
@@ -377,14 +395,17 @@ def process_buyout_window(league, app=None, rng=None):
         except Exception:
             continue
 
-    # --- User club: interactive inbox -----------------------------------
-    if user_team is not None and app is not None:
-        try:
-            _queue_user_buyout_message(league, user_team, app, season_year)
-            summary["user_candidates"] = len(
-                _candidate_rows(user_team))
-        except Exception:
-            pass
+    # --- Human clubs: interactive inbox, one message per club ------------
+    if app is not None:
+        for team in human_teams:
+            try:
+                _queue_user_buyout_message(league, team, app, season_year)
+                if _is_user_team(league, team) \
+                        or bool(getattr(team, "is_user_team", False)):
+                    summary["user_candidates"] = len(
+                        _candidate_rows(team))
+            except Exception:
+                pass
 
     return summary
 
@@ -474,6 +495,16 @@ def _queue_user_buyout_message(league, team, app, season_year):
                      "decided": {}},
     )
     try:
-        app.send_email_to_user(msg)
+        # Each club's own inbox (a remote GM's window used to land in the
+        # host's inbox, or nowhere); the user's club keeps its old path.
+        to_team = getattr(app, "send_email_to_team", None)
+        is_user = (_is_user_team(league, team)
+                   or bool(getattr(team, "is_user_team", False))
+                   or team is getattr(app, "user_team", None))
+        if is_user or not callable(to_team):
+            if is_user:
+                app.send_email_to_user(msg)
+        else:
+            to_team(team, msg)
     except Exception:
         pass
