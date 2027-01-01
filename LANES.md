@@ -290,6 +290,11 @@ An old test failing in lane B's files belongs to lane B.
       and Room Feed call functions that don't exist.
   18. PD-87, PR #71: `claude/c-mp-practice` (`native_ui/screens/practice_center.py`, tests): practice actions
       on a multiplayer client change only the client's copy; route them to the host.
+  19. `claude/c-deadline-and-fa` (`trade_deadline_manager.py`, `salary_cap_system.py`
+      `fa_market_scarcity` cache key only, tests): the deadline manager reads the wall clock
+      instead of the game date, and its "deadline passed" flag carries over to another save or
+      career in the same session (AI trade market goes quiet); the FA scarcity cache never
+      expires (reads `league.game_manager`, which League doesn't have).
   Queued behind the `game_manager.py` rule (not started): `accept_contract_counter` sends a
   client's UFA counters as `extend_contract`, which the host always rejects
   (`game_manager.py:3258`); the lobby club switch leaves the old club `is_human_managed`
