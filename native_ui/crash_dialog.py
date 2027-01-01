@@ -35,9 +35,9 @@ def build_crash_dialog(path, parent=None, export_fn=None,
     if path:
         box.setText(
             "Something went wrong and Puck Dynasty has to close.\n\n"
-            "When you relaunch, load your career from Load Game. If "
-            "the game was saving when it closed, that save may not "
-            "open: an autosave or an older save will.\n\n"
+            "Your last save/autosave on disk was not changed by "
+            "this crash. When you relaunch, load it from Load Game "
+            "— if anything looks wrong, don't overwrite it.\n\n"
             "A crash report was saved on this PC (nothing is sent "
             "anywhere automatically). Export the report bundle — "
             "one zip — and attach it to your beta report, with a "
@@ -46,9 +46,9 @@ def build_crash_dialog(path, parent=None, export_fn=None,
     else:
         box.setText(
             "Something went wrong and Puck Dynasty has to close.\n\n"
-            "When you relaunch, load your career from Load Game. If "
-            "the game was saving when it closed, that save may not "
-            "open: an autosave or an older save will.\n\n"
+            "Your last save/autosave on disk was not changed by "
+            "this crash. When you relaunch, load it from Load Game "
+            "— if anything looks wrong, don't overwrite it.\n\n"
             "No crash report could be written (the logs folder "
             "may not be writable). Please note what you clicked "
             "just before it died in your beta report.")

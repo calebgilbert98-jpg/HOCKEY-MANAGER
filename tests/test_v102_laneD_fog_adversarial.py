@@ -114,14 +114,18 @@ class TestFogAdversarialSentinel(unittest.TestCase):
         view = fr.redact_save_data(data, "Beta")
         blob = json.dumps(view, default=str)
         self.assertNotIn(SENT, blob)
-        self.assertNotIn(str(SENT_NUM), blob)
+        # As a number of its own: the digits also turn up by chance inside
+        # the random-number state the save carries.
+        self.assertNotRegex(blob, rf"(?<!\d){SENT_NUM}(?!\d)")
         self.assertEqual(fr.sealed_audit(view, "Beta"), [])
 
     def test_zero_sentinel_spectator_view(self):
         view = fr.redact_save_data(_plant(save_data()), None)
         blob = json.dumps(view, default=str)
         self.assertNotIn(SENT, blob)
-        self.assertNotIn(str(SENT_NUM), blob)
+        # As a number of its own: the digits also turn up by chance inside
+        # the random-number state the save carries.
+        self.assertNotRegex(blob, rf"(?<!\d){SENT_NUM}(?!\d)")
         self.assertEqual(fr.sealed_audit(view, None), [])
 
     def test_own_rows_stay_exact(self):
