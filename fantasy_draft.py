@@ -107,6 +107,7 @@ class FantasyDraftManager:
     # tests/test_pd21_exploit_rulings.py): max 3, deterministic
     # replay -- undo is misclick protection, not draft scouting.
     UNDO_LIMIT = 3
+    PICK_SWAP_LIMIT = 3
 
     @staticmethod
     def _dedupe_players(players):
@@ -179,6 +180,7 @@ class FantasyDraftManager:
         # UNDO_LIMIT such information-revealing undos per draft.
         # Undoing before any AI pick lands (misclick) is free.
         self.undo_count = 0
+        self.pick_swaps = 0  # pick-slot swaps made, PICK_SWAP_LIMIT per draft
         self._undo_replay = {}  # overall_pick -> player_id (AI slots)
         # Draft-room controls (not startup settings): sensible defaults.
         self.room_live_rounds = 23
@@ -1681,6 +1683,7 @@ class FantasyDraftManager:
             'room_timer_seconds': int(getattr(self, 'room_timer_seconds', 0) or 0),
             'gm_difficulty': str(getattr(self, 'gm_difficulty', 'Normal') or 'Normal'),
             'undo_count': int(getattr(self, 'undo_count', 0) or 0),
+            'pick_swaps': int(getattr(self, 'pick_swaps', 0) or 0),
             'undo_replay': {str(k): v for k, v in
                             (getattr(self, '_undo_replay', None)
                              or {}).items()},
@@ -1806,6 +1809,7 @@ class FantasyDraftManager:
         mgr.room_timer_seconds = int(state.get('room_timer_seconds', 0) or 0)
         mgr.gm_difficulty = str(state.get('gm_difficulty', 'Normal') or 'Normal')
         mgr.undo_count = int(state.get('undo_count', 0) or 0)
+        mgr.pick_swaps = int(state.get('pick_swaps', 0) or 0)
         mgr._undo_replay = {}
         for _k, _v in (state.get('undo_replay') or {}).items():
             try:

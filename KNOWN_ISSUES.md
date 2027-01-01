@@ -3,7 +3,7 @@
 Current version is **0.26.111** (the `VERSION` file is the source of
 truth). This list was last fully audited at 0.26.48 on 2026-12-26
 (beta8; BETA8_AUDIT_20261226.md) and has **not** been re-audited line
-by line since -- not for 0.26.97-0.26.102. Some items below may
+by line since. Some items below may
 already be fixed, and newer issues live in `CHANGELOG.md`. Treat it
 as a floor, not the whole truth. If it's here, we know; "me too +
 version" still helps. Detail/evidence: BETA_CLOSURE_20261225.md,
@@ -50,18 +50,6 @@ is still no attribute editing and no category-average header.
 
 ## Design calls pending (behaviour is intentional until decided)
 
-- **Salary as a talent signal:** measured persistent (beta8 soak:
-  partial r .52 at JPA13 at generation, .46 by 2029; 7.3-ovr
-  spread across salary quartiles at fixed displayed overall).
-  Contracts/FA asks priced off true overall make salary a public
-  hint of ability. The AI does not read salary itself, though AI
-  value picks up in-season performance signal. Reprice off
-  perceived overall vs accept-and-document is undecided.
-- **Ironman/durability:** full-84 skaters 1.93/team (~half the NHL
-  all-82 rate), P(full season | full) 20.5%; career ironman
-  streaks in the record book are unreachable in this model
-  (expected longest ~3-4). Persistent durability trait vs accept
-  is undecided.
 - **Scoring environment:** PP% / OT rate / standings spread
   final targets are a Caleb/Chris call (BETA_QUESTIONS.md).
 - **Save-scumming:** no ironman mode; reload rerolls
@@ -70,6 +58,13 @@ is still no attribute editing and no category-average header.
   density (69 items) -- blind-play friction, IA call pending.
 
 ## Known limitations
+
+- **Salary as a talent signal:** decided and built in 0.26.51
+  (`salary_cap_system` `MARKET_*`). Salary is still a partial public hint
+  of ability; it has not been re-measured since.
+- **Ironman/durability:** decided and built in 0.26.51 (`injury_data`
+  `IRONMAN_*`). How often players now play a full season has not been
+  re-measured since.
 
 - **Colourblind-safe palette** reaches migrated semantic tones
   (beta8 design-system pass: inline styles 905 -> 81). Direct

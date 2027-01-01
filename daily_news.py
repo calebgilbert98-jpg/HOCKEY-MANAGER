@@ -1430,7 +1430,8 @@ def _team_stories(app, game_date, rng):
                 stories.append(_r14_finalize_story(app, key, "streak",
                                                    story, game_date,
                                                    entity_name=_tname(t)))
-            elif pct <= 0.25 and _recent_ok(app, key, "slump", game_date):
+            elif (pct <= 0.25 and (2 * w + otl) / (2 * gp) < 0.40
+                  and _recent_ok(app, key, "slump", game_date)):
                 story = rng.choice([
                     "SLUMP WATCH: {team} has managed just {w} {wins_word} in {gp} games.",
                     "The numbers are ugly: {team} is {w}-{l}-{otl} and searching for answers.",
@@ -1991,22 +1992,24 @@ def _league_notes(app, game_date, rng):
                 w, l, otl = _team_record(t)
                 gp = w + l + otl
                 if gp >= 5:
-                    ranked.append((w / gp, t, w, l, otl))
+                    # Standings points, so this agrees with the table.
+                    ranked.append(((2 * w + otl) / (2 * gp), t, w, l, otl))
             # B2: key-based sort only -- tuples hold team objects, and a
-            # win-pct tie would fall through to comparing them -> TypeError.
+            # points-pct tie would fall through to comparing them -> TypeError.
             ranked.sort(key=lambda r: r[0], reverse=True)
             if ranked:
                 pct, t, w, l, otl = ranked[0]
                 key = "league:best_team"
                 if _recent_ok(app, key, "notes", game_date):
                     # R12 tied-vs-leading split (the B7 pattern extended):
-                    # teams tied on the ranking key (win pct -- exact
+                    # teams tied on the ranking key (points pct -- exact
                     # rational equality via cross-multiplication, since
-                    # float equality on w/gp is unreliable) share the top
+                    # float equality on a ratio is unreliable) share the top
                     # spot, so the sole-leader templates must not render.
-                    top_w, top_gp = w, w + l + otl
+                    top_pts, top_gp = 2 * w + otl, w + l + otl
                     tied = [r for r in ranked
-                            if r[2] * top_gp == top_w * (r[2] + r[3] + r[4])]
+                            if (2 * r[2] + r[4]) * top_gp
+                            == top_pts * (r[2] + r[3] + r[4])]
                     story = None
                     if len(tied) > 1:
                         teams_str = _best_team_tied_str(tied)

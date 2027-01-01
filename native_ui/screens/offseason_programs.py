@@ -231,7 +231,8 @@ class OffseasonProgramsScreen(BaseScreen):
         try:
             ok, msg = _osp.assign_offseason_program(
                 p, self._focus_combo.currentText(),
-                self._int_combo.currentText())
+                self._int_combo.currentText(),
+                on_date=getattr(self.game, "current_date", None))
         except Exception as exc:
             ok, msg = False, str(exc)
         if not ok:

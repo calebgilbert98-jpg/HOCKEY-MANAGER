@@ -1737,7 +1737,20 @@ class SetupScreen(BaseScreen):
         try:
             dest_dir = _saves_dir(sm)
             os.makedirs(dest_dir, exist_ok=True)
-            dest = os.path.join(dest_dir, os.path.basename(path))
+            name = os.path.basename(path)
+            dest = os.path.join(dest_dir, name)
+            if os.path.exists(dest):
+                if os.path.samefile(path, dest):
+                    modal.information(self, "Import Save",
+                                      "That save is already in your list.")
+                    return
+                ans = modal.question(
+                    self, "Import Save",
+                    f'You already have a save called "{name}". Replace it? '
+                    "The one you have now will be lost.",
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+                if ans != QMessageBox.Yes:
+                    return
             shutil.copy2(path, dest)
         except Exception as e:
             modal.warning(self, "Import Save", log_and_friendly(

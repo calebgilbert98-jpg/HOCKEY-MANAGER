@@ -4305,8 +4305,6 @@ class GameSaveManager(SaveReferencesMixin):
                 league_data.get('camp_scrimmage_dates', None) or [])
             league.preseason_predictions = dict(
                 league_data.get('preseason_predictions', None) or {})
-            league.previous_season_standings = dict(
-                league_data.get('previous_season_standings', None) or {})
             league.media_recent_faces = list(
                 league_data.get('media_recent_faces', None) or [])
             # Draft class + staff pools (see serialize side). Old saves lack

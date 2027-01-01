@@ -13,8 +13,10 @@ out of the players -- and it shows up in results, not just on paper:
   doesn't decay no matter what happens on the ice.
 
 Design notes (Chris's constraints):
-- No development aspect: assistants don't grow attributes. They get more
-  out of the players who are already there, through morale and buy-in.
+- In season, assistants get more out of the players who are already
+  there, through morale and buy-in. They also have a small, bounded say in
+  prospects' yearly grades: see assistant_development_deltas, read by
+  prospect_development.
 - Assistants never touch per-game xG/pace directly. The morale channel
   (which the sim already reads) and faster system buy-in carry the effect,
   so league scoring stays neutral by construction.

@@ -17,6 +17,9 @@ KEPT = {"stats_standings_window.py", "validate_scoring_season.py"}
 
 
 def returned():
+    if not os.path.isdir(QUARANTINE):
+        # Never pass quietly: without the list nothing can be checked.
+        sys.exit(f"Can't check for retired files: {QUARANTINE} is missing.")
     return sorted(f for f in os.listdir(QUARANTINE)
                   if f.endswith(".py") and f not in KEPT
                   and os.path.exists(os.path.join(ROOT, f)))

@@ -723,7 +723,7 @@ def offseason(league, season_year: int, quality: str = "Normal",
                 if pd is not None and int(getattr(p, "age", 99) or 99) < 27:
                     st = getattr(p, "pipeline_state", None) or {}
                     pd.process_prospect_offseason(
-                        p, league=st.get("league"))
+                        p, league=st.get("league"), rng=rng)
                 p.age_one_year()
                 p.world_aged_season = int(season_year)
                 summary["aged"] += 1

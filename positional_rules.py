@@ -39,7 +39,7 @@ Integration sketch for lane A (engine side, ~30 lines)
     from positional_rules import plan_team, normalize_systems
     systems = {side: normalize_systems(team_tactics(team)) ...}  # once/game
     # each decision tick (or every step; it is O(5v5) arithmetic):
-    plan = plan_team(dir=self._dir(side), skaters=self.on_ice(side),
+    plan = plan_team(direction=self._dir(side), skaters=self.on_ice(side),
                      opponents=self.on_ice(other), puck=puck_view,
                      systems=systems[side], situation=situation,
                      prev=self._prev_plan.get(side))
@@ -1391,7 +1391,8 @@ def goalie_target(direction: float, puck: Any,
 def faceoff_plan(direction: float, spot_u: float, spot_v: float,
                  won: Optional[bool] = None) -> List[Spot]:
     """Set positions + first read by zone. ``won`` None = pre-draw shape;
-    True/False = the set play / coverage after the draw."""
+    True/False = the set play / coverage after the draw. Spots are in
+    ``(u, v)``, so ``direction`` is not needed; callers still pass it."""
     s = strong_side(spot_v)
     zone = "oz" if spot_u > BLUE_U else "dz" if spot_u < -BLUE_U else "nz"
     if won is None:
@@ -1485,7 +1486,7 @@ def validate_shape(plan: TeamPlan, puck_u: float) -> List[str]:
         bad.append("PK: more than four skaters in the shape")
     if plan.phase == "pp_oz" and not any(a.u > 78 for a in asg):
         bad.append("PP: nobody at the net front")
-    # Universal: three skaters in one lane is a traffic jam, not a system.
+    # Universal: four skaters in one lane is a traffic jam, not a system.
     for lane, test in (("left", lambda v: v > 16), ("right", lambda v: v < -16)):
         if sum(1 for a in asg if test(a.v)) >= 4:
             bad.append(f"four skaters stacked in the {lane} lane")

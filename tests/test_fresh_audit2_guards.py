@@ -373,6 +373,22 @@ EXCEPT_PASS_BUDGET_NATIVE_UI = 629
 # a helper that already fail-closes internally). Census 1763,
 # budget ratcheted down to lock it.
 SAFE_CALL_BUDGET_NATIVE_UI = 1763
+# The except/pass pattern above misses `return 0`, `continue` and a comment
+# before the pass. This counts every handler that hides the error without
+# logging. First census 2027-01-01. Ratchet down only.
+SILENT_HANDLER_BUDGET_NATIVE_UI = 1131
+
+
+def _is_silent(handler):
+    def empty(v):
+        if v is None or isinstance(v, ast.Constant):
+            return True
+        if isinstance(v, (ast.List, ast.Tuple, ast.Set)):
+            return all(empty(x) for x in v.elts)
+        return isinstance(v, ast.Dict) and not v.keys
+    return all(isinstance(s, (ast.Pass, ast.Continue))
+               or (isinstance(s, ast.Return) and empty(s.value))
+               for s in handler.body)
 
 
 class TestSilentFallbackGuards(unittest.TestCase):
@@ -412,7 +428,7 @@ class TestSilentFallbackGuards(unittest.TestCase):
             bar.close()
 
     def test_silent_fallback_budget_ratchet(self):
-        except_pass = safe_calls = 0
+        except_pass = safe_calls = silent = 0
         for rel in _prod_py_files():
             if not rel.startswith("native_ui"):
                 continue
@@ -420,6 +436,12 @@ class TestSilentFallbackGuards(unittest.TestCase):
             except_pass += len(re.findall(
                 r"except[^:]*:\s*\n\s*pass\b", src))
             safe_calls += src.count("safe_call(")
+            silent += sum(_is_silent(h) for h in ast.walk(ast.parse(src))
+                          if isinstance(h, ast.ExceptHandler))
+        self.assertLessEqual(
+            silent, SILENT_HANDLER_BUDGET_NATIVE_UI,
+            f"handlers that hide an error grew to {silent} (budget "
+            f"{SILENT_HANDLER_BUDGET_NATIVE_UI}); log it instead")
         self.assertLessEqual(
             except_pass, EXCEPT_PASS_BUDGET_NATIVE_UI,
             f"except/pass grew to {except_pass} (budget "

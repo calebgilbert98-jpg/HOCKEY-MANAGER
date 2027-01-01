@@ -18,6 +18,8 @@ F, D, D+, C-, C, C+, B-, B, B+, A-, A, A+  (no D-, no F+/F-).
 Import-light on purpose: no game imports, safe from any module.
 """
 
+from functools import lru_cache
+
 #: Best -> worst.
 GRADES = ("A+", "A", "A-", "B+", "B", "B-",
           "C+", "C", "C-", "D+", "D", "F")
@@ -99,6 +101,11 @@ def table_from_anchors(anchors):
     return out
 
 
+@lru_cache(maxsize=256)
+def _full_table(anchors):
+    return table_from_anchors(dict(anchors))
+
+
 def grade_value(grade, table, default=None):
     """Value for ``grade`` from a full or anchor table.
 
@@ -113,7 +120,8 @@ def grade_value(grade, table, default=None):
     if g in table:
         return table[g]
     try:
-        return table_from_anchors(table)[g]
+        # Keyed on the contents, so a caller may still edit its table.
+        return _full_table(tuple(table.items()))[g]
     except (ValueError, TypeError):
         return default
 
@@ -121,9 +129,8 @@ def grade_value(grade, table, default=None):
 def is_monotonic(table, strict=False) -> bool:
     """True when values are non-increasing A+ -> F (strict: decreasing).
 
-    Every rung must be defined (directly or via anchors); a table that
-    leaves a +/- grade undefined is exactly the bug this module kills,
-    so missing rungs fail the check rather than defaulting.
+    Missing rungs are interpolated from the anchors first, exactly as
+    :func:`grade_value` reads them.  A table with no usable anchor fails.
     """
     try:
         full = table_from_anchors(table)

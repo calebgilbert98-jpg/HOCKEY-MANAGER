@@ -450,7 +450,7 @@ def _media_beef_headline(game_date, coach="", reporter="", team="",
     from game_classes import EmailMessage
     heat = {1: ("TESTY", "Things got testy"),
             2: ("HEATED", "It got heated"),
-            3: ("CIRCUS", "Full circus")}[min(3, int(level))]
+            3: ("CIRCUS", "Full circus")}[max(1, min(3, int(level or 1)))]
     return EmailMessage(
         sender="League News Desk",
         sender_type="Media",
@@ -1330,7 +1330,7 @@ def _headline_trade_request(app, game_date, player, team):
             msg.related_team = tname
         except Exception:
             pass
-        # Blindsided fanbase: a beloved star asking out stings. The fans turn
+    # Blindsided fanbase: a beloved star asking out stings. The fans turn
     # on him -- a fringe malcontent asking out surprises nobody.
     try:
         import reputation_system as _rs
@@ -1347,4 +1347,5 @@ def _headline_trade_request(app, game_date, player, team):
                 morale_delta=-2, tone="down")
     except Exception:
         pass
-    deliver(app, msg, involved=(tname,))
+    if msg is not None:
+        deliver(app, msg, involved=(tname,))

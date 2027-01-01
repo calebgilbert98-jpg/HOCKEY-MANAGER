@@ -1,5 +1,10 @@
 # AUDIT EVIDENCE PACK — Puck Dynasty native (2026-12-25)
 
+> **Historical.** Several rerun commands below name QA scripts that were
+> never committed, so they no longer run. The scoring bands (2.35-2.85
+> goals per team) predate the 3.02 target set on 2026-12-29; current bands
+> are in `balance_validate.py`.
+
 Response to the Chris audit team. The audit's verdict stands: **0 of
 six areas pass as reported.** This pack does not dispute it. It
 compiles, per area, the baseline band / seeds / n / distribution /

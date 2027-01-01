@@ -374,12 +374,13 @@ def seed_real_clauses(league):
     players stamped. Safe to call on any league; additive only.
     """
     try:
-        teams = {t.team_name: t for t in getattr(league, "teams", [])}
+        from real_cap_data import _team_key
+        teams = {_team_key(t): t for t in getattr(league, "teams", [])}
     except Exception:
         return 0
     stamped = 0
     for name, team_name, clause, list_size, approved in REAL_CLAUSES_2026_27:
-        team = teams.get(team_name)
+        team = teams.get(_team_key(team_name))
         if team is None:
             continue
         roster = list(getattr(team, "roster", []) or [])

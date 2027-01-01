@@ -213,8 +213,16 @@ def settle_revenge_if_won(league, winner, loser, season=None):
         return False
 
 
-def cap_ecosystem(league, season=2026):
+def _season_year(league):
+    try:
+        return int(getattr(league, "season_year", 0) or 2026)
+    except (TypeError, ValueError):
+        return 2026
+
+
+def cap_ecosystem(league, season=None):
     import cap_ecosystem as ce
+    season = season or _season_year(league)
     state = ensure_state(league)
     eco = ce.CapEcosystem.from_dict(state["cap"]) \
         if state.get("cap") else ce.CapEcosystem(season=season)
@@ -307,7 +315,7 @@ def record_trade_outcome(league, team, counterparty, ratio_received,
         ledger = tb.GrudgeLedger.from_dict(state["grudges"].get(key)) \
             if state["grudges"].get(key) else tb.GrudgeLedger()
         ledger.record_trade(counterparty, ratio_received,
-                            season=season or 2026)
+                            season=season or _season_year(league))
         state["grudges"][key] = ledger.to_dict()
         if fleecing_severity:
             mem = league_memory(league, season=season)
@@ -380,7 +388,14 @@ def pipeline_leagues_tables(league, code=None):
 
 
 def advance_season(league, to_season):
-    """Season rollover: memory decay, cap era, pipeline rights clocks."""
+    """Season rollover: memory decay, cap era, pipeline rights clocks.
+
+    Runs once per season: a second call for the same season does nothing."""
+    state = ensure_state(league)
+    done = state.get("advanced_to")
+    if done is not None and int(to_season) <= int(done):
+        return {"skipped": "already_done"}
+    state["advanced_to"] = int(to_season)
     out = {}
     try:
         mem = league_memory(league)

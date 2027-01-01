@@ -129,7 +129,8 @@ def get_shift_state(sim: Any, team: Any) -> ShiftState:
         clock = getattr(sim, "clock", 1200)
         # Record the (truncated) shift that ended at the horn
         try:
-            st.record_shift(st.f_shift_start - 0)  # clock hit 0; length unknown, skip
+            # The clock counts down to 0, so the start time is the length.
+            st.record_shift(st.f_shift_start)
         except Exception:
             pass
         # W2 (icetime-ecosystem): credit the truncated shift to the horn so

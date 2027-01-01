@@ -246,7 +246,8 @@ def _played_games_for(game, team_name, limit=10):
         try:
             if not isinstance(item, dict):
                 continue
-            if item.get("league", "NHL") != "NHL" or item.get("playoff"):
+            if (item.get("league", "NHL") != "NHL" or item.get("playoff")
+                    or item.get("preseason")):
                 continue
             hs = item.get("home_score")
             aws = item.get("away_score")

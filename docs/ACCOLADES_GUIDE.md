@@ -50,9 +50,8 @@ above Signature Games. Empty state: "No awards yet."
 
 - **Jennings / Jack Adams** — team/coach-level awards, not player trophy-case
   entries. Keys exist in `ACCOLADE_LABELS` if you want them later.
-- **Conn Smythe** — no winner is ever decided anywhere in the codebase
-  (the slot exists but is always None). When a playoff-MVP selection exists,
-  one `bank_accolade(p, "conn_smythe", year)` call wires it in.
+- **Conn Smythe** — now decided at the end of the Final; see
+  `docs/CONN_SMYTHE_COACHES_GUIDE.md`.
 - Don't bank from anywhere but the two hooks above — one banking point per
   award type, or the idempotency guarantee can't do its job.
 

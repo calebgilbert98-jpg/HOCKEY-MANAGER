@@ -10,7 +10,8 @@
       CHANGELOG top entry matches).
 - [ ] Zip excludes: qa_output, saves, __pycache__, .git, archive.
 - [ ] SHA-256 recorded next to the download link.
-- [ ] No GitHub push / public post without Caleb's say-so.
+- [ ] No release or public post without a yes from Caleb or Chris. A push
+      to `native-ui` is a release.
 
 ## Caleb-PC proof (owed — headless cannot prove these)
 - [ ] Watch a full game: 60 Hz smoothness feel, no puck jumping,
@@ -18,9 +19,7 @@
 - [ ] Windows scaling 125/150/200%: modals, Trade Block, load screen
       clipping, topbar.
 - [ ] Clean-machine install and first career start under
-      5 minutes. Current beta zip is a source build (no exe /
-      installer inside): Python 3.11+ + `Puck Dynasty.bat`,
-      first run installs requirements.txt.
+      5 minutes, using the Setup exe from the releases page.
 - [ ] Shop-player + presser Auto click feel in a real career.
 
 ## Known open gates (named, not silent)

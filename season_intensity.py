@@ -177,7 +177,7 @@ def hype_line(label: str, a_abbr: str = "", b_abbr: str = "") -> str:
         label = str(label or "CALM").upper()
     except Exception:
         label = "CALM"
-    matchup = f"{a_abbr} vs {b_abbr}".strip(" vs") if (a_abbr or b_abbr) else "this one"
+    matchup = " vs ".join(x for x in (a_abbr, b_abbr) if x) or "this one"
     if label == "BOILING":
         return (f"\U0001F525 Grudge series — {matchup}: the building will be "
                 f"sold out and shaking. This one matters.")

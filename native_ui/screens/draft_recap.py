@@ -417,12 +417,15 @@ class DraftRecapScreen(BaseScreen):
         valued = [p for p in picks if p.get("value_ratio") is not None]
         best = sorted(valued, key=lambda p: p["value_ratio"],
                       reverse=True)[:8]
-        reach = sorted(valued, key=lambda p: p["value_ratio"])[:8]
+        # A reach is an early pick below slot value, not any late flier.
+        reach = sorted((p for p in valued if p["value_ratio"] < 1.0
+                        and int(p.get("round") or 99) <= 3),
+                       key=lambda p: p["value_ratio"])[:8]
         self._section_title("Best values -- late-round steals")
         if best:
             self._content_layout.addWidget(self._make_table(
                 self.PICK_COLS, [self._pick_row(p) for p in best]))
-        self._section_title("Biggest reaches -- early picks, low return")
+        self._section_title("Biggest reaches -- rounds 1 to 3, low return")
         if reach:
             self._content_layout.addWidget(self._make_table(
                 self.PICK_COLS, [self._pick_row(p) for p in reach]))

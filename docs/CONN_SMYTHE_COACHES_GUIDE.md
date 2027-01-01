@@ -40,7 +40,8 @@ Decided at the Cup-win moment (`_create_conference_finals` → champion set →
   (the Giguere '03 / Hextall '87 / Vasilevskiy '21 bar). Spot-checked against
   recent real winners: Vasilevskiy '21 → goalie ✓, Makar '22 → skater ✓,
   Marchessault '23 → skater ✓, Hedman '20 → skater ✓, O'Reilly '19 → skater ✓.
-  (The McDavid '24 losing-team exception is not modeled — the Smythe stays on
+  (The McDavid '24 losing-team exception was added later; see the
+  historic-run exception below. Otherwise the Smythe stays on
   the champion, as it does ~95% of the time.)
 - Banked immediately via `accolades.bank_accolade(w, "conn_smythe", "2026-27")`
   (idempotent), stashed on the bracket as `conn_smythe_winner` /

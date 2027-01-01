@@ -6,8 +6,8 @@ Design intent (per Muck, 2026-09-27): a Binnington responds to a game very
 differently than a Brodeur. Goalie play is shaped by personality --
 temperament, how they handle traffic and adversity, how they mesh with the
 goalie coach and the room, and whether they elevate in April. This module
-models all of it, and it is also the lever that rebalances league scoring
-toward ~2.8 goals per game (from 2.25): exploitable weaknesses (screens on
+models all of it, and it also feeds league scoring (the target lives in
+scoring_balance.SCORING_TARGET_GPG, about 3.02): exploitable weaknesses (screens on
 low-composure goalies), puck-handling turnovers, tilt/blowup asymmetry, and
 a youth tax on unready goalies add goals at the margins while elite
 technicians still suppress them.
@@ -412,7 +412,7 @@ def turnover_chance_per_game(goalie):
         return PH_TURNOVER_SAFE / _pp
     if ph <= 58:
         return PH_TURNOVER_BASE / _pp
-    frac = (75.0 - ph) / (75.0 - PH_TURNOVER_MID_ATTR)
+    frac = (74.0 - ph) / (74.0 - PH_TURNOVER_MID_ATTR)
     return (PH_TURNOVER_SAFE + (PH_TURNOVER_BASE - PH_TURNOVER_SAFE)
             * min(1.0, max(0.0, frac))) / _pp
 

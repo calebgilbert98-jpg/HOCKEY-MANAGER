@@ -578,7 +578,7 @@ class _AddPlayersDialog(QDialog):
             item.setCheckState(Qt.Unchecked)
             from .base import add_people_item
             add_people_item(self._list, item, p,
-                                team=_user_team(self.game))
+                                team=_user_team(self._game))
         self._list.blockSignals(False)
 
     def _on_check(self, item):

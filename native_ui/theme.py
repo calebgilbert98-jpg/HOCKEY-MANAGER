@@ -526,6 +526,10 @@ QPushButton#link-btn {
 }
 QPushButton#link-btn:hover { color: #ffffff; text-decoration: underline; }
 QPushButton#link-btn:disabled { color: #55617a; }
+/* Id rules outrank the plain QPushButton:focus ring, so each needs its own. */
+QPushButton#chip-btn:focus { border: 2px solid #93c5fd; padding: 3px 11px; }
+QPushButton#danger-btn:focus { border: 2px solid #ffffff; padding: 4px 11px; }
+QPushButton#link-btn:focus { border: 2px solid #93c5fd; padding: 0px 2px; }
 QFrame#panel { background: #0d1320; border: 1px solid #1e2a44; border-radius: 6px; }
 QLabel#panel-title { color: #8b95ab; font-size: 11px; font-weight: 800; letter-spacing: 1.5px; }
 QLabel#panel-row { color: #c7d0e0; font-size: 12.5px; }
@@ -540,8 +544,7 @@ def theme_qss(scale: float = 1.0) -> str:
     Scales font-size and padding px values so text and touch targets
     grow together (font-only growth clips in fixed-padding controls).
     Borders/radii/scrollbar widths stay put. Clamped to 0.8-2.0.
-    Wiring: ``window.setStyleSheet(theme_qss(user_scale))`` -- the
-    main window currently applies the unscaled THEME_QSS.
+    The main window applies it with the user's scale.
     """
     import re
     try:

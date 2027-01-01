@@ -1,10 +1,8 @@
 # Copyright (c) 2026 Puck Dynasty contributors. All rights reserved.
-"""
-Phase 2B Test Script: AI Team Management System
-Next step in Phase 2 implementation - Intelligent CPU team behaviors
-"""
+"""AI team management: how CPU clubs pick a strategy, trade and sign."""
 
 import importlib  # R18 deferred Tk-module imports
+import logging
 import random
 from dataclasses import dataclass, field
 from typing import List, Dict, Optional, Tuple, Any
@@ -18,6 +16,8 @@ from ai_gm_identity import (
     compute_risk_appetite, signing_urgency, expectation_from_strength,
     league_relative_expectation,
 )
+
+_logger = logging.getLogger(__name__)
 
 
 def _counts_active(p) -> bool:
@@ -247,14 +247,13 @@ class AITeamManager:
                                                     roster_analysis)
             self.team_strategies[team.team_name] = strategy
 
-            print(f"AI Strategy for {team.team_name}:")
-            print(f"  GM: {identity.describe()}")
-            print(f"  Board: {sec.describe()}")
-            print(f"  Priority: {strategy.priority.value}")
-            print(f"  Trade Preference: {strategy.trade_preference.value}")
-            print(f"  Position Needs: {[pos.value for pos in strategy.position_needs]}")
-            print(f"  Prefer Youth: {strategy.prefer_youth}")
-            print()
+            _logger.debug(
+                "AI strategy for %s: GM %s; board %s; priority %s; trades %s; "
+                "needs %s; prefers youth %s",
+                team.team_name, identity.describe(), sec.describe(),
+                strategy.priority.value, strategy.trade_preference.value,
+                [pos.value for pos in strategy.position_needs],
+                strategy.prefer_youth)
 
     def _generate_team_strategy(self, team: Team, identity: Optional[GMIdentity] = None,
                                 sec: Optional[GMJobSecurity] = None,

@@ -260,7 +260,7 @@ def _sigma_for(quality: float, is_goalie: bool) -> float:
 
 
 def _skill_weight(quality: float) -> float:
-    """Mix weight on the true-signal read: 0.05 (luck floor) at
+    """Mix weight on the club's own belief gap (never a true grade): 0.05 (luck floor) at
     quality <= 35, ramping to 0.45 at quality 100."""
     t = (quality - SKILL_W_BASE_Q) / (100.0 - SKILL_W_BASE_Q)
     t = max(0.0, min(1.0, t))

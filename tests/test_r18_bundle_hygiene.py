@@ -131,9 +131,9 @@ def _static_imports(path, modname):
 def _tk_import_lines(path):
     """Lines with problematic references to excluded libs.
 
-    - `import X` / `from X import ...` (any depth): ALWAYS a problem --
-      PyInstaller follows every static import, so the excluded lib would
-      be pulled into the bundle graph.
+    - `import X` / `from X import ...`: a problem if UNGUARDED at module
+      level, where it would raise at import time in the exe. Inside a
+      try/except or a function it is allowed.
     - `__import__("X")` / `importlib.import_module("X")` with a literal
       excluded-lib name: only a problem if UNGUARDED at module level
       (it would raise at import time). Guarded uses (try/except
@@ -472,7 +472,3 @@ def test_dynamic_targets_import_with_tk_blocked():
         f"dynamic targets failing bundle-sim import: {proc.stdout} "
         f"{proc.stderr[-2000:]}")
 
-
-# CI runs this file, so it also carries the lost-work and undefined-name
-# guards (no workflow edit needed).
-from test_live_work_guard import *  # noqa: E402,F401,F403

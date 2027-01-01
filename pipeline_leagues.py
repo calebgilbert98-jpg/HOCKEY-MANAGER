@@ -415,7 +415,12 @@ def _trophy(league, code: str) -> str:
 
 
 def _label(league, code: str) -> str:
-    """Short league name for display: the code, unless invented."""
+    """Short league name for display: the code, unless invented.
+
+    The Memorial Cup spans leagues, so it has no entry in LEAGUES and no
+    invented name: it is shown as it is."""
+    if code not in LEAGUES:
+        return code
     invented = _invented(league, code)
     return code if invented is None else invented["short"]
 

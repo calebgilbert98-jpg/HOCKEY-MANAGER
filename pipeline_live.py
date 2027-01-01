@@ -34,8 +34,9 @@ every simmed day (and once a week for the heavier decisions) it drives
   get inbox recommendations, never auto-moves): injury-hole recalls,
   merit recalls, waiver-exempt merit swaps, buried-prospect Europe
   loans with expiry/return, prospect->AHL promotions. Cooldowns stop
-  yo-yo moves. AI reads displayed grades/production only, never the
-  hidden true grade;
+  yo-yo moves. Potential is read from displayed grades only, never the
+  hidden true grade; current ability is the real overall_rating(), as
+  a club knows the players it already employs;
 - rights clocks: days-to-expiry from the game's own stamped fields
   (``rights_expiry_year``; CHL 4/3/2y by draft age, NCAA/Europe 4y --
   the live rulebook, not pipeline_world's simplified 2/4/4), human

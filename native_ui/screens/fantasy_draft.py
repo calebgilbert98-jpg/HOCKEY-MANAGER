@@ -844,10 +844,21 @@ def trade_pick_swap(game, target_overall):
                    and not _same_team(pk.team, mgr.user_team)), None)
     if mine is None or target is None: return "Pick not available to trade."
     val = lambda o: 1000.0 / (o ** 0.7)
+    # Adjacent picks are always within 3% late on, so without a limit one
+    # could climb the board a slot at a time for free.
+    limit = int(getattr(mgr, "PICK_SWAP_LIMIT", 3))
+    used = int(getattr(mgr, "pick_swaps", 0) or 0)
+    if used >= limit:
+        return f"Pick swap limit reached ({limit} per draft)."
+    from game_classes import is_human_managed
+    if is_human_managed(target.team):
+        return (f"{target.team.team_name} is run by another player: "
+                "only they can agree to a swap.")
     # AI accepts only near-even value (3%): 15% allowed repeated climb arbitrage
     if val(mine.overall_pick) < 0.97 * val(target.overall_pick):
         return f"{target.team.team_name} rejects: pick value too far apart."
     mine.team, target.team = target.team, mine.team
+    mgr.pick_swaps = used + 1
     return ""
 
 
@@ -881,6 +892,10 @@ def _pending_pool(game):
                 seen.add(pid)
                 out.append((getattr(team, "team_name", ""), pl))
     return out
+
+
+def _subset(d, keys):
+    return {k: d[k] for k in keys}
 
 
 def _pd_dict(pl, former_team="", season_year=0, salary_override=None,
@@ -1120,9 +1135,10 @@ def get_fantasy_status(game):
                 "age": int(getattr(pk.player, "age", 0) or 0),
                 "potential_grade": _pot_grade(pk.player, user_team),
                 "salary": int(mgr._aav(pk.player)) if hasattr(mgr, "_aav") else 0,
-                **{k: _pd_dict(pk.player, season_year=season_year_of(game), team=user_team)[k]
-                   for k in ("contract", "contract_short", "archetype",
-                             "personality", "ambition")},
+                **_subset(_pd_dict(pk.player, season_year=season_year_of(game),
+                                   team=user_team),
+                          ("contract", "contract_short", "archetype",
+                           "personality", "ambition")),
             } for pk in done
                 if safe_call(lambda: getattr(
                     getattr(pk, "team", None), "team_name", ""), "", context="fantasy_draft/get_fantasy_status") == uname]
@@ -2264,7 +2280,8 @@ class FantasyDraftScreen(BaseScreen):
         if mine and secs:
             if self._timer_left is None:
                 self._timer_left = secs
-            self._count_lbl.setText(self._count_lbl.text() + f" · ⏱ {self._timer_left}s")
+            self._count_base = self._count_lbl.text()
+            self._show_time_left()
             self._pick_timer.start()
         else:
             self._timer_left = None
@@ -3507,7 +3524,12 @@ class FantasyDraftScreen(BaseScreen):
             self._pick_timer.stop()
             self._on_auto()
         else:
-            self.refresh()
+            # Only the clock changed: a full refresh re-read the whole pool.
+            self._show_time_left()
+
+    def _show_time_left(self):
+        self._count_lbl.setText(
+            f"{getattr(self, '_count_base', '')} · ⏱ {self._timer_left}s")
 
     def _on_begin(self):
         confirm = modal.question(

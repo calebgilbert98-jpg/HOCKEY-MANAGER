@@ -4,14 +4,14 @@
 Traits represent exceptional abilities that make players perform better at
 specific skills. A "Big Hitter" throws harder, more frequent checks. A
 "Speedster" creates more breakaways. Traits are earned from attributes
-(typically 86+ on the native 1-100 scale for the headline attribute,
-70-78 for supporting ones) and provide concrete simulation bonuses.
+(usually 86+ on the native 1-100 scale for the headline attribute and
+70-78 for supporting ones; mental traits such as Clutch sit in the 70s) and provide concrete simulation bonuses.
 
 Traits are stored as a list of trait IDs on player.traits.
 """
 
 from dataclasses import dataclass, field
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 
 @dataclass
@@ -156,7 +156,7 @@ SKATER_TRAITS = [
         name="Clutch",
         description="Elevates when the game is on the line.",
         category="mental",
-        requirements=[("pressure_player", 73), ("composure", 71)],  # ~p80 of generated goalies
+        requirements=[("pressure_player", 73), ("composure", 71)],
         sim_effects={
             "overtime_mult": 1.08,
             "shootout_mult": 1.10,
@@ -301,12 +301,17 @@ def has_trait(player, trait_id: str) -> bool:
     return trait_id in (getattr(player, "traits", []) or [])
 
 
-def get_sim_bonus(player, effect_key: str, default: float = 1.0) -> float:
+def get_sim_bonus(player, effect_key: str,
+                  default: Optional[float] = None) -> float:
     """Get the combined multiplier for a sim effect from all player traits.
 
     Multiplicative effects (ending in _mult) multiply together.
     Additive effects (like intimidation) sum together.
+    Without a ``default``, no effect is 1.0 for a multiplier and 0.0 for
+    an additive bonus.
     """
+    if default is None:
+        default = 1.0 if effect_key.endswith("_mult") else 0.0
     traits = get_player_traits(player)
     if not traits:
         return default

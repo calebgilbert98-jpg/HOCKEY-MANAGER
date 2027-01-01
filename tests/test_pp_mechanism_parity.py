@@ -1,4 +1,7 @@
-"""PP mechanism parity lane (2026-12-28).
+"""PP mechanism pricing constants (2026-12-28).
+
+These tests check the shared prices and the shoot multiplier only. They do
+NOT measure PP% in either engine, so they can't prove the two agree.
 
 Audit: spatial PP 11-17%, SH goals ~= PPG, assists spatial < bulk.
 Measured paired seeds 1000-1031 (n=32): PPO 2.55/tg, PP% 16.6,

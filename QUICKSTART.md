@@ -47,7 +47,7 @@ press **Try Again**. To go back yourself, run
 
 ## Start a career (under 5 minutes)
 1. **New Career** → pick your team. Set the **Scoring rate** slider
-   (100% = NHL baseline ~2.60 goals/team/game; it's a league rule,
+   (100% = NHL baseline ~3.02 goals/team/game; it's a league rule,
    saved with the game) → **Start Career**.
 2. Resolve any blocker card (captains, dress shortage — Auto-pick is
    safe), then **Continue / Next Day** to advance.

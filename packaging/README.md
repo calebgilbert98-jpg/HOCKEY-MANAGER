@@ -59,9 +59,10 @@ warn "Windows protected your PC" / "unknown publisher" on first
 run, that is expected and not a virus detection, and the route is
 **More info → check the app name is Puck Dynasty → Run anyway**,
 only for a download from the official releases page; otherwise
-**Don't run**. Players can verify the download against the
-SHA-256 in `update.json` (`Get-FileHash`), and the launcher
-refuses a hash mismatch itself. Do not soften this copy or claim
+**Don't run**. The SHA-256 in `update.json` is for the
+`-update.zip` payload only, and the launcher checks it itself. No
+hash is published for the Setup exe or the portable zip, so never
+tell players to check those against `update.json`. Do not soften this copy or claim
 signing until a certificate actually exists.
 Options if/when Caleb approves a purchase, cheapest first:
 - Azure Trusted Signing (~US$10/mo, identity validation, CI-friendly)

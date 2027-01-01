@@ -104,9 +104,9 @@ for pl in game.league.draft_prospects:
     pl.age = int(getattr(pl, "age", 18) or 18) + 4
 res = ss.grade_outcomes(user, everyone, season=season + 4,
                         date_str="footage-maturity-check")
-print("maturity check (footage-only aging)", res,
+print("SYNTHETIC maturity check (prospects aged 4 years in place)", res,
       [(r["name"], r["graded"], r["mae"], r["bias"], r["weight"])
        for r in ss.reliability_rows(user)])
 tab.refresh(); app.processEvents()
-shot("synthesis_reliability_graded")
+shot("synthesis_reliability_graded_SYNTHETIC_aging")
 print("DONE")

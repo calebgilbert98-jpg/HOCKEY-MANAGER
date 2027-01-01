@@ -27,8 +27,9 @@ protected envelope, never part of the calibrated conversion chain and
 never double-applied in the shared decision layer:
   - GameSim: post-clamp goal probability (simulation.py)
   - AdvancedGameSim/quick: post-grade-clamp shot chance (quick_sim.py)
-  - Lightweight: goal expectation before the score draw (main.py)
-The visualizer renders GameSim events, so it inherits the rate.
+  - Lightweight: goal expectation before the score draw (game_manager.py)
+Watched games (spatial_hockey_engine) do NOT read the rate yet: they play
+at the calibrated level whatever the slider says.
 Multiplayer: the host's save carries the rate in every STATE_SYNC
 snapshot; clients cannot change it locally.
 """
@@ -103,7 +104,12 @@ TIED_THIRD_VOLUME_MULT = 0.88   # tied, 3rd, >=10:00: mild caution
 # sqrt of this, so its PP lift is smaller by construction.
 # RE-ANCHOR 2026-12-24: PP% 16.7 pooled 328g post-deflation
 # (finishers -5 vs goalies -3); deepen 0.09->0.05 / 0.08->0.045.
-PP_CONTEST_MULT = 0.26  # 2026-12-29: season PP% 33 at 0.05, 29.3 at 0.12, 29.1 at 0.20 vs NHL 21.6 -- plateau = grading not binding; 2026-12-30 resolved via PP volume (simulation PP_SHOT_GATE_MULT 0.90->0.60, PP SOG/opp 2.54->1.76, PP 20.5%), contest unchanged so AdvGS sqrt share is untouched
+# 2026-12-29: raised to 0.26. Season PP% was 33 at 0.05, 29.3 at 0.12 and
+# 29.1 at 0.20 (NHL 21.6), so grading had stopped mattering.
+# 2026-12-30: PP% fixed through shot volume instead (simulation
+# PP_SHOT_GATE_MULT 0.90->0.60: PP SOG/opp 2.54->1.76, PP% 20.5).
+# The values below are the current ones; everything above is history.
+PP_CONTEST_MULT = 0.26
 PP_CONTEST_MULT_5V3 = 0.14
 # PP scenario relief (Slice C): the man advantage is scheme relief
 # in the personal-ceiling sense -- seam passes and a moving goalie

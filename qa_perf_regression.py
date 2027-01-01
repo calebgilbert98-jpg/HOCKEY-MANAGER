@@ -2,7 +2,8 @@
 # Copyright (c) 2026 Puck Dynasty contributors. All rights reserved.
 """Regression checks for the Dec24 perf/long-run lane:
 form_cliques cache equivalence, filler reclaim/drop, result-detail
-strip, scout-eye cache. Synthetic, fast, no sim."""
+strip, scout-eye cache. Synthetic, fast, no sim. It checks that the
+caches stay correct; it does not time anything."""
 import os, random, sys, types
 ROOT = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, ROOT); os.chdir(ROOT)
@@ -53,12 +54,14 @@ check("affinity feature math identical", ok)
 roster[0].morale = 30
 c3 = dr.form_cliques(team)
 check("clique mood live after morale change",
+      bool(c3) and [c.get("mood") for c in c3] != [c.get("mood") for c in c1])
+check("clique grouping unchanged by morale",
       [c["member_ids"] for c in c3] == [c["member_ids"] for c in c1])
 # roster change invalidates
 team.roster = roster[:-3]
 c4 = dr.form_cliques(team)
 check("clique regroups on roster change",
-      all(max(c["member_ids"]) < 20 for c in c4))
+      bool(c4) and all(max(c["member_ids"]) < 20 for c in c4))
 
 # --- filler reclaim / drop ---
 import roster_limits as rl

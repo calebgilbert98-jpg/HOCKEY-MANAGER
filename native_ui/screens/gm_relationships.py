@@ -15,6 +15,8 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 
+from game_classes import is_human_managed
+
 from .base import BaseScreen, clear_layout, team_accent
 from .spice import (apply_table_spice, identity_header, kpi_card_grid,
                     spice_bar_panel)
@@ -225,6 +227,7 @@ class GmRelationshipsScreen(BaseScreen):
                     "heat": heat,
                     "trend": trend,
                     "arrow": _TREND_ARROW.get(trend, "\u2192"),
+                    "human": is_human_managed(team),
                 })
             except Exception:
                 continue
@@ -320,9 +323,11 @@ class GmRelationshipsScreen(BaseScreen):
             f"Respect: {r['respect']:+d}  ({r['trend']})",
             f"Heat: {r['heat']}/100",
             "",
-            _TIER_BLURBS.get(tier, ""),
+            # The blurbs describe how an AI GM treats offers.
+            ("Run by another player: respect does not decide how they "
+             "answer you." if r.get("human") else _TIER_BLURBS.get(tier, "")),
             "",
-            _TREND_BLURBS.get(r["trend"], ""),
+            "" if r.get("human") else _TREND_BLURBS.get(r["trend"], ""),
             "",
             "Respect decays toward your stature baseline over time.",
         ]

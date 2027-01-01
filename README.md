@@ -108,14 +108,15 @@ never touches your saved careers or settings.
 - `visualizer_engine.py` — the broadcast game visualizer
 - `game_classes.py` — core data model (players, teams, league)
 - `database_generator.py` — procedural player/database generation
-- `save_load_system.py` — local saves (atomic gzip-pickle with
-  integrity fingerprint); `multiplayer/snapshot.py` is the signed
+- `save_load_system.py` — local saves (atomic, data-only PDSS
+  envelope; older pickle saves load through a restricted reader); `multiplayer/snapshot.py` is the signed
   data-only PDSS envelope used for network state sync
 
 ## Status
 
 Actively developed native beta. Players are generated/fictional
-(real data only in cap/dead-cap/NTC tables). Mod support: commissioner options and **Game > CSV Roster
+(real data only in cap/dead-cap/NTC tables; the NTC table only applies
+to imported real rosters). Mod support: commissioner options and **Game > CSV Roster
 Import** (validate/preview/import teams.csv+players.csv, write a
 playable fictional 32-club template, start a NEW career from an
 import with rollback on failure). No attribute editing anywhere:

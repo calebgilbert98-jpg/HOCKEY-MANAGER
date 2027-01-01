@@ -13,9 +13,9 @@ import os
 import logging
 import logging.handlers
 
-# Ensure repo root is on the path and is the working directory
-# (settings.json/saves/logs are app-relative; double-clicking from
-# elsewhere must not scatter them).
+# Ensure repo root is on the path. settings.json/saves/logs are relative
+# to the working directory, which is set below: the user data folder in an
+# installed build, this folder when run from source.
 _APP_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _APP_DIR)
 # Self-update helper mode: temp copy of the exe swaps the install
@@ -75,8 +75,10 @@ try:
         os.chdir(_data)
     else:
         os.chdir(_APP_DIR)
-except Exception:
-    pass
+except Exception as _e:
+    # Saves would land wherever the game was started from, so say so.
+    print(f"[launcher] WARNING: could not open the data folder: {_e}",
+          file=sys.stderr)
 
 
 def _pd_debug():

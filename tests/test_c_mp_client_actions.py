@@ -83,7 +83,7 @@ def _finances_screen(routed, sent):
                                 "cap_hit": 1, "buyout_cost": 1,
                                 "annual_dead": 1, "dead_years": 1},
               _team=NS(team_name="Client"), _mp_route=route,
-              game=NS(), refresh=lambda: None)
+              game=NS(league=NS(season_year=2031)), refresh=lambda: None)
 
 
 def _patch_fin(monkeypatch, executed, shown):
@@ -97,8 +97,11 @@ def _patch_fin(monkeypatch, executed, shown):
                         lambda *a, **k: shown.append(a[-1]))
     monkeypatch.setattr(fin_mod.modal, "critical",
                         lambda *a, **k: shown.append(a[-1]))
-    monkeypatch.setattr(buyout_window, "execute_buyout",
-                        lambda league, team, player: executed.append(player))
+
+    def execute(league, team, player, season_year=None):
+        executed.append((player, season_year))
+        return 1, 1, 1, [(season_year, 1)]       # total, annual, years, rows
+    monkeypatch.setattr(buyout_window, "execute_buyout", execute)
 
 
 def test_client_buyout_goes_to_the_host(monkeypatch):
@@ -114,4 +117,4 @@ def test_single_player_buyout_still_runs_locally(monkeypatch):
     executed, shown, sent = [], [], []
     _patch_fin(monkeypatch, executed, shown)
     fin_mod.FinancesScreen._execute_buyout(_finances_screen(False, sent))
-    assert len(executed) == 1
+    assert [(p.id, season) for p, season in executed] == [(44, 2032)]

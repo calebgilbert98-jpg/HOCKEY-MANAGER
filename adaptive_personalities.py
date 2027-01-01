@@ -75,6 +75,7 @@ COUNTERS = {
 
 def scout_tendencies(observed, games_watched, scout_skill=70.0):
     """Believed tendencies: observation shrunk toward 0.5 by sample/skill."""
+    games_watched = max(0.0, float(games_watched or 0))
     confidence = min(0.95, (games_watched / (games_watched + 4.0))
                      * (0.6 + scout_skill / 250.0))
     believed = {}

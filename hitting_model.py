@@ -78,7 +78,9 @@ def height_inches(player) -> float:
     if v > 120:                 # centimetres
         return v / 2.54
     if v < 9:                   # feet
-        return v * 12.0
+        v *= 12.0
+    if v < 60:                  # missing or broken data, not a tiny player
+        return REF_HEIGHT_IN
     return v
 
 

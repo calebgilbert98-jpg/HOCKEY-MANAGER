@@ -2,6 +2,11 @@
 "We shouldn't keep failing in the same ways over and over and over."
 Rule: no fix claimed without a guard test in tests/ (CI) or named lane suite rerun at integration; piece-by-piece, neighbour guardrails rerun, held-out seeds, no single-metric claim. Chris guards: no metric without consumer, no AI decision without belief, no silent fallback.
 
+Guards listed here are not all live. `qa_fresh_fix2_*` scripts were never
+committed, so those entries are **missing**; tests named in
+`tests/quarantine.py` are **skipped**, each with its reason there. Anything
+else under `tests/` is live and runs in the full suite before a release.
+
 | Repeat class | Guard |
 |---|---|
 | Definition drift / incommensurable | definitions_ledger loud SchemaError; qa_fresh_fix2_laneA/test_definitions_ledger_v2.py; tests/test_fresh_audit2_guards.py canonical-name ban + metric-consumer census |

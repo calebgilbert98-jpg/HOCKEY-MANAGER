@@ -354,7 +354,9 @@ def _box_team_stats(r, by_id, home_name, away_name):
                 d = e.get("details", {}) or {}
                 if e.get("type") in ("GOAL", "GOAL_ADVANCED"):
                     p = by_id.get(d.get("scorer_id"))
-                    if p is not None and safe_call(lambda: getattr(
+                    if p is None:
+                        continue  # can't say whose shot it was
+                    if safe_call(lambda: getattr(
                             p, "team_name", ""), "",
                             context="boxscore/get_team_name") == home_name:
                         shots_h += 1
@@ -362,7 +364,9 @@ def _box_team_stats(r, by_id, home_name, away_name):
                         shots_a += 1
                 elif e.get("type") in ("SAVE", "SAVE_ADVANCED"):
                     p = by_id.get(d.get("goaltender_id"))
-                    if p is not None and safe_call(lambda: getattr(
+                    if p is None:
+                        continue
+                    if safe_call(lambda: getattr(
                             p, "team_name", ""), "",
                             context="boxscore/get_team_name") == home_name:
                         saves_h += 1

@@ -1043,8 +1043,8 @@ def apply_identity_preset(team: Any, preset_key: str) -> bool:
         for c in changed:
             team.tactics[c] = modules[c]
         fam = _get(team, "tactics_familiarity", 85)
-        team.tactics_familiarity = max(40.0, min(fam, 45)
-                                       if fam > 45 else fam - 10)
+        team.tactics_familiarity = (45.0 if fam > 45
+                                    else min(fam, max(40.0, fam - 10)))
         _bust_tactics_cache(team)
     except Exception:
         return False
@@ -1108,10 +1108,11 @@ def set_team_system(team: Any, category: str, system_key: str,
         # Learning curve: the room has to re-learn its reads.
         fam = _get(team, "tactics_familiarity", 85)
         if mid_game:
-            team.tactics_familiarity = max(35.0, fam - 12)
+            team.tactics_familiarity = min(fam, max(35.0, fam - 12))
         else:
-            team.tactics_familiarity = max(
-                45.0, min(fam, 45) if fam > 45 else fam - 10)
+            # Down to 45 at most. A room already below that stays put: a
+            # change must never teach it something.
+            team.tactics_familiarity = min(fam, 45.0)
         _bust_tactics_cache(team)
     except Exception:
         return False
@@ -1601,9 +1602,10 @@ def resolve_team_tactics(team: Any) -> Dict[str, float]:
     # edge forever (Aggressive PK was strictly worse than doing
     # nothing). Passive kill = fewer SH counters; aggressive kill
     # hunts them. Aggressive PP = more SH chances against.
-    # Multipliers are relative to the AI/default settings
-    # (Offensive PP / Defensive PK = 1.0), so the seeded league's
-    # calibration is unchanged.
+    # The short-handed multipliers below are relative to the AI/default
+    # settings (Offensive PP / Defensive PK = 1.0), so the seeded league's
+    # calibration is unchanged. _pp_legacy and _pk_legacy above are not:
+    # their default is 1.05, and the league was calibrated with it.
     _pk_sh = {"Very Defensive": 0.55, "Defensive": 1.0,
               "Balanced": 1.25, "Aggressive": 1.60}.get(
                   getattr(team, "tactic_penalty_kill", "Defensive")

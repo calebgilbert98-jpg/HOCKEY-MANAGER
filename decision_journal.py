@@ -66,6 +66,12 @@ def _ovr(p):
         return 0
 
 
+def _is_human(team):
+    """Run by a person: the local user or a multiplayer client."""
+    from game_classes import is_human_managed
+    return bool(is_human_managed(team))
+
+
 def _is_goalie(p):
     from position_utils import is_goalie as _shared_is_goalie
     return _shared_is_goalie(p)
@@ -300,8 +306,7 @@ def record_trade(league, team_a, team_b, a_assets, b_assets,
         otl = _i(getattr(t, "ot_losses", 0))
         if w or l or otl:
             ctx[key] = f"{w}-{l}-{otl}"
-    human = bool(getattr(team_a, "is_user_team", False)
-                 or getattr(team_b, "is_user_team", False))
+    human = _is_human(team_a) or _is_human(team_b)
     return record(
         league, "trade", date=date_str,
         season=_season_of(league, date_str), team=a_name,
@@ -363,8 +368,7 @@ def record_signing(anchor, team, player, aav, years, *, date="",
     return record(
         anchor if league is not None else team, "signing", date=date,
         season=season, team=tname,
-        actor=actor or ("user" if getattr(team, "is_user_team", False)
-                        else "ai"),
+        actor=actor or ("user" if _is_human(team) else "ai"),
         title=f"{tname} {verb} {pname}",
         detail=f"{pname}: ${_i(aav):,}/yr × {_i(years)}y"
                + (f" (ask ${_i(asking):,})" if asking else ""),
@@ -391,7 +395,7 @@ def record_coach_request(anchor, team, coach, player, role, listened,
     return record(
         anchor if league is not None else team, "coach", date=date,
         season=season, team=tname,
-        actor="user" if getattr(team, "is_user_team", False) else "ai",
+        actor="user" if _is_human(team) else "ai",
         title=f"{tname}: {role_label} for {pname} — "
               f"{'agreed' if listened else 'refused'}",
         detail=f"GM asked {cname} for {role_label} usage for {pname}; "

@@ -7,12 +7,41 @@ work drain asymmetry, slope/noise compression with intercept pivots
 at the steep gates. No score-state or siege-count term anywhere.
 """
 import os
+import ast
+import inspect
 import random
 import sys
+import textwrap
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from simulation import GameSim
+
+
+def gate(intercept, method):
+    """(noise, damp, intercept) as the engine really passes them.
+
+    Finds the _battle_margin call in ``method`` whose intercept starts from
+    ``intercept``, so retuning or removing a gate fails here."""
+    tree = ast.parse(textwrap.dedent(inspect.getsource(
+        getattr(GameSim, method))))
+    found = []
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call)
+                and getattr(node.func, "attr", "") == "_battle_margin"):
+            continue
+        kw = next((k.value for k in node.keywords
+                   if k.arg == "intercept"), None)
+        if isinstance(kw, ast.BinOp):       # constant + a situational bonus
+            kw = kw.left
+        try:
+            vals = [ast.literal_eval(x) for x in (*node.args[2:4], kw)]
+        except (ValueError, TypeError):
+            continue
+        if vals[2] == intercept:
+            found.append(tuple(vals))
+    assert len(found) == 1, (method, found)
+    return found[0]
 
 
 def win_rate(att, dfn, noise, damp, intercept, n=20000, seed=7):
@@ -31,27 +60,30 @@ def win_rate(att, dfn, noise, damp, intercept, n=20000, seed=7):
 def test_dump_gate_gradient_bounded_baseline_held():
     # Typical gap ~+7.7 (2-attr sums ~168 vs ~160); talent+8 shifts
     # the gap by +-16. Old gate: .706/.432 measured in paired games.
-    base = win_rate(168, 160.3, 12, 0.10, -1.6)
-    strong = win_rate(184, 160.3, 12, 0.10, -1.6)
-    weak = win_rate(168, 176.3, 12, 0.10, -1.6)
+    g = gate(-1.6, "_attempt_dump_in")
+    base = win_rate(168, 160.3, *g)
+    strong = win_rate(184, 160.3, *g)
+    weak = win_rate(168, 176.3, *g)
     assert 0.45 < base < 0.58, base
     assert strong - weak < 0.20, (strong, weak)
     assert strong > base > weak
 
 
 def test_pass_entry_gradient_bounded():
-    base = win_rate(162.5, 160, 12, 0.10, -0.5)
-    strong = win_rate(178.5, 160, 12, 0.10, -0.5)
-    weak = win_rate(162.5, 176, 12, 0.10, -0.5)
+    g = gate(-0.5, "_attempt_pass_entry")
+    base = win_rate(162.5, 160, *g)
+    strong = win_rate(178.5, 160, *g)
+    weak = win_rate(162.5, 176, *g)
     assert 0.42 < base < 0.56, base
     assert strong - weak < 0.20, (strong, weak)
 
 
 def test_cycle_gate_gradient_bounded():
     # Per-attribute averages; talent gap shift +-8.
-    base = win_rate(74.2, 80, 16, 0.16, 1.2)
-    strong = win_rate(82.2, 80, 16, 0.16, 1.2)
-    weak = win_rate(74.2, 88, 16, 0.16, 1.2)
+    g = gate(1.2, "_resolve_offensive_cycle")
+    base = win_rate(74.2, 80, *g)
+    strong = win_rate(82.2, 80, *g)
+    weak = win_rate(74.2, 88, *g)
     assert 0.42 < base < 0.58, base
     assert strong - weak < 0.14, (strong, weak)
 

@@ -587,9 +587,10 @@ class DevelopmentScreen(BaseScreen):
                 if not getattr(gm, "training_programs", None):
                     gm.training_programs = {}
                 gm.training_programs[pkey] = prog
-            # First session runs immediately (legacy flat trainer,
-            # 60 min, quality 12) -- desktop parity.
-            session = engine.execute_practice(player, ptype, pint, 60, 12)
+            # First session runs immediately, with the club's own coaches
+            # like Run Single Session.
+            session = engine.execute_practice(player, ptype, pint, 60, 12,
+                                              team=_team)
             modal.information(
                 self, "Training Program Assigned",
                 f"{getattr(player, 'full_name', 'Player')} assigned to "
@@ -1537,9 +1538,7 @@ class DevelopmentScreen(BaseScreen):
         self._clear(self._prospects_list)
         roster, ahl, prospects = self._squads()
         ahl_ids = {id(p) for p in ahl}
-        in_program = {str(getattr(p, "id", None))
-                      for e in self._programs for p in ()}
-        in_program |= {e["pid"] for e in self._programs}
+        in_program = {e["pid"] for e in self._programs}
         young = []
         for p in list(roster) + list(ahl):
             try:

@@ -326,7 +326,9 @@ def run_slider(n, workers):
     gpgs = [res["rates"][str(r)]["gpg_team"]["mean"] for r in rates]
     res["monotonic"] = all(b >= a for a, b in zip(gpgs, gpgs[1:]))
     res["ratio_140_70"] = round(gpgs[-1]/gpgs[0], 3) if gpgs[0] else None
-    res["pass_100_band"] = 2.35 <= gpgs[2] <= 2.85
+    from balance_validate import BANDS
+    lo, hi = BANDS["team_goals_per_game"][0]
+    res["pass_100_band"] = lo <= gpgs[2] <= hi
     return res
 
 # ---- season -------------------------------------------------------------
@@ -353,9 +355,13 @@ def season_task(s):
     pairs = []
     for i in range(0, len(slots), 2):
         h, a = slots[i], slots[i+1]
-        if h == a:  # swap away slot with previous pair's away (counts preserved)
-            prev_h, prev_a = pairs[-1]
-            pairs[-1] = (prev_h, a); a = prev_a
+        if h == a:  # swap away slots with an earlier pair (counts preserved)
+            k = next((k for k in range(len(pairs) - 1, -1, -1)
+                      if h not in pairs[k]), None)
+            if k is None:
+                continue  # nobody to swap with yet: drop this one game
+            prev_h, prev_a = pairs[k]
+            pairs[k] = (prev_h, a); a = prev_a
         pairs.append((h, a))
     pts = Counter(); wins = Counter(); goals = []; ots = 0
     ppg = ppo = 0; inj_samples = []

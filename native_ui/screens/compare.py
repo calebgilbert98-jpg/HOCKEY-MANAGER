@@ -657,8 +657,7 @@ class CompareScreen(BaseScreen):
         ls = last_season_line(p)
         gp_now = safe_call(lambda: int(getattr(st, "games_played", 0) or 0),
                            0, context="compare/_player_data")
-        self._stats_label = "Season Stats" if gp_now else \
-            ("Last Season Stats" if ls else "Season Stats")
+        stats_last_season = bool(ls) and not gp_now
         stats = []
         if goalie:
             for key, label, field, hb in _STAT_DEFS_GOALIE:
@@ -801,6 +800,7 @@ class CompareScreen(BaseScreen):
         return {"obj": p, "name": str(name), "team": team_name,
                 "position": pos, "age": age, "overall": self._overall(p),
                 "is_goalie": goalie, "stats": stats, "contract": contract,
+                "stats_last_season": stats_last_season,
                 "contract_summary": _ci["summary"], **_ident,
                 "profile": profile, "attr_groups": attr_groups}
 
@@ -849,7 +849,15 @@ class CompareScreen(BaseScreen):
                           for s_ in d.get("profile", [])
                           if s_["key"] == key), key)
             rows.append(("row", label, _cells_for(key, "profile")))
-        rows.append(("section", getattr(self, "_stats_label", "Season Stats")))
+        last = [bool(d.get("stats_last_season")) for d in datas]
+        rows.append(("section", "Last Season Stats" if all(last)
+                     else "Season Stats"))
+        if any(last) and not all(last):
+            # One heading can't name both: say which season per player.
+            rows.append(("row", "Stats from", [
+                {"display": "Last season" if old else "This season",
+                 "numval": None, "higher_better": True, "bar": False}
+                for old in last]))
         stat_labels = {}
         for d in datas:
             for s in d["stats"]:

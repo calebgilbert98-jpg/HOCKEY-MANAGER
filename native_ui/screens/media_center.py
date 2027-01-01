@@ -743,7 +743,7 @@ class MediaCenterScreen(BaseScreen):
                 pass
 
     def _skip_all_events(self):
-        """Skip every pending event (auto-handled professionally)."""
+        """Skip every pending event, each exactly like a single Skip."""
         ms = _media_system(_resolve_gm(self.game))
         if ms is None:
             return
@@ -755,7 +755,7 @@ class MediaCenterScreen(BaseScreen):
         ans = _modal.question(
             self, "Skip All Events",
             f"Skip all {len(pending)} pending media events?\n\n"
-            "They will be auto-handled professionally.")
+            "Nobody is interviewed and nothing changes.")
         if ans != QMessageBox.Yes:
             return
         # NOTE: backend skip_all_pending_events() calls the dict-shaped
@@ -764,12 +764,11 @@ class MediaCenterScreen(BaseScreen):
         # path instead so nothing is left stuck pending.
         for event in list(pending):
             try:
-                self._resolve_event(event, "professional")
+                self._skip_event(event)
             except Exception:
                 continue
         _modal.information(self, "Events Skipped",
-                           f"All {len(pending)} events handled "
-                           "professionally.")
+                           f"Skipped {len(pending)} events.")
 
     # ------------------------------------------------------------------
     # Display

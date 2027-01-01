@@ -1752,8 +1752,12 @@ def generate_draft_class(num_prospects: int = 224, quality: str = "Normal",
         for _i, _p in enumerate(prospects):
             if _i < 96:  # rounds 1-3: no hidden elites, only the gem table
                 continue
-            if getattr(_p, "generational", False):
-                continue
+            if (getattr(_p, "generational", False)
+                    or getattr(_p, "hidden_gem", False)
+                    or str(getattr(_p, "true_potential_grade", "") or
+                           getattr(_p, "potential_grade", ""))
+                    in ("A-", "A", "A+")):
+                continue  # only ever an upgrade, and never over a gem
             if random.random() < 0.005:
                 _p.true_potential_grade = "A" if random.random() < 0.25 else "A-"
                 _n_elite_hidden += 1

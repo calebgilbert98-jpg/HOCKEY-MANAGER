@@ -96,6 +96,14 @@ def _is_goalie(p):
         return False
 
 
+def _ovr_key(p):
+    """Overall for cache keys, so a changed rating refreshes the tables."""
+    try:
+        return int(float(p.overall_rating()) * 1000)
+    except Exception:
+        return 0
+
+
 def _pstat(p, field, default=0):
     """Authoritative season stat for a player.
 
@@ -186,7 +194,7 @@ def _state_fingerprint(game):
                                or 0) * 1000)
                     gaa += int((getattr(st, "goals_against_avg", 0)
                                 or 0) * 100)
-                ovr += int((getattr(pl, "overall", 0) or 0) * 1000)
+                ovr += _ovr_key(pl)
     hist = getattr(gm, "league_history", None) or getattr(
         game, "league_history", None)
     champs = 0
@@ -837,7 +845,7 @@ class StatsScreen(BaseScreen):
                getattr(st, "assists", 0), getattr(st, "shots", 0),
                getattr(st, "shots_against", 0), getattr(st, "saves", 0),
                getattr(st, "goals_against", 0), getattr(st, "wins", 0),
-               getattr(p, "age", 0), getattr(p, "overall", 0))
+               getattr(p, "age", 0), _ovr_key(p))
         hit = self._metrics_cache.get(key)
         if hit is None:
             hit = compute()

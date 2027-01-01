@@ -426,9 +426,9 @@ def test_r6_planner_counts_pending_activation_for_dress_minimum():
     assert ok, "LTIR placement must succeed"
     star.is_injured = False
     star.games_remaining_injured = 0
-    # $107M charge vs $104M cap + $0 pool-after = $3M shortfall.
+    # $106M charge vs $104M cap + $0 pool-after = $2M shortfall.
     blocked = irs.healed_ltir_blocked(t)
-    assert len(blocked) == 1 and blocked[0][1] > 0
+    assert len(blocked) == 1 and blocked[0][1] == 2_000_000
 
     ok, msg = irs.auto_activate_healed_ltir(t, star, date(2026, 11, 1))
     assert ok, f"demote+activate must succeed, not report no-safe-move: {msg}"
