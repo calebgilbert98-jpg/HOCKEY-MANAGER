@@ -48,6 +48,7 @@ from native_ui.safe import safe_call
 from .watch import draw_rink, RINK_L, RINK_W
 from native_ui.dialogs import modal
 from native_ui.theme import TOKENS, style_text
+from nhl_schedule_rules import SEASON_END
 
 
 # ----------------------------------------------------------------------
@@ -115,7 +116,7 @@ def _fmt_ts(sec):
     return f"{sec // 60}:{sec % 60:02d}"
 
 
-def _period_label(p):
+def _period_label(p, playoffs=False):
     try:
         p = int(p)
     except (TypeError, ValueError):
@@ -124,7 +125,36 @@ def _period_label(p):
         return f"P{p}"
     if p == 4:
         return "OT"
-    return "SO"
+    return f"{p - 3}OT" if playoffs else "SO"
+
+
+def _is_playoff(result):
+    """The result's own word where it has one; older results only have
+    their date, and the regular season is over by April 25."""
+    for key in ("playoff", "is_playoff", "playoffs"):
+        if key in result:
+            return bool(result[key])
+    when = result.get("date")
+    month, day = getattr(when, "month", 0), getattr(when, "day", 0)
+    return (month, day) > SEASON_END and month < 8
+
+
+def _event_side(result):
+    """str(pid) -> side, for the men who dressed in this very game."""
+    side = {}
+    lines = result.get("lines")
+    if isinstance(lines, dict):
+        for s, key in enumerate(("home_team", "away_team")):
+            todo = [lines.get(_team_name(result.get(key)))]
+            while todo:
+                part = todo.pop()
+                if isinstance(part, dict):
+                    todo.extend(part.values())
+                elif isinstance(part, (list, tuple)):
+                    todo.extend(part)
+                elif isinstance(part, (int, str)):
+                    side.setdefault(str(part), s)
+    return side
 
 
 def _strip_html(s):
@@ -176,8 +206,9 @@ def _roster_lookup(result):
 
 
 def _side_lookup(result):
-    """str(pid) -> 0 (home) / 1 (away), from each team's own roster."""
-    side = {}
+    """str(pid) -> 0 (home) / 1 (away): the lines that game was played
+    with, then today's rosters for anyone they don't name."""
+    side = _event_side(result)
     for key, s in (("home_team", 0), ("away_team", 1)):
         try:
             team = result.get(key)
@@ -290,7 +321,7 @@ def _event_game_time(e):
     return period, (period - 1) * 1200.0 + ts
 
 
-def _event_text(e, by_id):
+def _event_text(e, by_id, playoffs=False):
     """One stored event_log entry -> HTML row (replay.js eventLine)."""
     t = str(e.get("type", "") or "").upper()
     d = e.get("details") or {}
@@ -298,7 +329,7 @@ def _event_text(e, by_id):
         d = {}
     period = d.get("period", e.get("period", 1))
     ts = _fmt_ts(e.get("timestamp", 0))
-    pre = (f'<span style="color:{TOKENS["muted2"]}">{_period_label(period)} '
+    pre = (f'<span style="color:{TOKENS["muted2"]}">{_period_label(period, playoffs)} '
            f'{ts}</span> ')
     if t == "SHOOTOUT_GOAL":
         return pre + "🚨 <b>Shootout winner</b>."
@@ -361,6 +392,7 @@ class ReplayScreen(BaseScreen):
         self._games = []        # newest-first result summaries
         self._pending_idx = None
         self._events = []
+        self._playoff = False
         self._by_id = {}
         self._side = {}
         self._meta = {}
@@ -581,11 +613,17 @@ class ReplayScreen(BaseScreen):
     # -- public / lifecycle -------------------------------------------
 
     def set_game(self, game_idx):
-        """/replay?idx=N deep-link equivalent: pick a completed game."""
-        try:
-            self._pending_idx = int(game_idx)
-        except (TypeError, ValueError):
-            self._pending_idx = None
+        """/replay?idx=N deep-link equivalent: pick a completed game, by
+        its place in the list or as the result itself. The result is the
+        safe one: places shift when another game is played."""
+        self._pending_idx = None
+        if isinstance(game_idx, dict):
+            self._pending_idx = game_idx
+        else:
+            try:
+                self._pending_idx = _past_results(self.game)[int(game_idx)]
+            except (TypeError, ValueError, IndexError) as e:
+                print(f"[replay] no game {game_idx!r}: {e}")
         self.refresh()
 
     def refresh(self):
@@ -625,7 +663,7 @@ class ReplayScreen(BaseScreen):
                 self._combo.addItem("No completed games yet", -1)
             elif self._pending_idx is not None:
                 for i, g in enumerate(self._games):
-                    if g["idx"] == self._pending_idx:
+                    if g["result"] is self._pending_idx:
                         self._combo.setCurrentIndex(i)
                         break
             self._combo.blockSignals(False)
@@ -685,6 +723,7 @@ class ReplayScreen(BaseScreen):
         self._feed_placeholder = None
         self._meta = g
         r = g["result"]
+        self._playoff = _is_playoff(r)
         self._by_id = _roster_lookup(r)
         self._side = _side_lookup(r)
         self._events = [e for e in (r.get("event_log") or [])
@@ -797,7 +836,7 @@ class ReplayScreen(BaseScreen):
         hit = self._row_html_cache.get(key)
         if hit is not None and hit[0] is e:
             return hit[1]
-        text = _event_text(e, self._by_id)
+        text = _event_text(e, self._by_id, self._playoff)
         if compact:
             style = ("font-size:13px;padding:1px 0;"
                      f"border-bottom:1px solid {TOKENS['panel_alt']};")
@@ -861,7 +900,7 @@ class ReplayScreen(BaseScreen):
                     self._seek_anim(k + 1, keep_playing=keep)
                     self._status.setText(
                         f"Jumped to big moment at "
-                        f"{_period_label(evs[k]['period'])} "
+                        f"{_period_label(evs[k]['period'], self._playoff)} "
                         f"{_fmt_ts(evs[k]['ev'].get('timestamp', 0))}.")
                     return
             self._status.setText("No more big moments — at the end.")
@@ -1223,7 +1262,8 @@ class ReplayScreen(BaseScreen):
         if self._quiet:
             return
         if _is_big(ev):
-            self._ticker.setText(_strip_html(_event_text(ev, self._by_id)))
+            self._ticker.setText(_strip_html(
+                _event_text(ev, self._by_id, self._playoff)))
             for key in ("GOAL", "PENALTY_SHOT", "FIGHT", "PENALTY"):
                 if key in et:
                     pace_key = key
@@ -1233,7 +1273,8 @@ class ReplayScreen(BaseScreen):
             self._hold_until = (time.monotonic()
                                 + _PACE.get(pace_key, 1.0))
         elif _is_highlight(ev):
-            self._ticker.setText(_strip_html(_event_text(ev, self._by_id)))
+            self._ticker.setText(_strip_html(
+                _event_text(ev, self._by_id, self._playoff)))
 
     def _finish_anim(self):
         """End of the stream: stop, show the official final score."""
@@ -1520,11 +1561,14 @@ class ReplayScreen(BaseScreen):
             s = a["score"]
             ph = a["playhead"]
             period = int(ph // 1200) + 1
-            remaining = 1200.0 - (ph % 1200.0)
+            short = period == 4 and not self._playoff
+            remaining = max(0.0, (300.0 if short else 1200.0) - ph % 1200.0)
             label = (f"{g.get('away_name', '?')}  {s[1]}  @  "
                      f"{s[0]}  {g.get('home_name', '?')}   ·   "
-                     f"{_period_label(period)} {_fmt_ts(remaining)}")
-            clock = f"{_period_label(period)} {_fmt_ts(remaining)}"
+                     f"{_period_label(period, self._playoff)} "
+                     f"{_fmt_ts(remaining)}")
+            clock = (f"{_period_label(period, self._playoff)} "
+                     f"{_fmt_ts(remaining)}")
             if (label, clock) != self._chrome_text:
                 self._chrome_text = (label, clock)
                 self._scorebug.setText(label)

@@ -1155,7 +1155,7 @@ class AnalyticsScreen(BaseScreen):
         pairs = _assist_pair_rows(self._games(), name_lookup)
         if pairs:
             card3 = self._card(layout,
-                               "Top line combinations (assist pairs)")
+                               "Top line combinations (assist pairs, last 10 games)")
             card3.addWidget(self._make_table(
                 ["Passer", "Scorer", "Goals"],
                 [[r["passer"], r["scorer"], r["goals"]] for r in pairs]))
@@ -1164,6 +1164,11 @@ class AnalyticsScreen(BaseScreen):
     def _render_analyst(self, team):
         layout = self._layout_ask_the_analyst
         self._clear_layout(layout)
+        note = QLabel("The analyst works from the latest game and the last "
+                      "five, whichever game is picked above.")
+        note.setWordWrap(True)
+        style_text(note, "muted", 12)
+        layout.addWidget(note)
         sections = _analyst_report(team)
         for heading_text, lines in sections:
             card = self._card(layout, heading_text)

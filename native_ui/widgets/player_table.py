@@ -93,7 +93,8 @@ class PlayerTable(QTableWidget):
                 # Extension (and IR/waivers) for the whole affiliate.
                 if team and player in (
                         list(getattr(team, "roster", None) or [])
-                        + list(getattr(team, "ahl_roster", None) or [])):
+                        + list(getattr(team, "ahl_roster", None) or [])
+                        + list(getattr(team, "prospects", None) or [])):
                     is_user = True
             except Exception:
                 pass

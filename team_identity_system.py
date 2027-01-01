@@ -7,6 +7,8 @@ import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
 from dataclasses import dataclass
 
+from nhl_teams import for_club
+
 @dataclass
 class TeamColors:
     """Team color scheme including primary, secondary, and accent colors"""
@@ -259,8 +261,8 @@ class NHLTeamIdentity:
         }
     
     def get_team_colors(self, team_name: str) -> Optional[TeamColors]:
-        """Get color scheme for specified team"""
-        return self.team_colors.get(team_name)
+        """Colours for a club, under any of the names it goes by."""
+        return for_club(self.team_colors, team_name)
     
     def get_team_primary_color(self, team_name: str) -> str:
         """Get primary color for team"""
@@ -408,6 +410,11 @@ def _darken(hex_color: str, factor: float = 0.85) -> str:
         return hex_color
 
 
+# Under this a club's first colour vanishes on the dark screens, for the
+# accent and the text alike, and its second colour is used.
+_TOO_DARK = 0.09
+
+
 def accent_for_team(team_name) -> tuple:
     """Return (accent, hover, text_on_accent) for a team name.
 
@@ -422,17 +429,11 @@ def accent_for_team(team_name) -> tuple:
     colors = None
     try:
         colors = nhl_identity.get_team_colors(team_name)
-        if colors is None and team_name:
-            key = str(team_name).strip().lower()
-            for name, c in nhl_identity.team_colors.items():
-                if name.lower() == key:
-                    colors = c
-                    break
     except Exception:
         colors = None
     if colors is None:
         return _DEFAULT_ACCENT
-    if _luminance(colors.primary) < 0.09:
+    if _luminance(colors.primary) < _TOO_DARK:
         base, text = colors.secondary, colors.text_on_secondary
     else:
         base, text = colors.primary, colors.text_on_primary
@@ -463,15 +464,9 @@ def text_color_for_team(team_name) -> str:
     """
     try:
         colors = nhl_identity.get_team_colors(team_name)
-        if colors is None and team_name:
-            key = str(team_name).strip().lower()
-            for name, c in nhl_identity.team_colors.items():
-                if name.lower() == key:
-                    colors = c
-                    break
         if colors is None:
             return _DEFAULT_ACCENT[0]
-        if _luminance(colors.primary) < 0.15:
+        if _luminance(colors.primary) < _TOO_DARK:
             candidate = colors.secondary
         else:
             candidate = colors.primary
@@ -493,12 +488,6 @@ def dot_colors_for_team(team_name) -> tuple:
     """
     try:
         colors = nhl_identity.get_team_colors(team_name)
-        if colors is None and team_name:
-            key = str(team_name).strip().lower()
-            for name, c in nhl_identity.team_colors.items():
-                if name.lower() == key:
-                    colors = c
-                    break
         if colors is None:
             return None, None
         return colors.primary, colors.secondary
@@ -517,12 +506,6 @@ def jersey_chip(parent, team_name, w=46, h=26):
     cv = tk.Canvas(parent, width=w, height=h, highlightthickness=0, bd=0)
     try:
         colors = nhl_identity.get_team_colors(team_name)
-        if colors is None and team_name:
-            key = str(team_name).strip().lower()
-            for name, c in nhl_identity.team_colors.items():
-                if name.lower() == key:
-                    colors = c
-                    break
         body = colors.primary if colors else "#2a2e35"
         stripe = colors.secondary if colors else "#3B82F6"
         trim = (colors.text_on_secondary if colors

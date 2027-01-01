@@ -434,6 +434,12 @@ def apply_injury(player, spec, team=None):
             bool(spec.get("concussion", False))))))
     except Exception:
         pass
+    try:
+        from player_traits import get_sim_bonus
+        games = max(1, int(round(
+            games * get_sim_bonus(player, "injury_duration_mult"))))
+    except Exception:
+        pass
     type_label = spec.get("type", "Undisclosed injury")
     # Career-ending roll: only on serious injuries (13+ games), very rare
     _career_ending = False
@@ -670,14 +676,9 @@ def roll_setback(player, team):
 # ---------------------------------------------------------------------------
 # Long-term injury bookkeeping -> AI replacement (flagged follow-up)
 # ---------------------------------------------------------------------------
-# The injury side is fully built here (queue + flag on the team object).
-# The AI CONSUMER is a flagged follow-up, not half-built:
-#   ai_team_management._evaluate_roster_moves should read
-#   team.injury_callup_queue (list of {player_id, position, games_out, name})
-#   when team.needs_injury_replacement is set, and create AIDecision
-#   injury_callup entries promoting a healthy AHL skater at the same
-#   position -- with cap/roster-legality checks and a send-down when the
-#   injured player returns. That is feature-sized; see W4 report.
+# A record only. AI clubs replace injured men through the daily lineup
+# check (roster_limits.ensure_dressed_lineup_auto), which looks at who can
+# dress rather than at this queue.
 
 def flag_long_term_injury(team, player, games):
     """Record a 10+ game injury for AI replacement consideration."""

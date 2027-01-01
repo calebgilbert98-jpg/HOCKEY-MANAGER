@@ -224,11 +224,6 @@ SUPPORTED_ACTIONS = {
     "set_jersey",       # params: {team_id, player_id, number}
     "set_weekly_practice",  # params: {team_id, focus, intensity, bag_skate}
     "set_trade_block",  # params: {team_id, player_ids: [...]}
-    "sign_free_agent",  # params: {team_id, player_id, contract: {...}}
-    "propose_trade",    # params: {team_id, partner_team_id, offer: {...}}
-    "release_player",   # params: {team_id, player_id}
-    "send_to_minors",   # params: {team_id, player_id}
-    "call_up",          # params: {team_id, player_id}
     # Morale / coaching-room actions (Phase 2): mutate the canonical room
     # state on the host; every manager sees the effects via STATE_SYNC.
     "advise_coach",     # params: {team_id, advice_type, target_player_id?}
@@ -254,18 +249,16 @@ SUPPORTED_ACTIONS = {
     "extend_contract",  # params: {team_id, player_id, salary, years,
                         #          clause?: none|ntc|nmc|mntc, clause_teams?: int}
     "propose_trade",    # params: {team_id, partner_team_id, offer: {...}}
-    "trade_response",   # params: {team_id, offer_id, decision: accept|reject}
-    "ntc_waiver_answer",# params: {team_id, player_id, approved: bool}
     # Staff / scouting / practice / room (Phase 2).
     "hire_staff",       # params: {team_id, staff_id, role, salary, years, assignment: nhl|ahl}
     "fire_staff",       # params: {team_id, staff_id}
     "assign_scout",     # params: {team_id, scout_id, region} or
                         #   {scout_id, player_id} or {player_id, cancel}
-    "set_practice",
+    "set_practice",     # params: {team_id, focus, intensity}
     "start_practice_plan",  # params: {team_id, player_id, practice_type,
                            #          intensity, total_sessions}
     "offer_sheet",        # params: {team_id, player_id, aav, years}
-    "request_save",       # params: {team_id} -- client asks host to save     # params: {team_id, focus, intensity}
+    "request_save",       # params: {team_id} -- client asks host to save
     "practice_session", # params: {team_id, player_id, practice_type, intensity, duration, trainer_quality}
     "team_talk",        # params: {team_id, tone, situation, speaker?} or
                        #          {option, message_id, opt_index} bundle
@@ -273,6 +266,7 @@ SUPPORTED_ACTIONS = {
                        #          {answers, message_id, q_index, ans_index}
     "draft_pick",       # params: {team_id, clock_id, player_id} (entry draft)
     "return_to_junior", # params: {team_id, player_id}
+    "injured_reserve",  # params: {team_id, player_id, move: IR|LTIR|activate}
     "fantasy_draft_pick",  # params: {team_id, clock_id, player_id}
     "answer_ai_offer",  # params: {team_id, negotiation_id,
                         #          decision: accept|decline} -- AI's inbox offer
@@ -344,6 +338,11 @@ def encode_message(msg_type: str, seq: int, payload: Optional[Dict[str, Any]] = 
         raise ProtocolError(f"unknown message type: {msg_type!r}")
     body = {"type": msg_type, "seq": seq, "ts": time.time()}
     if payload:
+        # The frame header is the sender's: a payload can't rename it.
+        if payload.get("type", msg_type) != msg_type \
+                or payload.get("seq", seq) != seq:
+            raise ProtocolError(
+                f"{msg_type} payload carries its own type or seq")
         body.update(payload)
     blob = pickle.dumps(body, protocol=pickle.HIGHEST_PROTOCOL)
     if len(blob) > MAX_MESSAGE_SIZE:

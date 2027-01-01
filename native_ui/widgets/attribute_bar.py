@@ -142,7 +142,7 @@ class AttributeBar(QWidget):
         else:
             layout.addWidget(self._val_label)
 
-    def set_value(self, value):
+    def set_value(self, value, value_text=None):
         color = _bar_color(value)
         self._bar.setValue(
             rescale(value) if (getattr(self, "_card", False)

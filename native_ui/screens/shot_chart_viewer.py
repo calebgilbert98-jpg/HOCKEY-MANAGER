@@ -163,14 +163,13 @@ class ShotChartViewerScreen(BaseScreen):
     def _store(self):
         from shot_charts import ShotChartStore
         game = getattr(self.game, "game_manager", None) or self.game
-        store = getattr(game, "shot_chart_store", None)
-        if store is None:
-            store = ShotChartStore()
-            try:
-                game.shot_chart_store = store
-            except Exception:
-                pass
-        return store
+        # Looking never makes one: the Watch screen does, with a game in it.
+        return getattr(game, "shot_chart_store", None) or ShotChartStore()
+
+    def hideEvent(self, event):
+        # A chart asked for by name is for that visit only.
+        self._explicit = False
+        super().hideEvent(event)
 
     def set_view(self, game_id=None, team_name=None, player_id=None):
         """Load shots for a game, team, or player."""
@@ -193,8 +192,12 @@ class ShotChartViewerScreen(BaseScreen):
             self._explicit = True
             self._all_shots = list(shots or [])
             self._apply_filters()
-        except Exception:
-            pass
+        except Exception as e:
+            print(f"[shot_chart] could not load: {e!r}")
+            self._all_shots = self._shots = []
+            self._chart_title = "Shot Chart — this chart could not be read"
+            self._title_label.setText(self._chart_title)
+            self._rink.set_shots([])
 
     def _load_scope(self):
         """Auto-load from the scope picker (latest game by default)."""

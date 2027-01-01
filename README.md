@@ -5,7 +5,7 @@ Football Manager. Take over an NHL franchise: manage the roster, set
 tactics and lines, develop prospects, work the trade market, and watch
 every game unfold in a broadcast-style visualizer.
 
-**Version:** 0.26.113 (the `VERSION` file is the source of
+**Version:** 0.26.114 (the `VERSION` file is the source of
 truth — see `CHANGELOG.md` and `KNOWN_ISSUES.md`)
 
 ## Features
@@ -76,7 +76,7 @@ no `.exe` or installer inside it — don't hunt for one.
    on Windows).
 2. **Launch:** double-click `Puck Dynasty.bat`, or run
    `pip install -r requirements-lock.txt` once (PySide6, Pillow,
-   Flask, customtkinter) then `python puck_dynasty_native.py`.
+   customtkinter) then `python puck_dynasty_native.py`.
 3. **New game:** New Career, pick your team, set the scoring-rate
    slider, and drop the puck. See `QUICKSTART.md`.
 

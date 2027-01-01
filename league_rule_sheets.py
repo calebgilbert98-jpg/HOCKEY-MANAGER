@@ -16,6 +16,11 @@ sheet steps from an 82-game sheet to the current 84-game sheet).
 adding a future era never rewrites history, and a scheduled rule
 change (world_event_scheduler) is just a new era sheet.
 
+The sheets are a reference and a record. The schedule, standings, overtime
+and draft code of the NHL does not read them: what an edit there would do to
+a running season is a design decision nobody has made. The structure check
+(``league_structure_validator``) is what measures a league against its sheet.
+
 Defaults mirror the values the game already plays by (NHL 84 games /
 16 playoff teams / best-of-7, AHL 48 / 16 / best-of-5, pipeline leagues
 from ``pipeline_leagues.LEAGUES`` when importable) so adopting sheets
@@ -74,7 +79,7 @@ class RuleSheet:
     salary_cap_enabled: bool = True
     trade_deadline: str = "03-07"               # MM-DD
     season_start: str = "10-07"                 # MM-DD (regular season)
-    season_end: str = "04-16"                   # MM-DD
+    season_end: str = "04-25"                   # MM-DD
 
     # -- validation -----------------------------------------------------
     def validate(self) -> List[str]:
@@ -159,10 +164,10 @@ def _default_sheets() -> List[RuleSheet]:
         # 82-game era preserved behind it.
         RuleSheet("NHL", "National Hockey League", 1900, 2025,
                   games_per_team=82, season_start="10-07",
-                  season_end="04-16"),
+                  season_end="04-25"),
         RuleSheet("NHL", "National Hockey League", 2026, None,
                   games_per_team=84, season_start="10-01",
-                  season_end="04-16"),
+                  season_end="04-25"),
         # AHL as the game plays it: 48 games, top 16, best-of-5.
         RuleSheet("AHL", "American Hockey League", 1900, None,
                   games_per_team=48, playoff_teams=16,
@@ -189,6 +194,25 @@ def _default_sheets() -> List[RuleSheet]:
     except Exception:
         pass
     return sheets
+
+
+def _coerce(field_name: str, value: Any) -> Any:
+    """``value`` as the type the field holds; ValueError when it is not."""
+    like = getattr(RuleSheet(league_code="x"), field_name)
+    if field_name == "import_limit":
+        return None if value in (None, "") else int(value)
+    if isinstance(like, bool):
+        if isinstance(value, str):
+            word = value.strip().lower()
+            if word not in ("true", "false", "yes", "no", "1", "0"):
+                raise ValueError(value)
+            return word in ("true", "yes", "1")
+        return bool(value)
+    if isinstance(like, int):
+        if isinstance(value, float) and value != int(value):
+            raise ValueError(value)
+        return int(value)
+    return str(value)
 
 
 class RuleSheetBook:
@@ -238,8 +262,12 @@ class RuleSheetBook:
         if sheet is None:
             return False, [f"unknown league {code!r}"]
         trial = RuleSheet.from_dict(sheet.to_dict())
-        setattr(trial, field_name, value)
-        errors = trial.validate()
+        try:
+            value = _coerce(field_name, value)
+            setattr(trial, field_name, value)
+            errors = trial.validate()
+        except (TypeError, ValueError):
+            return False, [f"{value!r} is not a value for {field_name}"]
         if errors:
             return False, errors
         setattr(sheet, field_name, value)
@@ -251,9 +279,19 @@ class RuleSheetBook:
         The previous open-ended sheet for the league is closed the
         season before the new one starts, so eras never overlap.
         """
-        errors = sheet.validate()
+        try:
+            errors = sheet.validate()
+        except (TypeError, ValueError) as e:
+            errors = [f"the sheet holds a value of the wrong kind: {e}"]
         if errors:
             return False, errors
+        later = [s for s in self.sheets_for(sheet.league_code)
+                 if s.effective_from_season > sheet.effective_from_season]
+        if later and (sheet.effective_to_season is None
+                      or sheet.effective_to_season
+                      >= later[0].effective_from_season):
+            return False, [f"it would overlap the sheet from "
+                           f"{later[0].effective_from_season}"]
         for s in self.sheets_for(sheet.league_code):
             if s.effective_from_season == sheet.effective_from_season:
                 return False, [f"{sheet.league_code} already has a sheet "

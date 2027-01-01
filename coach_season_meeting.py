@@ -180,10 +180,8 @@ def _num(v, default=0.0) -> float:
 
 
 def _calendar_year() -> int:
-    try:
-        return date.today().year
-    except Exception:
-        return 2026
+    from game_classes import career_today
+    return career_today().year
 
 
 def _shift(key: str, delta: int) -> str:
@@ -470,13 +468,7 @@ def _ambition_drive() -> Dict[str, float]:
 
 
 def _is_win_now_ambitious(coach: Any) -> bool:
-    amb = _coach_ambition(coach)
-    if amb == "stanley_cup":
-        return True
-    try:
-        return amb == "climb" and float(_ambition_drive().get("climb", 0.7)) >= 0.7
-    except Exception:
-        return False
+    return _coach_ambition(coach) in ("stanley_cup", "climb")
 
 
 def _coach_tactical_style(coach: Any) -> str:

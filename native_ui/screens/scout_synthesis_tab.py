@@ -195,11 +195,24 @@ class ScoutSynthesisTab(QWidget):
         if team is None:
             self._result.setText("No club loaded.")
             return
+        from mp_routes import HOST_ONLY_TEXT, is_mp_client
+        if is_mp_client(self.game):
+            self._result.setText(HOST_ONLY_TEXT)
+            return
         season, date_str = _season_date(self.game)
-        ss.sync_from_reports(team, season=season, date_str=date_str)
-        res = ss.cross_check(team, _pool(self.game), season=season,
-                             date_str=date_str, limit=16)
-        if res["filed"]:
+        try:
+            ss.sync_from_reports(team, season=season, date_str=date_str)
+            res = ss.ask_for_cross_checks(
+                team, _pool(self.game), season=season, date_str=date_str)
+        except Exception as e:
+            self._result.setText(f"The cross-check failed: {e}")
+            return
+        if res.get("wait"):
+            self._result.setText(
+                f"Your scouts are still on the last round. They can take "
+                f"new names in {res['wait']} day"
+                f"{'s' if res['wait'] != 1 else ''}.")
+        elif res["filed"]:
             self._result.setText(
                 f"{res['filed']} second opinion(s) filed: "
                 + ", ".join(res["players"][:4])

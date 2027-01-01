@@ -133,10 +133,8 @@ def _num(v, default=0.0) -> float:
 
 
 def _today_str() -> str:
-    try:
-        return date.today().isoformat()
-    except Exception:
-        return ""
+    from game_classes import career_today
+    return career_today().isoformat()
 
 
 def _sibling():
@@ -304,10 +302,8 @@ def arm_checkin(team: Any, quarter: int, season: Optional[int] = None,
         if season is None:
             season = _mandate_season(team)
         if season is None:
-            try:
-                season = date.today().year
-            except Exception:
-                season = 2026
+            from game_classes import career_today
+            season = career_today().year
         if not is_checkin_pending(team):
             for h in ((_mandate(team) or {}).get("checkins") or []):
                 try:

@@ -80,7 +80,8 @@ AMBITION_DRIVE = {
     "developer": 0.25,
 }
 
-POTENTIAL_ORDER = ["F", "D", "C", "B-", "B", "B+", "A-", "A", "A+"]
+POTENTIAL_ORDER = ["F", "D", "D+", "C-", "C", "C+", "B-", "B", "B+",
+                   "A-", "A", "A+"]
 
 
 def _clamp01(x: float) -> float:

@@ -78,6 +78,8 @@ import random
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
+from potential_bands import _GRADE_BASE, _GRADE_STEP
+
 __all__ = [
     "ROUTES",
     "RouteProfile",
@@ -228,10 +230,8 @@ def role_quality(route: str, role: Optional[str] = None,
 # Duck-typed prospect extraction
 # ---------------------------------------------------------------------------
 
-_GRADE_CEILING = {  # letter potential -> numeric ceiling, game scale
-    "F": 62.0, "D": 68.0, "D+": 70.0, "C-": 72.0, "C": 75.0, "C+": 78.0,
-    "B-": 80.0, "B": 83.0, "B+": 86.0, "A-": 89.0, "A": 92.0, "A+": 96.0,
-}
+# letter potential -> numeric ceiling, as the live game caps it
+_GRADE_CEILING = {**_GRADE_BASE, **_GRADE_STEP}
 
 
 def _get(obj: Any, *names: str, default: Any = None) -> Any:

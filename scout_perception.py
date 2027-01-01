@@ -10,7 +10,8 @@ position demands he read well.
 
 Noise model (ported from ScoutingReport._scout_attributes, 1-20 -> 1-100):
     _scout_attributes uses variance bands A:0 B:1 C:2 D:3 F:4 on the 1-20
-    scale, with position-primary attributes one band tighter. Ported x5:
+    scale, with position-primary attributes one band tighter. Ported x5,
+    and never less than _MIN_SPREAD (nobody reads a man exactly):
         half-spread = {'A': 0, 'B': 5, 'C': 10, 'D': 15, 'F': 20}
         primaries tighten by one band: {'A': 0, 'B': 0, 'C': 5,
                                         'D': 10, 'F': 15}
@@ -71,7 +72,7 @@ _MIN_SPREAD = 2               # lane4: never an exact-truth point read
                               # Best read is now a +/-2 interval.
 _MAX_SPREAD = 25              # hard cap after the hit-rate modulator
 # Center offset as a multiple of the interval half-width, by grade.
-# Coverage ~= 1/k. A is a point read (spread 0), k is moot there.
+# Coverage ~= 1/k. An A read is _MIN_SPREAD wide, not exact.
 _CENTER_OFFSET_FACTOR = {'A': 1.15, 'B': 1.20, 'C': 1.25, 'D': 1.35,
                          'F': 1.45}
 

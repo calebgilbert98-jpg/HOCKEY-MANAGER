@@ -89,16 +89,17 @@ def buyout_re_sign_banned(player, team_name, today=None):
         return False
 
 
-def execute_buyout(league, team, player, season_year=None):
+def execute_buyout(league, team, player, season_year=None, today=None):
     """Buy out a player's contract. The single data mutation for ALL
     buyout paths (AI window, user calculator, interactive inbox, MP).
 
     Writes team.buyout_cap_hits keyed by season-start calendar year,
-    removes the player from the roster, and makes him a free agent
+    prices the seasons still to be played on ``today`` (the league's date
+    unless given), removes the player from the roster, and makes him a free agent
     (discoverable via team_name == "Free Agent", like every other path).
     Returns the (total_cost, annual_hit, buyout_years, rows) schedule.
     """
-    from buyout_math import buyout_schedule
+    from buyout_math import buyout_schedule, first_season
     from trade_engine import clear_retention_state as _clr_ret
 
     # Root legality (lane2 round 3): only the owning club can buy a
@@ -114,11 +115,14 @@ def execute_buyout(league, team, player, season_year=None):
         return 0, 0, 0, []
 
     _c = getattr(player, "contract", None)
-    total, annual, byears, rows = buyout_schedule(player)
+    if today is None:
+        today = getattr(league, "current_date", None)
+    total, annual, byears, rows = buyout_schedule(player, today)
     if not rows:
         return total, annual, byears, rows
     if season_year is None:
-        season_year = int(getattr(league, "season_year", 2026) or 2026)
+        season_year = first_season(
+            getattr(league, "season_year", 2026) or 2026, today)
     # AI dead-cap ceiling (see AI_DEAD_CAP_CEILING_FRAC): refuse
     # before mutating anything, same zero-return contract as the
     # non-owner refusal above -- every caller already treats
@@ -180,7 +184,7 @@ def execute_buyout(league, team, player, season_year=None):
     try:
         import datetime as _dt
         player.buyout_ban_team = str(getattr(team, "team_name", "") or "")
-        _today = getattr(league, "current_date", None)
+        _today = today
         if _today is None:
             try:
                 _today = _dt.date(int(season_year), 7, 1)
@@ -199,8 +203,9 @@ def execute_buyout(league, team, player, season_year=None):
     return total, annual, byears, rows
 
 
-def _candidate_rows(team):
+def _candidate_rows(team, today=None):
     """(player, contract, overall, cap_hit) for plausible buyout targets."""
+    from buyout_math import seasons_left
     out = []
     for p in list(getattr(team, "roster", None) or []):
         try:
@@ -209,8 +214,8 @@ def _candidate_rows(team):
                 continue
             if bool(getattr(c, "entry_level", False)):
                 continue  # buying out an ELC is never sensible
-            if int(getattr(c, "years_remaining", 0) or 0) < 1:
-                continue
+            if seasons_left(p, today) < 1:
+                continue            # his deal runs out on its own
             # Allowed, but AI clubs keep the men they gave a clause.
             if bool(getattr(c, "no_movement_clause", False)):
                 continue
@@ -320,6 +325,8 @@ def process_buyout_window(league, app=None, rng=None):
     r = rng or random  # career stream (rng_state.py)
     from buyout_math import buyout_schedule
 
+    today = getattr(league, "current_date", None)
+
     summary = {"ai_buyouts": [], "user_candidates": 0, "window_year": None}
     try:
         summary["window_year"] = int(getattr(league, "season_year", 2026) or 2026) + 1
@@ -354,12 +361,12 @@ def process_buyout_window(league, app=None, rng=None):
                 continue  # comfortable teams don't eat dead cap
             prob = _gm_trigger_prob(team)
             done = 0
-            cands = _candidate_rows(team)
+            cands = _candidate_rows(team, today)
             # Biggest savings first (the most tempting lever).
             scored = []
             for (p, c, ovr, cap_hit) in cands:
                 try:
-                    _t, _a, _y, rows = buyout_schedule(p)
+                    _t, _a, _y, rows = buyout_schedule(p, today)
                     y1 = rows[0][2] if rows else 0
                 except Exception:
                     y1 = 0
@@ -406,17 +413,17 @@ def process_buyout_window(league, app=None, rng=None):
                 if _is_user_team(league, team) \
                         or bool(getattr(team, "is_user_team", False)):
                     summary["user_candidates"] = len(
-                        _candidate_rows(team))
+                        _candidate_rows(team, today))
             except Exception:
                 pass
 
     return summary
 
 
-def _candidate_card(p, c, ovr, cap_hit):
-    from buyout_math import buyout_schedule
+def _candidate_card(p, c, ovr, cap_hit, today=None):
+    from buyout_math import buyout_schedule, seasons_left
     try:
-        total, annual, byears, rows = buyout_schedule(p)
+        total, annual, byears, rows = buyout_schedule(p, today)
     except Exception:
         return None
     if not rows:
@@ -428,7 +435,7 @@ def _candidate_card(p, c, ovr, cap_hit):
         "age": int(getattr(p, "age", 0) or 0),
         "overall": int(ovr),
         "cap_hit": int(cap_hit),
-        "years_left": int(getattr(c, "years_remaining", 0) or 0),
+        "years_left": seasons_left(p, today),
         "buyout_cost": int(total),
         "annual_dead": int(annual),
         "dead_years": int(byears),
@@ -442,9 +449,10 @@ def _queue_user_buyout_message(league, team, app, season_year):
     from game_classes import EmailMessage
 
     cards = []
-    for (p, c, ovr, cap_hit) in _candidate_rows(team):
+    today = getattr(league, "current_date", None)
+    for (p, c, ovr, cap_hit) in _candidate_rows(team, today):
         try:
-            card = _candidate_card(p, c, ovr, cap_hit)
+            card = _candidate_card(p, c, ovr, cap_hit, today)
         except Exception:
             card = None
         if card:

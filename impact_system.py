@@ -184,8 +184,11 @@ def classify_shot_impact(shooter: Any, ctx: ImpactContext) -> int:
     pt, pn, pb = _talent_tier_probs(overall)
 
     # Attribute engine: pure shooters threaten more.
-    shoot = (_attr(shooter, "shooting_power") + _attr(shooter, "shooting_accuracy")
-             + _attr(shooter, "shooting")) / 3.0
+    try:
+        from attribute_composites import raw_composite
+        shoot = float(raw_composite(shooter, "finishing"))
+    except Exception:
+        shoot = 70.0
     pb += max(-0.06, min(0.08, (shoot - 70) / 400.0))
 
     # Archetype voice.
@@ -580,18 +583,15 @@ def nudge_momentum(sim: Any, team: Any, strength: float = 1.0) -> bool:
     try:
         if strength <= 0:
             return False
-        if not _story_budget_left(sim):
-            return False
         from simulation import GameMomentum
         order = list(GameMomentum)
         cur = order.index(sim.momentum)
         home_side = (team is getattr(sim, "home_team", None))
-        if strength <= 0:
-            return False
         # order runs heavily-home(0) .. heavily-away(6); step toward team.
         target = cur - 1 if home_side else cur + 1
         target = max(0, min(len(order) - 1, target))
-        if target != cur:
+        # Only a moment that moves the needle counts toward the budget.
+        if target != cur and _story_budget_left(sim):
             sim.momentum = order[target]
             try:
                 sim.momentum_history.append(

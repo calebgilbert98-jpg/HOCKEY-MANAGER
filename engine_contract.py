@@ -2,7 +2,9 @@
 
 The watched game (spatial_hockey_engine.SpatialHockeySim) and the bulk /
 day-sim game (simulation.GameSim) are different *fidelities* of the same
-hockey.  They may disagree about outcomes; they may not disagree about
+hockey.  ("bulk" here always means GameSim. bulk_event_model, which
+plays Quick games, has no sim object to check; it books its own lines.)
+They may disagree about outcomes; they may not disagree about
 what a stat is called, what manpower a penalty state produces, how long
 a period is, or which invariants a finished box score satisfies.  This
 module is that shared contract:

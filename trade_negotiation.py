@@ -148,7 +148,20 @@ def _all_players(app) -> List:
     return out
 
 
-def asset_to_dict(asset, owner_team_name: str = "") -> dict:
+def _seen_overall(player, viewer=None) -> int:
+    """His rating as ``viewer``'s club sees him; the plain one without a
+    viewer (and for the viewer's own men)."""
+    if viewer is not None and player not in (
+            getattr(viewer, "roster", None) or ()):
+        try:
+            from scouting_profiles import belief_overall
+            return int(round(belief_overall(player, team=viewer)))
+        except Exception:
+            return 0
+    return int(getattr(player, "overall_rating", lambda: 0)())
+
+
+def asset_to_dict(asset, owner_team_name: str = "", viewer=None) -> dict:
     """Serialize one trade asset (player or pick) to a plain dict."""
     try:
         from game_classes import DraftPick
@@ -170,7 +183,7 @@ def asset_to_dict(asset, owner_team_name: str = "") -> dict:
         "name": getattr(asset, "full_name", str(asset)),
         "team": owner_team_name,
         "pos": str(getattr(getattr(asset, "primary_position", None), "name", "")),
-        "ovr": int(getattr(asset, "overall_rating", lambda: 0)()),
+        "ovr": _seen_overall(asset, viewer),
     }
 
 
@@ -198,8 +211,9 @@ def _dedupe_assets(assets):
     return out
 
 
-def assets_to_dicts(assets, owner_team_name: str = "") -> List[dict]:
-    return [asset_to_dict(a, owner_team_name)
+def assets_to_dicts(assets, owner_team_name: str = "",
+                    viewer=None) -> List[dict]:
+    return [asset_to_dict(a, owner_team_name, viewer)
             for a in _dedupe_assets(assets)]
 
 
@@ -519,7 +533,8 @@ def send_offer(app, partner_team, user_assets, partner_assets,
                 user_assets, getattr(app.user_team, "team_name", "")),
             partner_assets=assets_to_dicts(
                 partner_assets,
-                getattr(partner_team, "team_name", "")),
+                getattr(partner_team, "team_name", ""),
+                viewer=app.user_team),
             retention=retention, created=today, last_message=_spam_why,
             history=[{"date": today.isoformat(), "by": "ai",
                       "summary": f"Blocked re-send: {_spam_why}"}])
@@ -544,14 +559,15 @@ def send_offer(app, partner_team, user_assets, partner_assets,
         patience=1.0,
         user_assets=assets_to_dicts(user_assets, getattr(app.user_team, "team_name", "")),
         partner_assets=assets_to_dicts(partner_assets,
-                                       getattr(partner_team, "team_name", "")),
+                                       getattr(partner_team, "team_name", ""),
+                                       viewer=app.user_team),
         retention=retention,
         pick_protection=pick_protection,
         response_due=today if rush else today + timedelta(days=random.randint(1, 3)),
         created=today,
         history=[{"date": today.isoformat(), "by": "user",
                   "summary": f"Offered {asset_summary(assets_to_dicts(user_assets), retention, pick_protection)} "
-                             f"for {asset_summary(assets_to_dicts(partner_assets))}"}],
+                             f"for {asset_summary(assets_to_dicts(partner_assets, viewer=app.user_team))}"}],
     )
     _store(app).append(neg)
     _problems = precheck_offer(app, partner_team, user_assets,
@@ -635,7 +651,8 @@ def incoming_offer(app, partner_team, package, player_wanted=None) -> TradeNegot
         user_assets=assets_to_dicts(
             [player_wanted] if player_wanted else [],
             getattr(app.user_team, "team_name", "")),
-        partner_assets=assets_to_dicts(package, pname),
+        partner_assets=assets_to_dicts(package, pname,
+                                       viewer=app.user_team),
         created=today,
         history=[{"date": today.isoformat(), "by": "ai",
                   "summary": f"{pname} opened talks"}],
@@ -702,7 +719,8 @@ def send_counter(app, neg: TradeNegotiation,
         pass
     neg.user_assets = assets_to_dicts(user_assets,
                                       getattr(app.user_team, "team_name", ""))
-    neg.partner_assets = assets_to_dicts(partner_assets, neg.partner_team_name)
+    neg.partner_assets = assets_to_dicts(
+        partner_assets, neg.partner_team_name, viewer=app.user_team)
     # Re-stamp the user's deal terms; drop terms for assets no longer offered.
     if retention is not None or pick_protection is not None:
         offered_p = {str(getattr(a, "id", ""))
@@ -1025,30 +1043,24 @@ def _resolve_one(app, neg: TradeNegotiation, te, today: date):
                  sender="Assistant GM")
         _mark_action_done(app, neg)
         return
-    resp = None
+    # Storyline-aware context: standings stance, streaks, rivalries,
+    # deadline urgency. Additive nudge on the AI's eagerness -- the
+    # core evaluation logic in trade_engine is untouched.
+    situational = None
     try:
-        # Storyline-aware context: standings stance, streaks, rivalries,
-        # deadline urgency. Additive nudge on the AI's eagerness -- the
-        # core evaluation logic in trade_engine is untouched.
+        import trade_storylines
+        situational = trade_storylines.situational_context(
+            app, partner, user_team)
+    except Exception:
         situational = None
-        try:
-            import trade_storylines
-            situational = trade_storylines.situational_context(
-                app, partner, user_team)
-        except Exception:
-            situational = None
-        resp = te.ai_consider_trade(partner, user_objs, partner_objs,
-                                    user_team=user_team, patience=neg.patience,
-                                    situational=situational,
-                                    retention=_neg_terms(neg, user_objs,
-                                                         partner_objs,
-                                                         stamp=False)[0],
-                                    pick_protection=getattr(
-                                        neg, "pick_protection", None))
-    except TypeError:
-        # Older ai_consider_trade without the situational kwarg
-        resp = te.ai_consider_trade(partner, user_objs, partner_objs,
-                                    user_team=user_team, patience=neg.patience)
+    resp = te.ai_consider_trade(partner, user_objs, partner_objs,
+                                user_team=user_team, patience=neg.patience,
+                                situational=situational,
+                                retention=_neg_terms(neg, user_objs,
+                                                     partner_objs,
+                                                     stamp=False)[0],
+                                pick_protection=getattr(
+                                    neg, "pick_protection", None))
     if resp.decision == "accept":
         _complete(app, neg, user_objs, partner_objs)
         _mark_action_done(app, neg)
@@ -1077,7 +1089,8 @@ def _resolve_one(app, neg: TradeNegotiation, te, today: date):
         new_user = list(user_objs) + list(getattr(resp, "want_added", None) or [])
         new_partner = list(partner_objs) + list(getattr(resp, "will_add", None) or [])
         neg.user_assets = assets_to_dicts(new_user, getattr(user_team, "team_name", ""))
-        neg.partner_assets = assets_to_dicts(new_partner, neg.partner_team_name)
+        neg.partner_assets = assets_to_dicts(
+            new_partner, neg.partner_team_name, viewer=user_team)
         neg.status = "awaiting_user"
         neg.direction = "incoming"
         neg.last_message = resp.message

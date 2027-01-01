@@ -161,8 +161,9 @@ def check_window(action, d, ctx=None):
                                 ctx.get("league", None))
             if _frozen:
                 return False, _why
-        except Exception:
-            pass
+        except Exception as e:
+            # Open only because nobody could trade at all otherwise.
+            print(f"[transaction_windows] deadline check failed: {e!r}")
         return True, ""
     if action == "extension":
         if extension_eligible(ctx.get("player")):

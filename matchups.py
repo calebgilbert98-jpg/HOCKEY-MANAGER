@@ -139,6 +139,7 @@ def record_goal(sim: Any, scoring_team: Any) -> None:
 
 
 def _verdict(hf: int, af: int, row: Dict[str, int]) -> str:
+    """``hf`` is the reader's line, ``af`` the other club's."""
     hdc = row.get("hd", 0) - row.get("hd_a", 0)
     gf = row.get("gf", 0) - row.get("ga", 0)
     if hdc >= 3 and gf >= 0:
@@ -153,9 +154,11 @@ def _verdict(hf: int, af: int, row: Dict[str, int]) -> str:
     return ""
 
 
-def report(sim: Any) -> List[Dict[str, Any]]:
-    """Per-matchup table, home perspective, most-chances first."""
+def report(sim: Any, team: Any = None) -> List[Dict[str, Any]]:
+    """Per-matchup table, most-chances first. The numbers are the home
+    club's; the verdict speaks to ``team`` (the home club by default)."""
     out: List[Dict[str, Any]] = []
+    away = team is not None and team is getattr(sim, "away_team", None)
     try:
         t = _table(sim)
         for (hf, af), row in t.items():
@@ -167,7 +170,12 @@ def report(sim: Any) -> List[Dict[str, Any]]:
                         "hd_against": row.get("hd_a", 0),
                         "goals_for": row.get("gf", 0),
                         "goals_against": row.get("ga", 0),
-                        "verdict": _verdict(hf, af, row)})
+                        "verdict": _verdict(af, hf, {
+                            "hd": row.get("hd_a", 0),
+                            "hd_a": row.get("hd", 0),
+                            "gf": row.get("ga", 0),
+                            "ga": row.get("gf", 0)})
+                        if away else _verdict(hf, af, row)})
         out.sort(key=lambda r: -(r["hd_for"] + r["hd_against"]
                                  + r["goals_for"] + r["goals_against"]))
     except Exception:
@@ -192,7 +200,7 @@ def set_shadow(team: Any, away_line: int, home_line: Optional[int],
             return
         key = "F" if unit == "F" else "D"
         n = 4 if unit == "F" else 3
-        if not (1 <= away_line <= 4 and (home_line is None or 1 <= home_line <= n)):
+        if not (1 <= away_line <= n and (home_line is None or 1 <= home_line <= n)):
             return
         # prefs are indexed by MY line: F[i] = opp line my line i+1 shadows.
         # Clear any other line currently shadowing the same away line, then

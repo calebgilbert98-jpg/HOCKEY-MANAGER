@@ -9,6 +9,7 @@ from popup_system import messagebox, InGamePopup
 from datetime import date, timedelta
 import random
 from collections import defaultdict
+from functools import lru_cache
 from typing import List, Dict, Tuple, Optional, Any
 from dataclasses import dataclass, field
 from game_classes import Team
@@ -63,7 +64,13 @@ def team_abbr(team_name):
     """Three-letter abbreviation for a team name (fallback: first 3 letters)."""
     if not team_name:
         return "???"
-    return TEAM_ABBREVIATIONS.get(team_name, team_name[:3].upper())
+    return _abbr(str(team_name))
+
+
+@lru_cache(maxsize=1024)
+def _abbr(team_name):
+    from nhl_teams import for_club
+    return for_club(TEAM_ABBREVIATIONS, team_name) or team_name[:3].upper()
 
 
 ROUND_DISPLAY_NAMES = {

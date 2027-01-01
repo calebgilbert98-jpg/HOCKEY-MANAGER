@@ -3,6 +3,22 @@
 All notable changes to Puck Dynasty are documented here. Dates are in
 America/Halifax time.
 
+## [0.26.114] - 2027-01-01
+Merges #48, #52, #70, #75 and #76 and most of `reviews/quick-fix-queue.md`.
+- Engines: player ratings as composites decide on-ice events in quick sim, GameSim and the watched game. Player traits are dealt and used (they never were in real careers; old saves get them on load). The physicality layer works again. Crowd mood from the season counts in both sims. Two penalties in overtime give 5-on-3.
+- Development: coaches, ice time, roles and programs drive growth; no skill outgrows a player's ceiling; scheduled practices run on their days. Players keep a short development log.
+- New careers: about 26 men at camp and no 23-man limit until October; young players on entry-level deals; an archetype no longer changes a player's overall; clubs get their own market, arena and tax data.
+- Contracts and cap: new deals run seven years at most for your own players and six for others; June buyouts price coming seasons only; clauses are respected everywhere; real-life buyouts run their full course; AI clubs stay under the cap after a fantasy draft.
+- Trades: offers between two people need both to agree; async trade rounds use the trade engine; stances go by points percentage; identical assets sent opposite ways no longer count as one deal.
+- Multiplayer: mail and scouting are private per club; remote GMs can use injured reserve and get event mail; only the host runs the season forward; a new host can take over with the same league; relocation is off.
+- Saving: loading starts from a clean league; traits, rivalries, press standing, practice history, news memory, draft shortlist and the record book are saved; only the newest five pre-sim saves are kept; repair handles two copies of one player.
+- Awards: a native Vezina ballot; the ceremony shows the engine's winners; Jennings ties are shared; old Lady Byng wins are recognised; career leaders include AHL and unsigned players.
+- Screens: Watch Live opens the Watch screen; the playoff race follows division places and wild cards; Playoffs no longer changes seeds by being opened; captains are grouped by leadership without giving the order away; colour-vision mode covers rating pills and bars; the welcome card gets Space and Esc before the calendar does; Team Analytics and Almanac search do less work.
+- News: each day ends with a short "Around the League" digest (it was only sent in the playoffs); headlines no longer print exact ratings.
+- Records: the NHL record book follows real seasons, careers, streaks and hat tricks.
+- Release: packaged builds are checked before publishing, the Setup exe names itself, every package the build uses is pinned, `packaging/set_version.py` writes the version everywhere. Uninstall removes the game and never careers.
+- Tests: `tests/run_all.py` runs every file in CI; `tests/test_quick_fixes_batch*.py`, `tests/test_version_sources.py`.
+
 ## [0.26.113] - 2027-01-01
 - Injuries: a player who returns from a three-year LTIR absence starts short of conditioning and recovers; he used to lose skating, shooting and passing for good. One who retires instead stays on LTIR until the summer, then leaves the league. Game injuries only hit players who dressed.
 - AI clubs count LD and RD as defencemen. They always believed they needed a D, and their free-agent search never matched one.

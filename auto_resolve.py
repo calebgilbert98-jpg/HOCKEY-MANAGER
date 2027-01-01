@@ -1201,14 +1201,16 @@ def apply_cap_fix_moves(team, moves, current_date=None, app=None):
         try:
             import buyout_window as _bw
             _sy = int(getattr(team, "_cap_season_year", 0) or 0)
+            if _sy and getattr(current_date, "month", 0) == 6:
+                _sy += 1            # the dead cap starts next season
             if not _sy:
                 _d = current_date
                 if _d is not None and hasattr(_d, "year"):
-                    _sy = _d.year if _d.month >= 7 else _d.year - 1
+                    _sy = _d.year if _d.month >= 6 else _d.year - 1
                 else:
                     _sy = 2026
             _tot, _ann, _yrs, _rows = _bw.execute_buyout(
-                None, team, p, season_year=_sy)
+                None, team, p, season_year=_sy, today=current_date)
             if not _rows:
                 raise RuntimeError("buyout schedule empty")
             for _attr in ("roster", "ahl_roster", "prospects"):

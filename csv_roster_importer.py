@@ -43,10 +43,13 @@ call — see ROSTER_SOURCE_OPTIONS.md for the licensing caveats.
 
 from __future__ import annotations
 
+import copy
 import csv
 import os
 import random
 from typing import Any, Dict, List, Optional, Tuple
+
+from game_classes import START_SEASON_YEAR
 
 TEAM_HEADERS = ["team_name", "city", "division", "conference", "league"]
 
@@ -430,7 +433,7 @@ def import_league_from_csv(teams_path: str, players_path: str,
     language validation errors if the files would not pass
     validate_csv_files — bad data never imports silently.
     """
-    from datetime import date
+    from datetime import date, timedelta
     from game_classes import League, Player, PlayerPosition, Team
 
     errors, _warnings, _preview, _names = validate_csv_files(
@@ -441,7 +444,7 @@ def import_league_from_csv(teams_path: str, players_path: str,
     _ph, player_rows = _read_csv(players_path)
 
     league = League("Imported CSV Rosters")
-    league.season_year = season_year or date.today().year
+    league.season_year = season_year or START_SEASON_YEAR
     league.teams.clear()
     league.standings.clear()
     teams_by_name: Dict[str, Any] = {}
@@ -476,6 +479,9 @@ def import_league_from_csv(teams_path: str, players_path: str,
         p = Player(first_name=fn, last_name=ln,
                    age=_clamp(_to_int(pr.get("age"), 24), 14, 55),
                    primary_position=PlayerPosition(pos))
+        # That age on September 15 of the first season (the rules' day).
+        p.birth_date = (date(league.season_year - p.age - 1, 9, 16)
+                        + timedelta(days=random.randint(0, 364))).isoformat()
         for attr in ATTR_HEADERS:
             raw = (pr.get(attr) or "").strip()
             if raw == "":
@@ -507,6 +513,10 @@ def import_league_from_csv(teams_path: str, players_path: str,
         if (pr.get("contract_years") or "").strip():
             p.contract.years_remaining = _clamp(
                 _to_int(pr.get("contract_years"), 1), 0, 15)
+        elif (pr.get("team") or "").strip():
+            # A club's man with no term given is not a free agent.
+            p.contract.years_remaining = max(
+                1, int(p.contract.years_remaining or 0))
         if (pr.get("potential") or "").strip():
             grade, numeric = _potential_from_grade20(
                 _to_int(pr.get("potential"), 12))
@@ -779,6 +789,9 @@ def attach_imported_league(game, league, team_name):
     snapshot = [(obj, dict(vars(obj))) for obj in
                 ({id(gm): gm, id(game): game}.values())
                 if hasattr(obj, "__dict__")]
+    # Setup also fills the running career's own lists and tables in place.
+    held = {id(v): (v, copy.copy(v)) for _obj, saved in snapshot
+            for v in saved.values() if type(v) in (list, dict, set)}
     try:
         gm.league = league
         if game is not gm:
@@ -792,5 +805,8 @@ def attach_imported_league(game, league, team_name):
         for obj, saved in snapshot:
             vars(obj).clear()
             vars(obj).update(saved)
+        for box, was in held.values():
+            box.clear()
+            (box.extend if isinstance(box, list) else box.update)(was)
         raise
     return gm.user_team

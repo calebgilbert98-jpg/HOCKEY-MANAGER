@@ -194,8 +194,12 @@ def load_handoff(path: str, secret=None) -> Optional[Dict[str, Any]]:
 def promotion_plan(bundle: Optional[Dict[str, Any]],
                    promoted_team_id: str,
                    save_data: Optional[Dict[str, Any]] = None,
-                   allow_belief_sim: bool = False) -> Dict[str, Any]:
+                   allow_belief_sim: bool = False,
+                   known_lineage: str = "") -> Dict[str, Any]:
     """What a promoting client should restore, and what is missing.
+
+    ``known_lineage``: the league's id as the old host gave it. The other
+    clubs only follow a new host that answers under it.
 
     Returns epoch+1 for the new incarnation, whether the bundle was
     the full successor bundle, and a user-facing warning when it was
@@ -210,7 +214,8 @@ def promotion_plan(bundle: Optional[Dict[str, Any]],
         fog = _fr.promotion_guard(
             save_data, allow_belief_sim=allow_belief_sim)
     if not bundle:
-        return {"lineage_id": new_lineage_id(), "host_epoch": 2,
+        return {"lineage_id": known_lineage or new_lineage_id(),
+                "host_epoch": 2,
                 "fog_guard": fog,
                 "full": False, "game_started": True,
                 "reservations_hashed": {}, "reservation_names": {},
@@ -223,7 +228,8 @@ def promotion_plan(bundle: Optional[Dict[str, Any]],
     full = bool(bundle.get("full"))
     return {
         "fog_guard": fog,
-        "lineage_id": str(bundle.get("lineage_id") or new_lineage_id()),
+        "lineage_id": str(bundle.get("lineage_id") or known_lineage
+                          or new_lineage_id()),
         "host_epoch": int(bundle.get("host_epoch") or 1) + 1,
         "full": full,
         "game_started": bool(bundle.get("game_started", True)),

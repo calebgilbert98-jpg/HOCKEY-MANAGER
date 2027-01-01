@@ -154,6 +154,10 @@ class FaFrenzyScreen(BaseScreen):
     def _clear(layout):
         clear_layout(layout)
 
+    def hideEvent(self, event):
+        self._timer.stop()      # refresh() on the next visit starts it
+        super().hideEvent(event)
+
     def _auto_refresh(self):
         # The wire streams live during the frenzy (web parity). Guard
         # against the screen being destroyed while the timer fires.
@@ -186,8 +190,7 @@ class FaFrenzyScreen(BaseScreen):
             _cl(self._empty_lay)
             self._empty_lay.addWidget(empty_state_panels(
                 self.game, "Cap picture and core while the market sleeps:"))
-        self._tagline.setText("FREE AGENT FRENZY" if active
-                              else "FREE AGENT FRENZY")
+        self._tagline.setText("FREE AGENT FRENZY")
         if active:
             self._tagline.setText("The market is open. Every contender is "
                                   "on the phone. Don't get left behind.")
@@ -206,8 +209,9 @@ class FaFrenzyScreen(BaseScreen):
     def _render_wire(self, data):
         self._clear(self._wire_list)
         cards = data.get("cards") or []
-        lines = ["The floodgates are open — teams are racing to call "
-                 "agents."]
+        lines = [f"🖊 {story}" for story in (data.get("deals") or [])[:6]] \
+            or ["The floodgates are open — teams are racing to call "
+                "agents."]
         if cards:
             lines.append("Headliners still available:")
             lines += [f"  {c['rank']}. {c['name']} ({c['position']}, "

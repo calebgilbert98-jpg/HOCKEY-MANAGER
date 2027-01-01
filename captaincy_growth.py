@@ -373,15 +373,20 @@ def cup_captain_rep_bonus(player: Any, is_champ: bool = True,
                 player._cup_captain_rep_seasons = credited
             except Exception:
                 pass
-        from datetime import date
+        from game_classes import career_today
         import reputation_system as _rs
         _rs.ensure_reputation_fields(player)
+        # The clubs he lifted it for: his icon status belongs there.
+        club = str(getattr(player, "team_name", "") or "")
+        if club:
+            player._cup_captain_clubs = [
+                *(getattr(player, "_cup_captain_clubs", None) or []), club]
         player.reputation = min(
             _rs.REPUTATION_MAX,
             int(player.reputation or 0) + CUP_CAPTAIN_REP_BONUS)
         try:
             player.reputation_history.append({
-                "date": date.today().isoformat(),
+                "date": career_today().isoformat(),
                 "reputation": player.reputation,
                 "reason": "stanley_cup_as_captain",
             })
@@ -448,8 +453,10 @@ def stamp_legendary_captain(player: Any, team_name: str,
                 pass
         # Team icon status: the face of THIS franchise.
         try:
-            if team_name:
-                player.icon_team = team_name
+            clubs = getattr(player, "_cup_captain_clubs", None) or [team_name]
+            icon = max(clubs, key=clubs.count)
+            if icon:
+                player.icon_team = icon
         except Exception:
             pass
         return True

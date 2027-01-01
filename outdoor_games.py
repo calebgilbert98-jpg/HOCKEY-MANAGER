@@ -34,6 +34,8 @@ import random
 from datetime import date
 from typing import Any, Dict, List, Optional
 
+from nhl_teams import for_club
+
 # Franchise -> (stadium, capacity). Real outdoor hosts use their real
 # venues; everyone else gets a plausible football stadium.
 VENUES: Dict[str, tuple] = {
@@ -251,7 +253,7 @@ def schedule_outdoor_games(league: Any, season_year: Optional[int] = None,
         scored = []
         for t in cands:
             tn = _team_name(t)
-            venue, cap = VENUES.get(tn, (f"{tn} Memorial Stadium", 40000))
+            venue, cap = for_club(VENUES, tn, (f"{tn} Memorial Stadium", 40000))
             heat = 0.0
             try:
                 for o in teams:
@@ -270,7 +272,7 @@ def schedule_outdoor_games(league: Any, season_year: Optional[int] = None,
                 continue
             g = games[0]
             hn = _team_name(host)
-            venue, cap = VENUES.get(hn, (f"{hn} Memorial Stadium", 40000))
+            venue, cap = for_club(VENUES, hn, (f"{hn} Memorial Stadium", 40000))
             info = {
                 "event": event,
                 "host": hn,

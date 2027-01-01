@@ -311,7 +311,9 @@ def review_trades(league, today: str, boards=None) -> int:
             continue
         winner, loser = (a, b) if points > 0 else (b, a)
         for team, sign, other in ((winner, 1, loser), (loser, -1, winner)):
-            seen = reactions[team.team_name]
+            seen = reactions.get(team.team_name)
+            if not seen:
+                continue
             # A verdict people did not see coming moves them more.
             swing = 5.0 if seen["fans"] * sign < 0 else 3.0
             seen["review"] = sign * swing

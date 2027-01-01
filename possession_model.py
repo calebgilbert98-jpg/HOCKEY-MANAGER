@@ -125,21 +125,10 @@ def _apply_retain_shift(p, retain_shift):
     return p
 
 
-def after_shot(result, quality=0.4, freeze_mult=1.0, rebound_shift=0.0,
-               rng=None, over_glass=None, retain_shift=0.0):
-    """Decide the puck's fate after a resolved shot.
-
-    result: "save" | "miss" | "block".
-    quality: 0..1 shot danger -- dangerous looks get covered more often.
-    freeze_mult: goalie-personality multiplier on the freeze channel.
-    rebound_shift: goalie-personality delta; positive moves probability
-        from freeze to retain (scrambler kicking out rebounds), negative
-        the reverse (technician swallowing pucks).
-    retain_shift: manpower retrieval delta (see _apply_retain_shift);
-        positive on the power play, negative shorthanded, 0 legacy.
-    Returns one of FREEZE / OUT_OF_PLAY / DEFENSE / LOOSE / RETAIN.
-    """
-    r = rng.random if rng else random.random
+def _adjusted_table(result, quality, freeze_mult, rebound_shift,
+                    over_glass, retain_shift):
+    """The outcome weights after every adjustment: the one table both the
+    draw (after_shot) and the odds (retain_probability) read."""
     _og = OVER_GLASS_ENABLED if over_glass is None else over_glass
     _tables = _BASE_OVER_GLASS if _og else _BASE
     table = _tables.get(result, _tables["save"])
@@ -165,7 +154,26 @@ def after_shot(result, quality=0.4, freeze_mult=1.0, rebound_shift=0.0,
         p[FREEZE] -= move
         p[RETAIN] += move
     p = _apply_retain_shift(p, retain_shift)
+    return p
 
+
+def after_shot(result, quality=0.4, freeze_mult=1.0, rebound_shift=0.0,
+               rng=None, over_glass=None, retain_shift=0.0):
+    """Decide the puck's fate after a resolved shot.
+
+    result: "save" | "miss" | "block".
+    quality: 0..1 shot danger -- dangerous looks get covered more often.
+    freeze_mult: goalie-personality multiplier on the freeze channel.
+    rebound_shift: goalie-personality delta; positive moves probability
+        from freeze to retain (scrambler kicking out rebounds), negative
+        the reverse (technician swallowing pucks).
+    retain_shift: manpower retrieval delta (see _apply_retain_shift);
+        positive on the power play, negative shorthanded, 0 legacy.
+    Returns one of FREEZE / OUT_OF_PLAY / DEFENSE / LOOSE / RETAIN.
+    """
+    r = rng.random if rng else random.random
+    p = _adjusted_table(result, quality, freeze_mult, rebound_shift,
+                        over_glass, retain_shift)
     total = sum(p.values())
     if total <= 0:
         return RETAIN
@@ -181,26 +189,7 @@ def retain_probability(result="save", quality=0.4, freeze_mult=1.0,
                        rebound_shift=0.0, over_glass=None,
                        retain_shift=0.0):
     """Expected P(RETAIN) -- for tuning/diagnostics without sampling."""
-    _og = OVER_GLASS_ENABLED if over_glass is None else over_glass
-    _tables = _BASE_OVER_GLASS if _og else _BASE
-    table = dict(_tables.get(result, _tables["save"]))
-    try:
-        q = max(0.0, min(1.0, float(quality)))
-    except (TypeError, ValueError):
-        q = 0.4
-    table[FREEZE] *= (0.7 + 0.6 * q)
-    try:
-        table[FREEZE] *= max(0.2, min(3.0, float(freeze_mult)))
-    except (TypeError, ValueError):
-        pass
-    try:
-        s = max(-0.25, min(0.25, float(rebound_shift)))
-    except (TypeError, ValueError):
-        s = 0.0
-    if s:
-        move = min(s, table[FREEZE]) if s > 0 else -min(-s, table[RETAIN])
-        table[FREEZE] -= move
-        table[RETAIN] += move
-    table = _apply_retain_shift(table, retain_shift)
+    table = _adjusted_table(result, quality, freeze_mult, rebound_shift,
+                            over_glass, retain_shift)
     total = sum(table.values())
     return table[RETAIN] / total if total > 0 else 0.0

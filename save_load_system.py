@@ -783,7 +783,7 @@ def _pool_fingerprint_v1(save_data):
 _FP_VOLATILE = {
     "morale", "mesh_form", "form", "condition", "fatigue", "energy",
     "injury_status", "injured", "injury_days", "games_missed",
-    "current_point_streak", "current_goal_streak", "recent_game_grades",
+    "current_point_streak", "current_goal_streak", "recent_game_grades", "streak_line",
     "stats", "season_history", "career_history", "game_log",
 }
 
@@ -4084,8 +4084,8 @@ class GameSaveManager(SaveReferencesMixin):
             self._blank_league(league)
             league.league_name = league_data.get('league_name', 'NHL')
             league.season_year = league_data.get('season_year', 2024)
-            # Old saves have no id: clear the previous career's, and the
-            # first use makes a new one.
+            league.current_date = getattr(self.game_manager, 'current_date', None)
+            # Old saves have no id: clear the last career's; first use adds one.
             league.career_id = str(league_data.get('career_id') or '')
             league.shortlist_key = league_data.get('shortlist_key')
             league.draft_shortlist = list(league_data.get('draft_shortlist') or [])

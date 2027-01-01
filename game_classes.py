@@ -11,6 +11,7 @@ from datetime import datetime, timedelta
 from enum import Enum, auto
 from dataclasses import dataclass, field
 from typing import List, Dict, Tuple, Optional
+from nhl_schedule_rules import SEASON_END
 from salary_cap_system import SalaryCapSystem
 from datetime import date, timedelta, datetime, time
 
@@ -1188,6 +1189,9 @@ class Player:
     longest_point_streak: int = 0
     longest_goal_streak: int = 0
     hat_tricks_season: int = 0
+    streak_line: list = field(default_factory=list)  # games, goals, assists
+    # [date, attribute, change, reason], newest last
+    development_log: list = field(default_factory=list)
     hat_tricks_career: int = 0
     
     # RECORD TRACKING
@@ -1999,8 +2003,13 @@ class Player:
             attr_points = int(gain / per_point + random.random())
             attr_points = max(0, attr_points
                               - int(round(_settle["pos_offset"])))
+            # No single skill outruns the ceiling, as in the season.
+            try:
+                _attr_cap = potential_cap + _da_eos.ATTR_CAP_TOLERANCE
+            except NameError:
+                _attr_cap = None
             for _ in range(attr_points):
-                self._change_random_attribute(1)
+                self._change_random_attribute(1, _attr_cap)
         elif self.age >= 30 + peak_shift + goalie_shift:
             # Aging decline (gate lane A 2026-12-25): the old branch
             # (age > 32, 40% chance of ONE attribute point ~0.05 ovr)
@@ -2128,8 +2137,9 @@ class Player:
                 'composure', 'endurance', 'determination', 'off_the_puck',
                 'loose_puck']
 
-    def _change_random_attribute(self, amount: int):
-        """Helper to randomly increase or decrease a skill attribute."""
+    def _change_random_attribute(self, amount: int, ceiling=None):
+        """Helper to randomly increase or decrease a skill attribute.
+        Skills at ``ceiling`` are passed over while others have room."""
         # Development targets attributes that actually move the player's OVR;
         # occasionally (25%) it touches a secondary attribute for flavor.
         if random.random() < 0.75:
@@ -2150,6 +2160,10 @@ class Player:
             'puck_handling', 'glove_hand', 'stick_side', 'breakaway_skill'
         ]
         
+        if ceiling is not None:
+            skill_attributes = [a for a in skill_attributes
+                                if getattr(self, a) < ceiling] \
+                or skill_attributes
         attr_to_change = random.choice(skill_attributes)
         current_value = getattr(self, attr_to_change)
         
@@ -5020,7 +5034,7 @@ class Team:
         try:
             nhl = sum(int(getattr(p, "salary", 0) or 0)
                       for p in (self.roster or []))
-            ahl = sum(int(getattr(p, "salary", 0) or 0)
+            ahl = sum(_farm_pay(p)
                       for p in (getattr(self, "ahl_roster", None) or []))
             return nhl + ahl + int(self.bonus_spent or 0)
         except Exception:
@@ -5692,6 +5706,17 @@ def junior_assignment_label(player) -> str:
         return (getattr(player, "junior_league", "") or "").strip() or "Junior"
     except Exception:
         return "Junior"
+
+
+def _farm_pay(player) -> int:
+    """What a man on the farm is paid: a two-way deal has its own, smaller
+    minor-league salary; everyone else keeps his full one."""
+    deal = getattr(player, "contract", None)
+    if getattr(deal, "two_way", False):
+        minor = int(getattr(deal, "ahl_salary", 0) or 0)
+        if minor > 0:
+            return minor
+    return int(getattr(player, "salary", 0) or 0)
 
 
 def bank_final_table(standings):
@@ -6532,7 +6557,7 @@ class League:
         
         # Create season dates using the same range as the calendar for consistency
         season_start = date(season_year, 10, 8)   # Match calendar start
-        season_end = date(season_year + 1, 4, 25)  # Match extended calendar end
+        season_end = date(season_year + 1, *SEASON_END)
         
         # Get NHL calendar events for proper break scheduling
         calendar_data = self._create_authentic_nhl_calendar(season_year)
@@ -7420,7 +7445,7 @@ class League:
         
         # Flexible NHL season dates - extend season to match real NHL timing
         season_start = date(season_year, 10, 8)   # Start a few days earlier  
-        season_end = date(season_year + 1, 4, 25)  # End late April like real NHL
+        season_end = date(season_year + 1, *SEASON_END)
         
         # Define NHL calendar events and restrictions
         from event_days import DRAFT_OPENS
@@ -10552,7 +10577,11 @@ class League:
         return all_players
 
     def add_team(self, team: Team):
-        """Add a team to the league."""
+        """Add a team to the league. A club it already has is not added
+        twice."""
+        if any(t is team or t.team_name == team.team_name
+               for t in self.teams):
+            return
         self.teams.append(team)
         # Initialize standings for this team
         self.standings[team.team_name] = {"W": 0, "L": 0, "OTL": 0, "RW": 0, "ROW": 0, "Points": 0}

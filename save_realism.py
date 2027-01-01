@@ -48,12 +48,13 @@ def _team_map(league):
 
 
 def _run_camp(league, year):
-    """Drive every camp day Sep 12-30 through the existing camp system."""
+    """The camp days before the career starts. The rest of camp, its report
+    and its stories come as the days are played."""
     try:
         import training_camp as _tc
     except Exception:
         return
-    for day in range(_CAMP_START[1], _CAMP_END[1] + 1):
+    for day in range(_CAMP_START[1], _CAMP_START_DATE[1]):
         try:
             _tc.run_camp_day(league, date(year, 9, day), app=None)
         except Exception:
@@ -93,8 +94,9 @@ def _invite_camp_bodies(league, year):
         try:
             if not _is_nhl_team(team):
                 continue
-            farm = getattr(team, "farm_team", None)
-            farm_roster = list(getattr(farm, "roster", None) or [])
+            farm = getattr(team, "ahl_roster", None) or []
+            farm_roster = [p for p in farm
+                           if not getattr(p, "is_injured", False)]
             if not farm_roster:
                 continue
             # Bubble candidates: best farm players first (they're the ones
@@ -102,7 +104,7 @@ def _invite_camp_bodies(league, year):
             # waiver-eligible veterans so the mix has both kinds.
             def _ov(p):
                 try:
-                    return float(getattr(p, "overall", 0) or 0)
+                    return float(p.overall_rating())
                 except Exception:
                     return 0.0
             def _exempt(p):
@@ -130,18 +132,9 @@ def _invite_camp_bodies(league, year):
                             continue
                     except Exception:
                         pass
-                try:
-                    farm.roster.remove(p)
-                except Exception:
-                    continue
-                try:
-                    team.roster.append(p)
-                    invited += 1
-                except Exception:
-                    try:
-                        farm.roster.append(p)
-                    except Exception:
-                        pass
+                farm.remove(p)
+                team.roster.append(p)
+                invited += 1
         except Exception:
             continue
 
@@ -203,7 +196,7 @@ def _sim_preseason(manager, league):
     return results, records
 
 
-def _camp_storylines(league):
+def _camp_storylines(league, year):
     """Collect (date, story) tuples from camp results: standouts, busts."""
     stories = []
     try:
@@ -216,7 +209,7 @@ def _camp_storylines(league):
                     if bool(getattr(p, "camp_standout", False)):
                         avg = float(getattr(p, "camp_avg", 0.0) or 0.0)
                         stories.append((
-                            date(2026, 9, 30),
+                            date(year, 9, 30),
                             f"🏕️ CAMP STANDOUT: {p.first_name} {p.last_name} "
                             f"({tname}) turned heads with a {avg:.1f} camp "
                             f"average -- forcing his way into the roster conversation.",
@@ -225,7 +218,7 @@ def _camp_storylines(league):
                         ratings = list(getattr(p, "camp_ratings", None) or [])
                         if len(ratings) >= 2:
                             stories.append((
-                                date(2026, 9, 30),
+                                date(year, 9, 30),
                                 f"🏕️ CAMP DISAPPOINTMENT: {p.first_name} "
                                 f"{p.last_name} ({tname}) struggled to a "
                                 f"{float(getattr(p, 'camp_avg', 0)):.1f} camp "
@@ -240,7 +233,7 @@ def _camp_storylines(league):
     return stories[:12]
 
 
-def _preseason_storylines(records, results):
+def _preseason_storylines(records, results, year):
     """(date, story) tuples from preseason results."""
     stories = []
     try:
@@ -252,14 +245,14 @@ def _preseason_storylines(records, results):
         if ranked:
             best, (bw, bl, bo) = ranked[0]
             stories.append((
-                date(2026, 9, 30),
+                date(year, 9, 30),
                 f"🏒 PRESEASON: {best} finished the exhibition slate "
                 f"{bw}-{bl}-{bo}, looking sharp ahead of opening night.",
             ))
             worst, (ww, wl, wo) = ranked[-1]
             if worst != best:
                 stories.append((
-                    date(2026, 9, 30),
+                    date(year, 9, 30),
                     f"🏒 PRESEASON: {worst} stumbled to {ww}-{wl}-{wo} in "
                     f"exhibitions -- questions already swirling.",
                 ))
@@ -269,7 +262,7 @@ def _preseason_storylines(records, results):
             _gd, _h, _a, _hg, _ag = hg_game
             if _hg + _ag >= 8:
                 stories.append((
-                    date(2026, 9, 30),
+                    date(year, 9, 30),
                     f"🏒 PRESEASON SHOOTOUT: {_h} edged {_a} {_hg}-{_ag} "
                     f"in the wildest exhibition of September.",
                 ))
@@ -332,7 +325,7 @@ def simulate_camp_and_preseason(manager):
         # 3. Camp storylines feed the narrative system.
         stories = []
         try:
-            stories.extend(_camp_storylines(league))
+            stories.extend(_camp_storylines(league, year))
         except Exception:
             pass
         try:
@@ -350,6 +343,7 @@ def simulate_camp_and_preseason(manager):
         #    opening night, with camp done and preseason ahead.
         try:
             manager.current_date = date(year, *_CAMP_START_DATE)
+            league.current_date = manager.current_date
         except Exception:
             pass
     except Exception:

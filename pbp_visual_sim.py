@@ -4969,13 +4969,20 @@ class PBPVisualSim(tk.Toplevel):
             from matchups import report
         except Exception:
             return
-        rep = report(getattr(self, "sim", None))
+        sim = getattr(self, "sim", None)
+        mine = getattr(sim, "away_team", None)
+        if not getattr(mine, "user_controlled", False):
+            mine = None
+        rep = report(sim, mine)
         if rep:
             for r in rep[:6]:
-                hd = "HD %s-%s" % (r["hd_for"], r["hd_against"])
-                g = "G %s-%s" % (r["goals_for"], r["goals_against"])
-                line = ("Your %s vs their %s: %s \u00b7 %s"
-                        % (r["home_line"], r["away_line"], hd, g))
+                hd = (r["hd_for"], r["hd_against"])
+                g = (r["goals_for"], r["goals_against"])
+                lines = (r["home_line"], r["away_line"])
+                if mine is not None:
+                    hd, g, lines = hd[::-1], g[::-1], lines[::-1]
+                line = ("Your %s vs their %s: HD %s-%s \u00b7 G %s-%s"
+                        % (*lines, *hd, *g))
                 if r["verdict"]:
                     line += " -- %s" % r["verdict"]
                 tk.Label(tbl, text="\u2022 " + line, bg=CONTENT_BG, fg=TEXT,

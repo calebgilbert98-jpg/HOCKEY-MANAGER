@@ -43,6 +43,7 @@ resolved at evaluation time, so save/load never pickles live objects.
 """
 
 import importlib  # R18 deferred Tk-module imports
+import random
 from datetime import date, timedelta
 import os as _os
 import time as _time
@@ -221,12 +222,10 @@ def _parse(s):
 
 def _today(app):
     d = getattr(app, "current_date", None)
-    if d is None:
-        return date.today()
     if isinstance(d, date):
         return d
-    parsed = _parse(d)
-    return parsed or date.today()
+    from game_classes import career_today
+    return (_parse(d) if d is not None else None) or career_today()
 
 
 # ---------------------------------------------------------------------------
@@ -2752,7 +2751,8 @@ def _resolve_trade_requests(app, league, market, today, ramp):
     """Daily check on open trade_request listings. Never raises."""
     try:
         import trade_storylines as tsl
-        import random
+        rng = random.Random(f"trade-requests|"
+                            f"{getattr(league, 'career_id', '')}|{today}")
         deadline_gone = _deadline_passed(app, league, today)
         for listing in _active_listings(market):
             try:
@@ -2762,6 +2762,8 @@ def _resolve_trade_requests(app, league, market, today, ramp):
                 if player is None or team is None:
                     listing["status"] = "expired"
                     continue
+                if _human_managed(team):
+                    continue        # his GM's business now
                 tname = getattr(team, "team_name", "")
                 # Path 2 -- RESCINDED: club turned it around (now buying).
                 try:
@@ -2770,7 +2772,7 @@ def _resolve_trade_requests(app, league, market, today, ramp):
                     stance = "neutral"
                 if stance == "buyer":
                     # 40%/week rescind roll, evaluated daily.
-                    if random.random() < 1.0 - (1.0 - 0.40) ** (1.0 / 7.0):
+                    if rng.random() < 1.0 - (1.0 - 0.40) ** (1.0 / 7.0):
                         player.transfer_requested = False
                         listing["status"] = "pulled"
                         listing["note"] = "request rescinded"
@@ -2801,7 +2803,7 @@ def _resolve_trade_requests(app, league, market, today, ramp):
                 # through the seller's own eye (exact for own players).
                 if not deadline_gone and not ramp:
                     _is_core = _belief_tier_index(player, team) <= 2
-                    if _is_core and random.random() < 0.02:
+                    if _is_core and rng.random() < 0.02:
                         listing["status"] = "pulled"
                         listing["note"] = "seller pulled"
                         try:
@@ -3208,10 +3210,20 @@ def league_shortlist_key(league):
     so it pickles with the save -- every save gets its own shortlist file.
     Old-save safe: generated on first use. Never raises."""
     try:
+        # A client's league is the host's, sent over each day: the list is
+        # the person's own, so it goes by the career and their club.
+        own = getattr(league, "mp_client_club", None)
+        if own:
+            career = (getattr(league, "career_id", "")
+                      or getattr(league, "shortlist_key", "") or "league")
+            return f"new-mp-{career[:16]}-{own}"
         key = getattr(league, "shortlist_key", None)
         if not key:
+            # By the career, so a save that was never written again after
+            # the first look still finds its list.
             import uuid
-            key = uuid.uuid4().hex[:16]
+            key = (str(getattr(league, "career_id", "") or "")
+                   or uuid.uuid4().hex[:16])
             try:
                 league.shortlist_key = key
             except Exception:

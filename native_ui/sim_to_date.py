@@ -188,10 +188,10 @@ def _assistant_inbox_decision(game, msg, decisions):
                 sid = o.get("staff_id")
                 if str(sid) in decided:
                     continue
-                game.apply_staff_renewal_decision(msg, sid, 1)
+                game.apply_staff_renewal_decision(msg, sid, 2)
                 _record(decisions, game, subject,
                         f"Re-signed {o.get('name', 'staffer')} "
-                        f"({o.get('role', 'staff')}) for 1 year")
+                        f"({o.get('role', 'staff')}) for 2 years")
             if not getattr(msg, "action_done", False):
                 msg.action_done = True
             return True
@@ -206,9 +206,15 @@ def _assistant_inbox_decision(game, msg, decisions):
                     "Accepted the league fine")
             return True
         if at == "offer_sheet_match":
-            ok = game.apply_offer_sheet_match_decision(msg, True)
+            from salary_cap_system import cap_breakdown
+            space = cap_breakdown(
+                game.user_team, current_date=_today(game))["space"]
+            fits = int(data.get("aav") or 0) <= space
+            ok = game.apply_offer_sheet_match_decision(msg, fits)
             _record(decisions, game, subject,
-                    "Matched the offer sheet (kept the player)")
+                    "Matched the offer sheet (kept the player)" if fits
+                    else "Took the picks: the offer sheet doesn't fit "
+                         "the cap space")
             return bool(ok) or bool(getattr(msg, "action_done", False))
         if at == "offer_sheet_trade_alt":
             ok = game.apply_offer_sheet_trade_alt_decision(msg, False)
@@ -359,8 +365,12 @@ def run_sim_to_date(game, target, mode=MODE_PROMPT, cancel_event=None,
             blockers = _blockers(game)
             if blockers:
                 if mode == MODE_ASSISTANT:
-                    remaining = resolve_blockers_as_assistant(
-                        game, blockers, decisions)
+                    # These calls were built for buttons, and some touch
+                    # screens: they run where buttons do.
+                    from native_ui.dialogs.sim_progress import on_gui_thread
+                    remaining = on_gui_thread(
+                        lambda: resolve_blockers_as_assistant(
+                            game, blockers, decisions))
                     if remaining:
                         result.unresolvable = remaining
                         break

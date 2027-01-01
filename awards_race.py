@@ -799,7 +799,8 @@ def gm_vezina_ballot(team, candidates, team_pct_map, season_year=0):
         if pct >= 0.550:
             try:
                 gpct = float(team_pct_map.get(
-                    getattr(p, "team_name", "") or "", 0.5) or 0.5)
+                    r.get("club") or getattr(p, "team_name", "") or "",
+                    0.5) or 0.5)
                 if gpct >= 0.550:
                     weight *= 1.25
             except Exception:

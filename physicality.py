@@ -602,10 +602,11 @@ def store_fight(sim: Any, fighter_a: Any, team_a: Any, fighter_b: Any,
         an = getattr(fighter_a, "full_name", "A fighter")
         bn = getattr(fighter_b, "full_name", "An opponent") \
             if fighter_b is not None else "no opponent"
-        wn = getattr(winner, "full_name", an)
+        wn = getattr(winner, "full_name", "nobody")
         atn = getattr(team_a, "team_name", "") or ""
         btn = getattr(team_b, "team_name", "") or ""
-        detail = f"{an} ({atn}) vs {bn} ({btn}) -- {wn} takes it ({method})"
+        detail = f"{an} ({atn}) vs {bn} ({btn}) -- " + (
+            "a draw" if winner is None else f"{wn} takes it ({method})")
         # Persistent record #1: the rivalry store (survives saves, feeds
         # future tension via decayed wounds; the narrative-ledger bridge
         # inside record_game_incident carries it to media/fans/inbox).

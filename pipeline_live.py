@@ -92,6 +92,8 @@ import random
 from datetime import date, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
+from roster_limits import active_roster_count
+
 __all__ = [
     "ensure_state", "player_state", "sync_assignment",
     "validate_assignment", "assign_player", "loan_player",
@@ -672,7 +674,7 @@ def assign_player(league, team, player, route: str, current_date: date,
     lg = _derive_league(player, route, rng) if route != "nhl" else "NHL"
 
     if route == "nhl":
-        if len(getattr(team, "roster", []) or []) >= 23 \
+        if active_roster_count(team) >= 23 \
                 and player not in (getattr(team, "roster", []) or []):
             return False, "the NHL roster is full (23)"
         try:
@@ -1304,7 +1306,7 @@ def _ai_weekly_team(league, team, current_date, state, app, report):
     candidates.sort(key=lambda x: -x[0])
     called = 0
     for score, p, st in candidates:
-        if called >= 2 or len(roster) >= 23:
+        if called >= 2 or active_roster_count(team) >= 23:
             break
         is_g = _is_goalie(p)
         if emergency:
@@ -1350,7 +1352,7 @@ def _ai_weekly_team(league, team, current_date, state, app, report):
     #    here). Up to 3 swaps/week.
     _swaps_done = 0
     for score, p, st in sorted(candidates, key=lambda x: -_overall(x[1])):
-        if _swaps_done >= 3 or len(roster) < 23:
+        if _swaps_done >= 3 or active_roster_count(team) < 23:
             break
         if _cooldown_ok(st, current_date) \
                 and not isinstance(st.get("loan"), dict) \
@@ -1528,6 +1530,21 @@ def weekly_tick(league, current_date: date, app=None,
 # Daily tick
 # ---------------------------------------------------------------------------
 
+def _rights_over(league, start, end, state, app, report):
+    """The draft-rights clocks a long jump passed: clubs still get their
+    say on each man before his rights run out."""
+    day = start + timedelta(days=30)
+    while day < end:
+        for team in _nhl_teams(league):
+            for player in list(getattr(team, "prospects", []) or []):
+                try:
+                    _rights_daily(league, team, player, player_state(
+                        player, _season_of(day)), day, state, app, report)
+                except Exception as e:
+                    print(f"[pipeline] rights of {_name(player)}: {e!r}")
+        day += timedelta(days=30)
+
+
 def _rights_daily(league, team, player, st, current_date, state, app,
                   report):
     clock = rights_clock(player, current_date)
@@ -1678,6 +1695,7 @@ def _one_day(league, current_date, state, app, report):
     # failure here degrades to statistical external games.
     plg = _leagues_module()
     leagues_live = False
+    synced = set()
     if plg is not None:
         try:
             for team in _nhl_teams(league):
@@ -1687,6 +1705,7 @@ def _one_day(league, current_date, state, app, report):
                         try:
                             sync_assignment(league, team, player,
                                             list_name, current_date)
+                            synced.add(id(player))
                         except Exception:
                             continue
             lg_report = plg.advance_day(league, current_date, app=app)
@@ -1711,8 +1730,10 @@ def _one_day(league, current_date, state, app, report):
         for list_name in ("roster", "ahl_roster", "prospects"):
             for player in list(getattr(team, list_name, []) or []):
                 try:
-                    st = sync_assignment(league, team, player,
-                                         list_name, current_date)
+                    # The farm and the prospects were synced above.
+                    st = player_state(player, _season_of(current_date)) \
+                        if id(player) in synced else sync_assignment(
+                            league, team, player, list_name, current_date)
                 except Exception:
                     continue
                 try:
@@ -1952,6 +1973,8 @@ def daily_tick(league, current_date: date, app=None,
                 # farm games nobody watched.
                 days = [current_date]
                 report["catchup_capped"] = span
+                _rights_over(league, last_date, current_date, state, app,
+                             report)
             else:
                 days = [last_date + timedelta(days=i)
                         for i in range(1, span + 1)]

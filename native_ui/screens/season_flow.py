@@ -46,11 +46,11 @@ Engine functions used (all real):
 """
 
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QDialogButtonBox, QFormLayout, QGroupBox,
-    QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMessageBox,
+    QApplication, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QGroupBox,
+    QHBoxLayout, QLabel, QListWidget,
     QPushButton, QCheckBox, QSlider, QVBoxLayout, QWidget,
 )
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer
 
 import queue
 import threading
@@ -110,7 +110,8 @@ def _maybe_prompt_wrapped(screen):
         print(f"[season_flow] wrapped prompt failed: {e}")
 
 
-def run_bulk_advance(game, days, cancel_event=None, progress=None):
+def run_bulk_advance(game, days, cancel_event=None, progress=None,
+                     stop_on=None):
     """Advance up to ``days`` days in bulk mode. Returns
     ``(days_done, blockers_or_None)``.
 
@@ -118,6 +119,8 @@ def run_bulk_advance(game, days, cancel_event=None, progress=None):
     blockers -- Skip Week/Month used to check only once up front and
     then sim straight past blockers that arose mid-run (season meeting,
     dress minimum, cap...). The caller surfaces the blockers.
+
+    ``stop_on(date)`` is asked about every new day; True ends the run there.
     """
     # Beta13 lane C (live drive): count CALENDAR days, not
     # simulate_day() calls. On trade-deadline day each call is a
@@ -139,6 +142,7 @@ def run_bulk_advance(game, days, cancel_event=None, progress=None):
                 blockers = []
             if blockers:
                 return done, blockers
+            day = getattr(game, "current_date", None)
             game.simulate_day()
             now = getattr(game, "current_date", None)
             if start is not None and now is not None:
@@ -151,7 +155,52 @@ def run_bulk_advance(game, days, cancel_event=None, progress=None):
             if progress is not None:
                 progress(min(1.0, done / days) if days else 1.0,
                          f"Day {min(done, days)} of {days}\u2026")
+            if stop_on is not None and now != day and stop_on(now):
+                break
     return min(done, days), None
+
+
+class _SimLock(QObject):
+    """While a day is being simulated off the UI thread, clicks and keys do
+    nothing: a trade made then would change the league under the sim. The
+    overlay's Stop button and Escape still work."""
+
+    _BLOCKED = {QEvent.MouseButtonPress, QEvent.MouseButtonRelease,
+                QEvent.MouseButtonDblClick, QEvent.KeyPress, QEvent.Wheel,
+                QEvent.Shortcut, QEvent.ContextMenu, QEvent.Drop,
+                QEvent.Close}
+
+    def __init__(self, free=None):
+        super().__init__()
+        self._free = free
+
+    def eventFilter(self, target, event):
+        kind = event.type()
+        if kind not in self._BLOCKED:
+            return False
+        if kind == QEvent.KeyPress and event.key() == Qt.Key_Escape:
+            return False
+        free = self._free
+        if free is not None and isinstance(target, QWidget) \
+                and (target is free or free.isAncestorOf(target)):
+            return False
+        # The window system hands input to the window before the widget.
+        if free is not None and not isinstance(target, QWidget) \
+                and target is free.windowHandle():
+            return False
+        event.ignore()          # or a refused window close still counts
+        return True
+
+    def hold(self):
+        QApplication.instance().installEventFilter(self)
+
+    def release(self):
+        QApplication.instance().removeEventFilter(self)
+
+
+def _is_client(game):
+    gm = getattr(game, "game_manager", None) or game
+    return getattr(gm, "mp_client", None) is not None
 
 
 # The engine module is stdlib-only at import time (datetime/enum/dataclass),
@@ -707,6 +756,11 @@ class SeasonFlowScreen(BaseScreen):
     def _start_automation(self):
         if self._running or not self._automation:
             return
+        if _is_client(self.game):
+            self._auto_stop_reason = (
+                "The host moves the league's days forward. Use Ready Up.")
+            self.refresh()
+            return
         # MANUAL mode can never advance: starting used to sit
         # "running" forever with nothing happening (stuck). Refuse
         # with the reason instead of a silent dead loop.
@@ -882,6 +936,8 @@ class SeasonFlowScreen(BaseScreen):
             result_q = queue.Queue()
             self._day_result_q = result_q
             self._day_worker_in_flight = True
+            self._sim_lock = _SimLock(self._auto_overlay)
+            self._sim_lock.hold()
             restore_notify = _install_worker_notify_guard(game)
 
             def _worker():
@@ -912,9 +968,15 @@ class SeasonFlowScreen(BaseScreen):
                     pass
             self._day_result_q = None
             self._day_worker_in_flight = False
+            self._release_sim_lock()
             self._day_restore_notify = None
             self._sim_in_progress = False
             raise
+
+    def _release_sim_lock(self):
+        lock, self._sim_lock = getattr(self, "_sim_lock", None), None
+        if lock is not None:
+            lock.release()
 
     def _poll_day_worker(self):
         """Drain the day worker's result queue. Runs ON the UI thread."""
@@ -936,6 +998,7 @@ class SeasonFlowScreen(BaseScreen):
                 pass
             self._day_result_q = None
             self._day_worker_in_flight = False
+            self._release_sim_lock()
             restore = getattr(self, "_day_restore_notify", None)
             self._day_restore_notify = None
             if restore is not None:
@@ -959,6 +1022,7 @@ class SeasonFlowScreen(BaseScreen):
             return
         self._day_result_q = None
         self._day_worker_in_flight = False
+        self._release_sim_lock()
         restore = getattr(self, "_day_restore_notify", None)
         self._day_restore_notify = None
         try:
@@ -1028,7 +1092,8 @@ class SeasonFlowScreen(BaseScreen):
 
     # -- non-modal progress indicator for the automation loop --
     def _show_auto_overlay(self):
-        """Show the day-sim toast (non-modal; app stays usable)."""
+        """Show the day-sim toast. Between days the app stays usable; while
+        a day runs, _SimLock holds input back."""
         if self._auto_overlay is not None:
             return
         try:
@@ -1079,30 +1144,30 @@ class SeasonFlowScreen(BaseScreen):
             current = self.game.current_date
         except Exception:
             return
-        for m in list(getattr(auto, "milestones", [])):
+        self._reach_milestones(
+            [m for m in list(getattr(auto, "milestones", []))
+             if m.date == current], stop=self._running)
+
+    def _reach_milestones(self, milestones, stop):
+        """Run what each milestone does and say so. A critical one ends the
+        automation (``stop``) and gets its own dialog."""
+        for m in milestones:
+            print(f"[season_flow] milestone: {m.name}")
             try:
-                if m.date != current:
-                    continue
-                print(f"[season_flow] milestone: {m.name}")
                 if callable(getattr(m, "action", None)):
-                    try:
-                        m.action()
-                    except Exception as e:
-                        print(f"[season_flow] milestone action failed: {e}")
-                try:
-                    self.game.add_news(f"Milestone: {m.name} -- {m.description}")
-                except Exception:
-                    pass
-                if safe_call(lambda: m.is_critical, False,
-                               context="season_flow:milestone:critical") \
-                        and self._running:
-                    self._stop_automation()
-                    try:
-                        modal.exec_dialog(MilestoneDialog(self, m, self.main_window))
-                    except Exception as e:
-                        print(f"[season_flow] milestone dialog failed: {e}")
+                    m.action()
             except Exception as e:
-                print(f"[season_flow] milestone trigger failed: {e}")
+                print(f"[season_flow] milestone action failed: {e}")
+            try:
+                self.game.add_news(f"Milestone: {m.name} -- {m.description}")
+            except Exception as e:
+                print(f"[season_flow] milestone news failed: {e}")
+            if stop and getattr(m, "is_critical", False):
+                self._stop_automation()
+                try:
+                    modal.exec_dialog(MilestoneDialog(self, m, self.main_window))
+                except Exception as e:
+                    print(f"[season_flow] milestone dialog failed: {e}")
 
     # ------------------------------------------------------------------
     # quick actions
@@ -1125,6 +1190,12 @@ class SeasonFlowScreen(BaseScreen):
         guard and clears the busy latch with no dialogs.
         """
         if not self._automation:
+            return
+        if _is_client(self.game):
+            modal.information(
+                self, "Multiplayer",
+                "The host moves the league's days forward. Use Ready Up "
+                "when your club is set.")
             return
         # FIX-1: also refuse while a season-flow day worker is in flight
         # (the busy latch may have been cleared by _stop_automation).
@@ -1179,6 +1250,14 @@ class SeasonFlowScreen(BaseScreen):
             self._quick_cleaned = False
             days_completed = [0]
             stopped_blockers = [None]
+            reached = []
+            milestones = list(getattr(self._automation, "milestones", []))
+            first_day = game.current_date
+
+            def _stop_on(day):
+                hit = [m for m in milestones if m.date == day]
+                reached.extend(hit)
+                return any(getattr(m, "is_critical", False) for m in hit)
 
             def _worker(cancel_event, progress):
                 # Runs OFF the UI thread. Must not touch widgets.
@@ -1188,11 +1267,13 @@ class SeasonFlowScreen(BaseScreen):
                     # past it (Skip Week/Month P0); _on_done surfaces it.
                     done, blockers = run_bulk_advance(
                         game, days, cancel_event=cancel_event,
-                        progress=progress)
+                        progress=progress, stop_on=_stop_on)
                     stopped_blockers[0] = blockers
                 finally:
                     # Always report, even on cancel/error: the watchdog
                     # reclaims the guard from this, independent of on_done.
+                    # By the calendar: an error loses the count above.
+                    done = max(done, (game.current_date - first_day).days)
                     days_completed[0] = done
                     try:
                         quick_q.put(done)
@@ -1225,6 +1306,7 @@ class SeasonFlowScreen(BaseScreen):
                                 hub.refresh(self.game)
                         except Exception:
                             pass
+                        self._reach_milestones(reached, stop=True)
                         if stopped_blockers[0]:
                             # Stopped early on a blocker that arose
                             # mid-run: surface it, don't claim success.

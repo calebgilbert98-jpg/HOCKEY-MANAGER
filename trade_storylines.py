@@ -52,9 +52,14 @@ def _standings_rows(app):
             pts = int(rec.get('Points', rec.get('points', 0)))
         except Exception:
             pts = 0
-        rows.append((name, pts))
-    rows.sort(key=lambda r: r[1], reverse=True)
-    return rows
+        gp = sum(int(rec.get(k, rec.get(k.lower(), 0)) or 0)
+                 for k in ("Wins", "Losses", "OTL")) \
+            if hasattr(rec, "get") else 0
+        rows.append((name, pts, gp))
+    # Points per game: clubs haven't all played the same number.
+    rows.sort(key=lambda r: (-(r[1] / r[2] if r[2] else 0.0), -r[2],
+                             str(r[0])))
+    return [(name, pts) for name, pts, _gp in rows]
 
 
 def _conference_of(app, team_name):

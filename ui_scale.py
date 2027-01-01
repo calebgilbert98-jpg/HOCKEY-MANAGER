@@ -112,6 +112,9 @@ def _make_font(family, size, weight):
         return (family, size, weight) if weight else (family, size)
 
 
+_fonts = {}      # (family, size, weight) -> the one Font for it
+
+
 def font(family, size, weight=""):
     """Create a scale-aware Font, registered for live rescaling.
 
@@ -121,11 +124,15 @@ def font(family, size, weight=""):
     Safe to call before a Tk root exists only if one is created later --
     in practice every caller runs after the app root exists.
     """
+    key = (family, size, weight)
+    if key in _fonts:
+        return _fonts[key]
     f = _make_font(family, size, weight)
     try:
         import tkinter.font as tkfont
         if isinstance(f, tkfont.Font):
             _registry.append((f, float(size)))
+            _fonts[key] = f
     except Exception:
         pass
     return f
@@ -273,14 +280,17 @@ def prefs_path() -> str:
 def read_prefs(path: str = None):
     """Return (tier_name, auto_fit_enabled) from settings.json."""
     try:
-        with open(path or prefs_path()) as f:
+        with open(path or prefs_path(), encoding="utf-8") as f:
             data = json.load(f)
         ui = data.get("ui_preferences") or {}
         tier = normalize_tier_name(ui.get("font_size") or "Default")
         if tier not in _TIERS:
             tier = "Default"
         return tier, bool(ui.get("auto_fit_ui", False))
-    except Exception:
+    except FileNotFoundError:
+        return "Default", False
+    except Exception as e:
+        print(f"[ui_scale] settings not read: {e}")
         return "Default", False
 
 

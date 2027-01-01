@@ -12,8 +12,8 @@ Generation re-rolls while the pick is blocked (bounded -- always terminates).
 Real players are untouched; only fictional generation goes through this.
 
 The bar for the list is "would a casual fan recognize the surname and assume
-it's the real guy". Common surnames shared with a star (Smith, Johnson) stay
-legal -- the pools need their flavor, and "Lars Johnson" confuses nobody.
+it's the real guy". Common surnames shared with a star (Smith, Johnson) (and Price, Stone,
+Hughes, Roy) stay legal -- the pools need their flavor, and "Lars Johnson" confuses nobody.
 """
 
 import random
@@ -36,22 +36,22 @@ BLOCKED_SURNAMES = frozenset(_fold(n) for n in [
     # Current superstars
     "McDavid", "MacKinnon", "Kucherov", "Matthews", "Crosby", "Ovechkin",
     "Malkin", "Stamkos", "Tavares", "Marner", "Nylander", "Pastrnak",
-    "Marchand", "Point", "Barkov", "Laine", "Aho", "Eichel", "Stone",
-    "Gaudreau", "Kachuk", "Kaprizov", "Kane", "Toews", "Kopitar", "Bedard",
+    "Marchand", "Barkov", "Laine", "Aho", "Eichel",
+    "Gaudreau", "Tkachuk", "Kaprizov", "Toews", "Kopitar", "Bedard",
     "Celebrini", "Michkov", "Suzuki", "Caufield", "Reinhart", "Verhaeghe",
     # Star defensemen
-    "Makar", "Josi", "Fox", "Karlsson", "Heiskanen", "Dahlin", "Hughes",
-    "Ekblad", "Pietrangelo", "Hedman", "Letang", "Burns", "Weber", "Chara",
-    "Keith", "Doughty", "Subban", "Seider",
+    "Makar", "Josi", "Karlsson", "Heiskanen", "Dahlin",
+    "Ekblad", "Pietrangelo", "Hedman", "Letang", "Chara",
+    "Doughty", "Subban", "Seider",
     # Star goalies
     "Vasilevskiy", "Hellebuyck", "Saros", "Sorokin", "Shesterkin",
-    "Oettinger", "Bobrovsky", "Price", "Lundqvist", "Rask", "Rinne",
-    "Fleury", "Brodeur", "Roy", "Hasek", "Quick",
+    "Oettinger", "Bobrovsky", "Lundqvist", "Rask", "Rinne",
+    "Fleury", "Brodeur", "Hasek",
     # All-time icons
-    "Gretzky", "Lemieux", "Howe", "Orr", "Messier", "Yzerman", "Sakic",
-    "Forsberg", "Jagr", "Selanne", "Bure", "Fedorov", "Modano", "Hull",
+    "Gretzky", "Lemieux", "Orr", "Messier", "Yzerman", "Sakic",
+    "Forsberg", "Jagr", "Selanne", "Bure", "Fedorov", "Modano",
     "Lindros", "Trottier", "Bossy", "Lafleur", "Beliveau", "Plante",
-    "Sawchuk", "Chelios", "Lidstrom", "Pronger", "Niedermayer", "Stevens",
+    "Sawchuk", "Chelios", "Lidstrom", "Pronger", "Niedermayer",
     # Real head coaches with a name of their own
     "Boudreau", "Bowness", "Brind'Amour", "Carlyle", "Hakstol", "Hitchcock",
     "Laviolette", "McLellan", "Quenneville", "Sutter", "Therrien",
@@ -67,7 +67,7 @@ def is_blocked_surname(surname):
         return False
 
 
-def pick_surname(pool, tries=12):
+def pick_surname(pool, tries=12, rng=random):
     """Pick a surname from pool, re-rolling blocked star names.
 
     Bounded: after `tries` blocked picks it accepts the last candidate
@@ -77,14 +77,14 @@ def pick_surname(pool, tries=12):
         pool = list(pool or [])
         if not pool:
             return ""
-        cand = random.choice(pool)
+        cand = rng.choice(pool)
         for _ in range(tries):
             if not is_blocked_surname(cand):
                 return cand
-            cand = random.choice(pool)
+            cand = rng.choice(pool)
         return cand
     except Exception:
         try:
-            return random.choice(list(pool or ["Player"]))
+            return rng.choice(list(pool or ["Player"]))
         except Exception:
             return "Player"

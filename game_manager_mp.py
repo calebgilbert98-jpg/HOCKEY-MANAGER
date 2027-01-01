@@ -772,7 +772,10 @@ class MultiplayerMixin:
         # don't require the player's consent (only waivers/assignment do).
         league = getattr(self, "league", None)
         try:
-            season = int(getattr(league, "season_year", 2026) or 2026)
+            from buyout_math import first_season
+            season = first_season(
+                getattr(league, "season_year", 2026) or 2026,
+                getattr(self, "current_date", None))
         except Exception:
             season = 2026
         _mid = str(params.get("message_id", "") or "")
@@ -805,12 +808,11 @@ class MultiplayerMixin:
                 _ok_win, _why_win = False, "Buyout window unavailable."
             if not _ok_win:
                 return False, _why_win
-            # June window: dead cap starts with the coming season.
-            season = season + 1
         try:
             from buyout_window import execute_buyout as _exec_buyout
             _total, annual, byears, rows = _exec_buyout(
-                league, team, player, season_year=season)
+                league, team, player, season_year=season,
+                today=getattr(self, "current_date", None))
         except Exception as e:
             return False, f"Buyout failed: {e}"
         annual = int(annual or 0)
@@ -1248,7 +1250,7 @@ class MultiplayerMixin:
                         _log.debug("suppressed in _mp_execute_mp_trade", exc_info=True)
         retention = {}
         for pid, pct in (proposal.get("retention") or {}).items():
-            for p in out_players:
+            for p in out_players + in_players:
                 if str(getattr(p, "id", "")) == str(pid):
                     retention[str(getattr(p, "id", ""))] = float(pct)
         try:
@@ -2486,7 +2488,8 @@ class MultiplayerMixin:
         _old = getattr(self, "mp_client", None)
         _takeover = {
             "bundle": getattr(_old, "handoff_bundle", None),
-            "secret": getattr(_old, "_join_secret", None)}
+            "secret": getattr(_old, "_join_secret", None),
+            "lineage": getattr(_old, "lineage_id", "") or ""}
         _club = (getattr(_old, "team_id", None)
                  or getattr(_old, "_last_team_id", None))
         _ckpt = getattr(getattr(self, "mp_client", None), "_fallback_path",
@@ -2850,6 +2853,22 @@ class MultiplayerMixin:
                     f"failed: {detail}")
             except Exception:
                 _log.debug("suppressed in _mp_resolve_trade_response", exc_info=True)
+
+    def _mp_injured_reserve(self, params, team, manager):
+        """Put a player on IR or LTIR, or bring him back (``move``)."""
+        import ir_system as irs
+        player = self._mp_team_player(team, params.get("player_id", ""))
+        if player is None:
+            return False, "That player isn't on your club."
+        act = {"IR": irs.place_on_ir, "LTIR": irs.place_on_ltir,
+               "activate": irs.activate_player}.get(params.get("move"))
+        if act is None:
+            return False, "That isn't an injured reserve move."
+        ok, reason = act(team, player, self.current_date)
+        return ok, reason or (f"{player.full_name} activated."
+                              if act is irs.activate_player else
+                              f"{player.full_name} placed on "
+                              f"{params['move']}.")
 
     def _mp_return_to_junior(self, params, team, manager):
         """Return a prospect to his junior club: mirrors the single-player

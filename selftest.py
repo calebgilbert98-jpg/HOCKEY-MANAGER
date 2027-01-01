@@ -22,6 +22,7 @@ the temp override) for CI/testers to attach.
 """
 import os
 import sys
+import shutil
 import tempfile
 import traceback
 
@@ -36,6 +37,20 @@ def _real_log_path():
 
 
 def run_selftest():
+    """The checks, on throwaway user data that is gone afterwards."""
+    before, scratch = os.environ.get("PD_USER_DATA"), []
+    try:
+        return _run_checks(scratch)
+    finally:
+        if before is None:
+            os.environ.pop("PD_USER_DATA", None)
+        else:
+            os.environ["PD_USER_DATA"] = before
+        for folder in scratch:
+            shutil.rmtree(folder, ignore_errors=True)
+
+
+def _run_checks(scratch):
     lines = []
     failures = []
 
@@ -54,6 +69,7 @@ def run_selftest():
     log_path = _real_log_path()
     # Throwaway user data for everything below.
     tmp = tempfile.mkdtemp(prefix="pd-selftest-")
+    scratch.append(tmp)
     os.environ["PD_USER_DATA"] = tmp
 
     import user_paths

@@ -23,7 +23,7 @@ This screen is that caller:
 import time
 
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QComboBox,
+    QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QComboBox,
     QLineEdit, QSpinBox, QPlainTextEdit, QGroupBox,
 )
 from PySide6.QtCore import QTimer
@@ -120,6 +120,24 @@ def persist_session(game):
         return False
 
 
+def _keep_plan(game, plan):
+    """The resolved round waits in the save until it is applied; ``None``
+    when it has been."""
+    league = league_of(game)
+    if league is None:
+        return
+    from revolutionary_systems import ensure_state
+    ensure_state(league)["async_mp_plan"] = plan
+
+
+def _kept_plan(game):
+    league = league_of(game)
+    if league is None:
+        return None
+    from revolutionary_systems import ensure_state
+    return ensure_state(league).get("async_mp_plan")
+
+
 def apply_resolution(game, plan):
     """Apply accepted trades/waivers/lines to real rosters.
     Returns (applied_notes, apply_errors) for the digest."""
@@ -133,37 +151,40 @@ def apply_resolution(game, plan):
                     return p, t
         return None, None
 
-    def move(pid, dest_name, why):
-        player, src = find(pid)
-        dest = teams.get(dest_name)
-        if player is None or dest is None:
-            errors.append(f"{why}: player {pid} or club {dest_name} "
-                          "not found; move skipped.")
-            return
-        if src is dest:
-            return
-        src.roster.remove(player)
-        dest.roster.append(player)
-        player.team_name = dest_name
-        if hasattr(player, "on_waivers"):
-            player.on_waivers = False
-        notes.append(f"{getattr(player, 'full_name', pid)}: "
-                     f"{getattr(src, 'team_name', '?')} → {dest_name} "
-                     f"({why})")
-
+    gm = gm_of(game)
     for trade in plan.get("trades") or []:
-        for pid in trade.get("give") or []:
-            move(pid, trade.get("partner_team"), "async trade")
-        for pid in trade.get("get") or []:
-            move(pid, trade.get("team_id"), "async trade")
-        if trade.get("give_picks") or trade.get("get_picks"):
-            errors.append(
-                "Draft picks in an accepted async trade were not "
-                "moved by this screen — move them in the Trade Center "
-                "so pick ownership stays canonical.")
+        clubs = f"{trade.get('team_id')} and {trade.get('partner_team')}"
+        # The same road as a live deal: clauses, cap, retention, picks and
+        # lineups are the trade engine's business.
+        done, why = gm._mp_execute_mp_trade({
+            "proposer_team_id": trade.get("team_id"),
+            "partner_team_id": trade.get("partner_team"),
+            "players_out": trade.get("give") or [],
+            "players_in": trade.get("get") or [],
+            "picks_out": trade.get("give_picks") or [],
+            "picks_in": trade.get("get_picks") or [],
+            "retention": trade.get("retention") or {},
+            "pick_protection": trade.get("pick_protection") or {}})
+        if done:
+            notes.append(f"Trade between {clubs} completed.")
+        else:
+            errors.append(f"Trade between {clubs} not made: {why}")
     for claim in plan.get("waiver_claims") or []:
-        move(claim.get("player_id"), claim.get("team_id"),
-             "waiver claim")
+        club = teams.get(claim.get("team_id"))
+        player, _owner = find(claim.get("player_id"))
+        name = getattr(player, "full_name", claim.get("player_id"))
+        if club is None:
+            errors.append(f"Claim on {name}: "
+                          f"{claim.get('team_id')} not found.")
+            continue
+        done, why = gm._mp_claim_waivers(
+            {"player_id": claim.get("player_id")}, club, "")
+        if done:
+            notes.append(f"{claim.get('team_id')}'s claim on {name} is in; "
+                         f"the wire settles it by priority.")
+        else:
+            errors.append(f"{claim.get('team_id')}'s claim on {name} not "
+                          f"made: {why}")
     for team_name, lines in (plan.get("final_lines") or {}).items():
         team = teams.get(team_name)
         payload = lines.get("lines") if isinstance(lines, dict) else None
@@ -427,6 +448,7 @@ class AsyncMpScreen(BaseScreen):
             self._log(f"Resolve failed: {e}")
             return
         persist_session(self.game)
+        _keep_plan(self.game, self._plan)
         report = self._plan.get("report") or {}
         self._log(
             f"Round {report.get('round_id')} resolved: "
@@ -442,10 +464,14 @@ class AsyncMpScreen(BaseScreen):
         if self._client_refused():
             return
         session = get_or_create_session(self.game)
-        if session is None or self._plan is None:
+        plan = self._plan or _kept_plan(self.game)
+        if session is None or plan is None:
             self._log("Resolve the round first.")
             return
-        notes, errors = apply_resolution(self.game, self._plan)
+        # Spent before anything moves: a round is never applied twice.
+        self._plan = None
+        _keep_plan(self.game, None)
+        notes, errors = apply_resolution(self.game, plan)
         for n in notes:
             self._log("Applied: " + n)
         try:
@@ -524,6 +550,8 @@ class AsyncMpScreen(BaseScreen):
             self._host_box.setVisible(not self._is_client())
         except Exception:
             pass
+        self.apply_btn.setEnabled(
+            bool(self._plan or _kept_plan(self.game)))
         team = user_team_of(self.game)
         role = ("hosting" if host is not None else
                 "connected as client" if client is not None else

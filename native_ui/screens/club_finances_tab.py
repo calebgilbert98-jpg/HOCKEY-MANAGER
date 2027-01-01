@@ -420,12 +420,8 @@ class ClubFinancesTab(QWidget):
         try:
             import club_finances as cf
             price = self._price_spin.value()
-            fill = cf.expected_fill(team, price=price)
-            capacity = int(fin.get("capacity") or 0)
-            att = int(capacity * fill)
-            gate = int(att * price * 0.88)
-            conc = int(att * 30.0 * (self._conc_spin.value() ** 0.65)
-                       * 0.55)
+            fill, att, gate, conc = cf.preview_home_game(
+                team, fin, price, self._conc_spin.value())
             fair = cf.fair_ticket_price(team, fin)
             ratio = price / fair if fair else 1.0
             mood = ("fans will call it a gouge" if ratio > 1.25 else
@@ -435,7 +431,8 @@ class ClubFinancesTab(QWidget):
             self._preview_lbl.setText(
                 f"At ${price:.2f}: expect {att:,} fans ({fill:.0%} full), "
                 f"~{_money(gate + conc)} gate+concessions per home game "
-                f"(~{_money((gate + conc) * 41)} over 41), and {mood}.")
+                f"(~{_money((gate + conc) * cf.HOME_GAMES)} over "
+                f"{cf.HOME_GAMES}), and {mood}.")
         except Exception:
             self._preview_lbl.setText("")
 

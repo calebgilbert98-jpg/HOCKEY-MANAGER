@@ -53,9 +53,12 @@ def _clock(sim):
     except Exception:
         pass
     try:
-        # AdvancedGameSim: time counts up; 1200s periods from 0.
+        # AdvancedGameSim: time counts up; 1200s periods from 0, and a
+        # 300s overtime outside the playoffs.
         _t = float(getattr(sim, "time", 0) or 0)
         _p = int(getattr(sim, "period", 1) or 1)
+        if _p > 3 and not getattr(sim, "is_playoff", False):
+            return max(0.0, 3900.0 - _t)
         return max(0.0, 1200.0 * _p - _t)
     except Exception:
         pass

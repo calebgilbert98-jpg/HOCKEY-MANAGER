@@ -56,10 +56,13 @@ def _recent_win_pct(team: Any) -> Optional[float]:
         results = getattr(team, "recent_results", None) or []
         wins = 0
         n = 0
-        for r in results[:10]:
+        for r in results[-10:]:  # newest last
             s = str(r).upper()
             if s.startswith("W") or "WIN" in s:
                 wins += 1
+                n += 1
+            elif s.startswith("O"):  # a point from a game lost late
+                wins += 0.5
                 n += 1
             elif s.startswith("L") or "LOSS" in s:
                 n += 1
@@ -105,7 +108,7 @@ def get_fan_sentiment(team: Any,
     days = _days_since(iso_then, iso_now)
     if days <= 0:
         return max(0.0, min(100.0, stored))
-    base = sentiment_baseline(team)
+    base = expectation_adjusted_baseline(team)
     drift = min(abs(base - stored), _DRIFT_PER_DAY * days)
     value = stored + drift if base > stored else stored - drift
     return max(0.0, min(100.0, value))
@@ -171,16 +174,6 @@ def sentiment_label(value: float) -> str:
 # Bucket 5 extensions (Muck 2026-10-02): expectations, events, cross-season
 # ---------------------------------------------------------------------------
 
-# Board expectation -> expected win% mapping
-_EXPECTATION_WIN_PCT = {
-    "cup_contender": 0.65,
-    "playoff_team": 0.58,
-    "bubble_team": 0.50,
-    "rebuilding": 0.38,
-    "lottery_team": 0.32,
-}
-
-
 def expectation_adjusted_baseline(team: Any) -> float:
     """Baseline adjusted for performance vs preseason expectations.
 
@@ -190,8 +183,10 @@ def expectation_adjusted_baseline(team: Any) -> float:
     """
     try:
         base = sentiment_baseline(team)
-        expectation = str(getattr(team, "board_expectation", "bubble_team") or "bubble_team")
-        expected_pct = _EXPECTATION_WIN_PCT.get(expectation, 0.50)
+        # The bar everyone else judges this club by: its mandate, or its
+        # strength when none was agreed.
+        from dressing_room import _coach_board_expectation
+        expected_pct = _coach_board_expectation(team)[1]
 
         pct = _recent_win_pct(team)
         if pct is None:

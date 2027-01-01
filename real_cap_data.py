@@ -15,11 +15,10 @@ Normalizations (excluded for consistency):
 - Season-opening IR charges ($10K-$110K).
 - Buried-player AHL burial excess.
 
-Scope note: these are OPENING-DAY 2026-27 figures. Buyout hits change
-year to year in real life and the research did not capture full multi-year
-schedules, so seeded penalties apply to the 2026-27 season only. At the
-first season rollover they expire; from then on the game's own buyout /
-retention / bonus systems generate dead cap organically. In-game buyouts,
+Scope note: DEAD_CAP_2026_27 holds the OPENING-DAY 2026-27 figures.
+DEAD_CAP_LATER carries the charges that are known to run on (buyouts step
+down by the year); the rest end at the first season rollover, and the
+game's own buyout / retention / bonus systems add to them. In-game buyouts,
 retained salary from trades, and bonus overages are NEVER touched by the
 "start without cap penalties" toggle -- it only clears these seeded
 real-life penalties.
@@ -66,6 +65,29 @@ DEAD_CAP_2026_27 = {
 }
 
 SEASON = 2026  # the season these figures describe (2026-27)
+
+# team -> {season: (buyout $, retained $)} after 2026-27. The Richards
+# charge in Los Angeles also runs on, but its yearly amounts weren't found.
+DEAD_CAP_LATER = {
+    # Skinner 2.444M a year to 2029-30.
+    "Buffalo Sabres": {y: (2_444_000, 0) for y in (2027, 2028, 2029)},
+    # White and Korpisalo, both to 2027-28.
+    "Ottawa Senators": {2027: (875_000, 1_000_000)},
+    "Chicago Blackhawks": {y: (0, 2_500_000)        # Jones
+                           for y in (2027, 2028, 2029)},
+    "Minnesota Wild": {y: (1_667_000, 0) for y in (2027, 2028)},
+    "Nashville Predators": {2027: (3_556_000, 0),   # Turris ends first
+                            2028: (1_556_000, 0)},
+    "St. Louis Blues": {2027: (1_333_000, 0)},
+    "Calgary Flames": {y: (0, 1_400_000) for y in (2027, 2028)},  # Kadri
+    "Edmonton Oilers": {y: (1_500_000, 0) for y in (2027, 2028, 2029)},
+    "San Jose Sharks": {y: (0, 1_388_000)           # Hertl
+                        for y in (2027, 2028, 2029)},
+    # Ekman-Larsson: 2.127M in Vancouver, the 12% share in Utah.
+    "Vancouver Canucks": {y: (2_127_000, 0)
+                          for y in (2027, 2028, 2029, 2030)},
+    "Utah Mammoth": {y: (290_000, 0) for y in (2027, 2028, 2029, 2030)},
+}
 
 # Real-world projected 2026-27 cap space per club (cap $104M), in dollars.
 # Research: 2026-09-28. Source: PuckPedia 2026-27 team cap table
@@ -243,10 +265,10 @@ def clear_dead_cap(league) -> int:
 
 
 def expire_seeded_dead_cap(league, season_year: int) -> int:
-    """Expire seeded penalties once the league moves past the 2026-27 season.
+    """Move the seeded penalties on to ``season_year``: what still runs
+    is charged at that season's amount, the rest ends.
 
-    Called on season rollover. From 2027-28 on, the game's own buyout /
-    retention / bonus systems own dead cap. Returns teams expired.
+    Called on season rollover. Returns teams expired.
     """
     if season_year <= SEASON:
         return 0
@@ -254,9 +276,13 @@ def expire_seeded_dead_cap(league, season_year: int) -> int:
     expired = 0
     for team in teams:
         if getattr(team, "real_dead_cap_seeded", False):
-            team.real_buyout_cap = 0
-            team.real_retained_salary = 0
+            later = DEAD_CAP_LATER.get(_team_key(team), {})
+            team.real_buyout_cap, team.real_retained_salary = later.get(
+                season_year, (0, 0))
             team.real_bonus_overage = 0
+            team.real_dead_cap_season = season_year
+            if any(y >= season_year for y in later):
+                continue
             team.real_dead_cap_seeded = False
             expired += 1
     return expired

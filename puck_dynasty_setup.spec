@@ -187,5 +187,5 @@ exe = EXE(
     codesign_identity=None,
     entitlements_file=None,
     icon='puck_dynasty_icon.ico',
-    version='packaging/version_info.txt',
+    version='packaging/setup_version_info.txt',
 )

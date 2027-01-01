@@ -4,7 +4,7 @@
 Phase 1 (ahl_system) deliberately kept the AHL as a stat ledger plus
 abstract daily standings matchups. Phase 2 advances it to a full league:
 
-  - a real 48-game/team schedule (30 teams -> 720 games, Oct-Apr),
+  - a real 48-game/team schedule (one affiliate per NHL club, Oct-Apr),
   - ultra-fast team-vs-team game sims (no PBP, no visualizer, no
     narratives),
   - real standings from real scheduled games,
@@ -29,7 +29,7 @@ ROSTER ALIASING (the no-conflict guarantee):
     game, so player GP can never exceed team GP.
 
 PERSISTENCE: everything lives as additive attributes on the league
-(pickle saves carry them automatically). Old saves are backfilled
+(saved and synced with it). Old saves are backfilled
 lazily: the first daily tick generates a fresh schedule.
 
 Never raises: every public entry point is try/except guarded.
@@ -192,9 +192,8 @@ def _round_robin_rounds(n_teams, rng):
 def generate_ahl_schedule(league):
     """Build a fresh 48-game/team schedule for ``league.season_year``.
 
-    30 teams x 48 / 2 = 720 games, spread Oct 1 - Apr 20 across 48
-    "rounds" (one full 29-round home/away-balanced round-robin plus a
-    19-round second leg with flipped venues). Stored on the league as a
+    Spread Oct 1 - Apr 20 across 48 "rounds": a full home/away-balanced
+    round-robin, then a part of a second one with the venues flipped. Stored on the league as a
     list of ``(date_str, home_ahl_idx, away_ahl_idx)`` tuples, with the
     season stamp, fresh standings, an empty played-set, and a cleared
     Calder Cup guard. Deterministic per season_year (seeded locally, so

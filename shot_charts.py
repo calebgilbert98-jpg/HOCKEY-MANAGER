@@ -18,6 +18,22 @@ from typing import Any, Dict, List, Optional
 MAX_GAMES = 50
 
 
+_RESULTS = {"goal": "goal", "save": "save", "blocked": "block"}
+
+
+def chart_of(sim, date: str) -> Optional[Dict[str, Any]]:
+    """One played game's chart from the engine's own shot log (the rink as
+    0-100 both ways), or None when it logged no shots."""
+    home, away = sim.home_team.team_name, sim.away_team.team_name
+    shots = [{"x": round(s["x"] / 2.0, 1), "y": round(s["y"] / 0.85, 1),
+              "side": "home" if s["team"] == home else "away",
+              "result": _RESULTS.get(s["outcome"], "miss"),
+              "shooter_id": s["shooter_id"]}
+             for s in sim._analytics_logs()[0]]
+    return {"game_id": f"{home}_{away}_{date}", "date": date, "home": home,
+            "away": away, "shots": shots} if shots else None
+
+
 class ShotChartStore:
     """Ring buffer of per-game shot charts."""
 
@@ -74,7 +90,10 @@ class ShotChartStore:
             side = "home" if is_home else "away"
             for s in g.get("shots", []):
                 if s.get("side") == side:
-                    shots.append(s)
+                    # Everyone shooting at the same net, home or away.
+                    shots.append(s if is_home else {
+                        **s, "x": 100.0 - float(s.get("x", 50)),
+                        "y": 100.0 - float(s.get("y", 50))})
         return shots
 
     def to_dict(self) -> Dict[str, Any]:

@@ -12,11 +12,7 @@ and victim; symmetric AI<->user poaching with inbox permission decisions
 is future work):
   * Expiring staff (<= 1 year): fair game -- no permission needed, the
     approach goes straight to the staffer.
-  * Staff under contract (> 1 year): the poacher must request permission
-    from the staffer's club. Permission is customarily GRANTED for a
-    promotion (assistant -> head coach) and usually DENIED for a lateral
-    move, unless the staffer is unhappy (low morale) or the club is
-    indifferent. No draft-pick compensation (NHL abolished it in 2016).
+  * Staff under contract (> 1 year) are not approached.
   * AI clubs only, both sides. The user's staff cannot be approached and
     the user cannot initiate approaches (yet).
 
@@ -111,7 +107,7 @@ def _candidate_lane(s, offered_hc: bool):
     return None
 
 
-def _accepts(s, lane, poacher_rep: int) -> bool:
+def _accepts(s, lane, poacher_rep: int, rng=random) -> bool:
     """Bounded acceptance roll. Climb-ambition staff offered a head-coach
     job almost always take it; lateral moves need a real raise + a
     prestige edge to pry a staffer loose."""
@@ -130,7 +126,7 @@ def _accepts(s, lane, poacher_rep: int) -> bool:
                 p += 0.10  # ambitious staffers like upward moves
             if poacher_rep > rep + 10:
                 p += 0.10
-        return random.random() < min(0.9, p)
+        return rng.random() < min(0.9, p)
     except Exception:
         return False
 
@@ -198,7 +194,7 @@ def offseason_staff_poach(league, user_team=None, rng=None) -> list:
                             getattr(poacher, "reputation", 50) or 50)
                     except Exception:
                         poacher_rep = 50
-                    if not _accepts(s, lane, poacher_rep):
+                    if not _accepts(s, lane, poacher_rep, _rng):
                         done = True
                         break
                     # Item 9 budget bind: price the move BEFORE it
@@ -216,37 +212,18 @@ def offseason_staff_poach(league, user_team=None, rng=None) -> list:
                         _new_years = int(_prof["recommended_term"])
                     except Exception:
                         _new_salary = _new_salary * 6 // 5
-                    try:
-                        import staff_market as _sm
-                        if not _sm.can_afford(poacher, _new_salary):
-                            done = True
-                            break
-                    except Exception:
-                        pass
-                    # Move the staffer.
-                    try:
-                        rival.staff.remove(s)
-                    except (ValueError, AttributeError):
-                        pass
+                    # The same gate as every other hire: budget, chairs,
+                    # approach rules, his old club's bench.
+                    import staff_market as _sm
                     old_role = _role_value(s)
-                    if lane == "climb":
-                        s.role = StaffRole.HEAD_COACH
-                    try:
-                        s.assignment = "nhl"
-                    except Exception:
-                        pass
-                    try:
-                        from people_systems import stamp_staff_departure
-                        stamp_staff_departure(s, rival, reason="poached")
-                    except Exception:
-                        pass
-                    s.contract_years = _new_years
-                    s.salary = _new_salary
-                    s.years_with_team = 0
-                    try:
-                        poacher.staff.append(s)
-                    except Exception:
-                        pass
+                    hired, _why = _sm.hire_staff(
+                        league, poacher, s, _new_salary, _new_years,
+                        force_accept=True, rng=_rng,
+                        new_role=(StaffRole.HEAD_COACH if lane == "climb"
+                                  else None))
+                    if not hired:
+                        done = True
+                        break
                     moves += 1
                     if lane == "climb":
                         news.append(

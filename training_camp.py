@@ -297,6 +297,9 @@ def _close_camp(league, on_date, app=None, rng=None):
     if app is not None:
         try:
             _post_camp_report(league, on_date, app)
+            from save_realism import _camp_storylines
+            for _day, story in _camp_storylines(league, on_date.year):
+                app.add_news(story)
             app.add_news("Training camps close -- final cuts due next week.")
         except Exception:
             pass

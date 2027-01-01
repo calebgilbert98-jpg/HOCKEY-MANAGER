@@ -17,6 +17,7 @@ Usage:
 
 import io
 import math
+import atexit
 import os
 import struct
 import subprocess
@@ -126,6 +127,20 @@ def _which(cmd):
     return None
 
 
+_WAVS = {}      # volume -> {cue: file}, shared by every engine
+_WAV_LOCK = threading.Lock()
+
+
+@atexit.register
+def _remove_wavs():
+    for cues in _WAVS.values():
+        for path in cues.values():
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+
+
 class SoundEngine:
     def __init__(self, enabled=True, volume=1.0):
         self.enabled = enabled
@@ -133,7 +148,7 @@ class SoundEngine:
             self.volume = max(0.0, min(1.0, float(volume)))
         except (TypeError, ValueError):
             self.volume = 1.0
-        self._cache = {}
+        self._cache = _WAVS.setdefault(self.volume, {})
         self._one_at_a_time = False  # set by the Windows player
         self._player = self._detect_player()
 
@@ -222,6 +237,10 @@ class SoundEngine:
 
     # -- internals ----------------------------------------------------------
     def _wav(self, name, synth):
+        with _WAV_LOCK:
+            return self._wav_locked(name, synth)
+
+    def _wav_locked(self, name, synth):
         if name not in self._cache:
             try:
                 data = synth(self.volume)

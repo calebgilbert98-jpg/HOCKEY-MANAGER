@@ -18,7 +18,7 @@ REALISATION = {18: 0.75, 19: 0.72, 20: 0.68, 21: 0.64, 22: 0.60,
 
 
 def realisation(age):
-    return REALISATION.get(age, 0.75 if age < 18 else 0.04)
+    return REALISATION.get(int(age), 0.75 if age < 18 else 0.04)
 
 
 def market_value(ovr, potential, age, pos_group="F", youth_w=0.5,
@@ -76,5 +76,5 @@ def weighted_top_choice(scored, progress=0.0, rng=None, top_n=5,
     cands = [(s, p) for s, _i, p in top if s >= best - within]
     temp = (0.85 + 0.75 * progress) * max(0.05, float(temp_scale))
     weights = [math.exp((s - best) / temp) for s, _p in cands]
-    choose = (rng or random).choices
+    choose = (rng if rng is not None else random).choices
     return choose([p for _s, p in cands], weights=weights, k=1)[0]

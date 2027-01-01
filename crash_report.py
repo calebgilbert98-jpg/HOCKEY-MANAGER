@@ -198,8 +198,10 @@ def _log_tail(max_lines=100):
             continue
         seen.append(path)
         try:
-            with open(path, encoding="utf-8", errors="replace") as f:
-                lines = f.readlines()[-max_lines:]
+            with open(path, "rb") as f:
+                f.seek(max(0, os.path.getsize(path) - 400 * max_lines))
+                lines = f.read().decode("utf-8", "replace").splitlines()
+            lines = lines[-max_lines:]
             return [_redact(l.rstrip("\n")) for l in lines]
         except Exception:
             continue
@@ -342,14 +344,20 @@ def install_crash_hooks(on_crash=None):
     def _thread_hook(args):
         if issubclass(args.exc_type, SystemExit):
             return
-        write_crash_report(
+        path = write_crash_report(
             args.exc_value,
             context=f"thread {getattr(args.thread, 'name', '?')}")
+        _notify(path)
         if prev_thread is not None:
             prev_thread(args)
 
+    unraisable = {}     # the same one can come every frame
+
     def _unraisable_hook(args):
-        write_crash_report(args.exc_value, context="unraisable")
+        kind = (args.exc_type, repr(getattr(args, "object", None))[:80])
+        unraisable[kind] = unraisable.get(kind, 0) + 1
+        if unraisable[kind] <= 1 and len(unraisable) <= 20:
+            write_crash_report(args.exc_value, context="unraisable")
         if prev_unraisable is not None:
             prev_unraisable(args)
 

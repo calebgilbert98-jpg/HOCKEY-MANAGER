@@ -50,10 +50,9 @@ def _stat_val(src: Any, *names: str, default: Any = 0) -> Any:
 def _stats(player: Any) -> Any:
     """Season stat source for a player.
 
-    The sim's authoritative season totals live directly on the Player
-    (player.goals, player.games_played, ...) via add_game_stats(); the
-    .stats sub-object is a secondary store. Return whichever has data,
-    preferring the direct attributes.
+    Season totals live in player.stats. Some fixtures and older objects
+    carry them on the player himself; those are read first when he has
+    games there.
     """
     direct_gp = getattr(player, "games_played", 0) or 0
     if direct_gp:
@@ -470,9 +469,10 @@ def team_advanced(team: Any, league_avg_gf: float = 3.1) -> TeamAdvanced:
     # Aggregate skater models across the NHL roster
     skaters = [p for p in getattr(team, "roster", []) or [] if not _is_goalie(p)]
     if skaters:
-        cf = sum(skater_advanced(p).cf_pct for p in skaters) / len(skaters)
-        ff = sum(skater_advanced(p).ff_pct for p in skaters) / len(skaters)
-        xg = sum(skater_advanced(p).xgf_pct for p in skaters) / len(skaters)
+        rows = [skater_advanced(p) for p in skaters]
+        cf = sum(r.cf_pct for r in rows) / len(rows)
+        ff = sum(r.ff_pct for r in rows) / len(rows)
+        xg = sum(r.xgf_pct for r in rows) / len(rows)
         m.cf_pct = round(cf, 1)
         m.ff_pct = round(ff, 1)
         m.xgf_pct = round(xg, 1)
@@ -555,7 +555,7 @@ def league_leaders_advanced(players: List[Any], category: str,
             continue
         rows.append({"player": p, "value": val,
                      "name": getattr(p, "full_name", "?"),
-                     "team": getattr(getattr(p, "team", None), "team_name", "")})
+                     "team": getattr(p, "team_name", "") or ""})
     return sorted(rows, key=lambda r: r["value"], reverse=True)[:limit]
 
 
@@ -586,8 +586,8 @@ GLOSSARY: Dict[str, str] = {
             "shooting attributes suggest he 'should' have scored. Useful: spotting finishing "
             "luck (ixG >> goals = snake-bitten). Not: a real shot chart."),
     "PDO": ("On-ice shooting % + on-ice save % (averages 1.000). Useful: high PDO "
-            "usually means luck that regresses. Fairly attribute-independent, so this one "
-            "is closer to observed results than the modeled metrics."),
+            "usually means luck that regresses. Estimated from his own shooting % pulled "
+            "toward the average and his defensive support, not from tracked shifts."),
     "OZ%": ("Modeled offensive-zone start share: deployment context. Useful: high OZ% "
             "means sheltered offensive minutes -- discount the raw scoring a little. "
             "Not: real faceoff-location tracking."),
@@ -688,11 +688,20 @@ def _lens_noise(quality: int) -> float:
     return 0.15 * (100 - q) / 100.0
 
 
+def _season_of_day(date_str: str) -> str:
+    """Hockey year of an ISO date: July starts the next one."""
+    try:
+        year, month = int(date_str[:4]), int(date_str[5:7])
+    except (TypeError, ValueError):
+        return str(date_str)
+    return str(year if month >= 7 else year - 1)
+
+
 def _lens_entry(player: Any, quality: int, date_str: str) -> Dict[str, Any]:
     """Department-lens entry for ONE player, computed on demand.
 
-    Noise is seeded per (player, date, field) so numbers are stable
-    for the whole refresh window -- no flicker between views. The same
+    Noise is seeded per (player, season, field) so numbers are stable:
+    a department misreads a man the same way all year. The same
     entry is used for roster players (cached in the snapshot) and for
     any other player viewed through this club's department (e.g. an
     opponent on the player card): the user club's department is the
@@ -717,7 +726,9 @@ def _lens_entry(player: Any, quality: int, date_str: str) -> Dict[str, Any]:
     for f in _dc.fields(true_m):
         v = getattr(true_m, f.name)
         if f.name in modeled and isinstance(v, (int, float)):
-            rng = _r.Random(f"{pid}|{date_str}|{f.name}")
+            # One misreading per man and season: a fresh draw each refresh
+            # could be averaged away.
+            rng = _r.Random(f"{pid}|{_season_of_day(date_str)}|{f.name}")
             noisy = float(v) * (1.0 + rng.gauss(0, sigma))
             values[f.name] = noisy
             # Around the number shown: built on the true one, the width

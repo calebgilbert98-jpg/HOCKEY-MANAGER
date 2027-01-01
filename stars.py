@@ -71,15 +71,17 @@ def _team_of_pid(home_team: Any, away_team: Any) -> Dict[Any, str]:
 # ----------------------------------------------------------------------
 
 def _ot_scorer_id(game_result: Dict[str, Any]) -> Optional[Any]:
-    """Player id of the OT winner (period 4 goal). Period 5 is the
-    shootout -- its goals don't count in player stats, so no bonus."""
+    """Player id of the OT winner. A shootout's goals (period 5) don't
+    count in player stats, so no bonus; playoff overtime goes on."""
     scorer = None
+    if game_result.get("shootout"):
+        return None
     for e in game_result.get("notable_events") or []:
         if not isinstance(e, dict):
             continue
         if e.get("event") != "Goal":
             continue
-        if (e.get("period", 0) or 0) == 4:
+        if (e.get("period", 0) or 0) > 3:
             pl = e.get("player")
             scorer = getattr(pl, "id", None)
     return scorer

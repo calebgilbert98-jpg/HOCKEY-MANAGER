@@ -50,6 +50,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+from datetime import date
 from typing import Any, Dict, List, Optional
 
 VERSION = 1
@@ -301,6 +302,29 @@ def cross_check(team: Any, players: List[Any], season: int = 0,
     return {"filed": filed, "players": names}
 
 
+CROSS_CHECK_DAYS = 7        # one round of viewings a week
+CROSS_CHECKS_PER_SCOUT = 2
+
+
+def ask_for_cross_checks(team: Any, players: List[Any], season: int = 0,
+                         date_str: str = "") -> Dict[str, Any]:
+    """The GM sends the staff out for second opinions: two names a scout,
+    once a week. ``wait``: days until they can go again."""
+    state = ensure_synthesis(team)
+    last = str(state.get("cross_checked_on") or "")
+    if last and date_str:
+        gone = (date.fromisoformat(date_str[:10])
+                - date.fromisoformat(last)).days
+        if 0 <= gone < CROSS_CHECK_DAYS:
+            return {"filed": 0, "players": [],
+                    "wait": CROSS_CHECK_DAYS - gone}
+    res = cross_check(team, players, season=season, date_str=date_str,
+                      limit=CROSS_CHECKS_PER_SCOUT * len(_scouts(team)))
+    if res["filed"]:
+        state["cross_checked_on"] = date_str[:10]
+    return res
+
+
 # ---------------------------------------------------------------------------
 # Reliability: scout grades vs realized outcomes (public stats only)
 # ---------------------------------------------------------------------------
@@ -511,7 +535,10 @@ def grade_outcomes(team: Any, players_by_id: Dict[Any, Any],
         # snapshot has done its job. Pruning keeps career state
         # bounded (graded_keys still blocks any re-grade).
         snaps.pop(key, None)
-    state["graded_keys"] = sorted(graded_keys)
+    # A grade is filed for the season it is made in, so only this season's
+    # keys can come up again.
+    state["graded_keys"] = sorted(
+        k for k in graded_keys if int(k.rsplit("|", 1)[1]) >= int(season))
     return {"graded": graded, "pending": pending}
 
 

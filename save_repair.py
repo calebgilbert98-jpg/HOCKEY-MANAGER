@@ -152,6 +152,22 @@ def _plain(value: Any) -> Any:
 # Player totals
 # ---------------------------------------------------------------------------
 
+def _repair_new_york(r: _Repairer, p: Any) -> None:
+    """Both New York clubs used to be written as "NY " in a player's season
+    lines. His present club settles which one it was; where it can't, the
+    line stays and reads as "New York"."""
+    from playoff_system import team_abbr
+    club = team_abbr(getattr(p, "team_name", "") or "")
+    if club not in ("NYI", "NYR"):
+        return
+    rows = list(getattr(p, "season_history", None) or [])
+    rows += getattr(p, "_stint_pending", None) or []
+    rows.append(getattr(p, "stint_anchor", None))
+    for row in rows:
+        if isinstance(row, dict) and row.get("team") == "NY ":
+            r.fix_dict(row, "team", club, "club_code", _name(p))
+
+
 def _repair_player_totals(r: _Repairer, p: Any) -> None:
     subject = _name(p)
     # 1. Non-numeric / negative counting stats -> 0. plus_minus may be
@@ -288,8 +304,7 @@ def _dry_value(r: _Repairer, obj: Any, field: str) -> int:
 # Player statuses
 # ---------------------------------------------------------------------------
 
-def _repair_player_status(r: _Repairer, p: Any, team: Any,
-                          retired_ids: set) -> None:
+def _repair_player_status(r: _Repairer, p: Any) -> None:
     subject = _name(p)
     # Injury / IR coherence. LTIR-without-injury is legitimate (healed
     # but blocked from activation), so only the plain flag is forced.
@@ -448,6 +463,11 @@ def _repair_membership(r: _Repairer, league: Any) -> Dict[int, Any]:
                 r.remove_from(lst, p, "listed_and_free_agent", _name(p),
                               f"on {seen_objects[id(p)]} and in "
                               f"league.{attr}; club listing wins")
+            elif getattr(p, "id", None) in seen_ids:
+                # Another copy of a man some club has (a save can hold two).
+                r.remove_from(lst, p, "listed_and_free_agent", _name(p),
+                              f"a second copy of him is in league.{attr}; "
+                              f"club listing wins")
             elif getattr(p, "id", None) in retired_ids:
                 r.remove_from(lst, p, "retired_still_listed", _name(p),
                               f"retired, but in league.{attr}")
@@ -484,6 +504,8 @@ def _repair_team(r: _Repairer, team: Any, league: Any) -> Dict[str, int]:
             r.fix(p, "jersey_number", new_number, "jersey_invalid",
                   _name(p), f"was {number!r}")
             number = new_number
+        if number is None:
+            continue
         number = int(number)
         if number in retired_nums:
             new_number = _free_number(worn, retired_nums)
@@ -491,13 +513,14 @@ def _repair_team(r: _Repairer, team: Any, league: Any) -> Dict[str, int]:
                   _name(p),
                   f"#{number} is retired by {team_name}")
             number = new_number
-        if number in worn:
+        if number is not None and number in worn:
             new_number = _free_number(worn, retired_nums)
             r.fix(p, "jersey_number", new_number, "jersey_duplicate",
                   _name(p),
                   f"#{number} already worn by {_name(worn[number])}")
             number = new_number
-        worn[number] = p
+        if number is not None:
+            worn[number] = p
     # Team season totals: GP = W+L+OTL(+ties in tie eras).
     wins = int(_num(getattr(team, "wins", 0)))
     losses = int(_num(getattr(team, "losses", 0)))
@@ -542,11 +565,12 @@ def _repair_team(r: _Repairer, team: Any, league: Any) -> Dict[str, int]:
     return counts
 
 
-def _free_number(worn: Dict[int, Any], retired: set) -> int:
+def _free_number(worn: Dict[int, Any], retired: set) -> Optional[int]:
+    """The first number nobody has, or None when every one is taken."""
     for candidate in range(2, 99):
         if candidate not in worn and candidate not in retired:
             return candidate
-    return 98
+    return None
 
 
 def contract_counts(team: Any) -> Dict[str, int]:
@@ -626,18 +650,14 @@ def verify_and_repair(league: Any, game_manager: Any = None,
         for _attr, lst in _all_team_lists(team):
             for p in lst:
                 on_team_ids.add(id(p))
-    retired_ids = {snap["player_id"] for snap in
-                   (getattr(league, "retired_players", None) or [])
-                   if isinstance(snap, dict)
-                   and snap.get("player_id") is not None}
     for p in list(survivors.values()):
-        for check in (_repair_player_totals,):
+        for check in (_repair_new_york, _repair_player_totals):
             try:
                 check(r, p)
             except Exception as exc:  # pragma: no cover
                 r.warn("repair_check_failed", _name(p), str(exc))
         try:
-            _repair_player_status(r, p, None, retired_ids)
+            _repair_player_status(r, p)
             _repair_contract(r, p, on_team=id(p) in on_team_ids)
         except Exception as exc:  # pragma: no cover
             r.warn("repair_check_failed", _name(p), str(exc))
@@ -648,6 +668,11 @@ def verify_and_repair(league: Any, game_manager: Any = None,
         except Exception as exc:  # pragma: no cover
             r.warn("repair_check_failed",
                    str(getattr(team, "team_name", "?")), str(exc))
+    if not dry_run:
+        # Careers made before traits were dealt: nobody had one.
+        from player_traits import anyone_has_traits, refresh_league
+        if not anyone_has_traits(league):
+            refresh_league(league)
     try:
         _repair_standings(r, league)
     except Exception as exc:  # pragma: no cover

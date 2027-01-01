@@ -71,10 +71,11 @@ def get_lottery_data(game):
         stored = safe_call(lambda: getattr(league, "lottery_results",
                                       None) or {}, {},
                            context="lottery/stored_results") or {}
-        years = [y for y in stored.keys() if stored.get(y)]
+        years = {int(y): r for y, r in stored.items()
+                 if r and str(y).isdigit()}
         if years:
             year = max(years)
-            rows = [dict(r) for r in stored[year]]
+            rows = [dict(r) for r in years[year]]
     web_rows = []
     for r in rows:
         try:
@@ -343,13 +344,15 @@ class LotteryScreen(BaseScreen):
         self._btn_next.setToolTip("All picks revealed")
         self._btn_skip.setToolTip("All picks revealed")
         self._finale.setVisible(True)
+        # Seen to the end: leaving by the menu counts too.
+        clear_pending_reveal(self.game)
 
     def _clear_and_go(self, target):
         clear_pending_reveal(self.game)
         self._navigate(target)
 
     def _on_draft(self):
-        self._clear_and_go("draft")
+        self._clear_and_go("draft_central")
 
     def _on_done(self):
         self._clear_and_go("hub")

@@ -5,6 +5,9 @@ to the main window for navigation. No HTTP, no serialization -- just
 Python method calls.
 """
 import logging as _logging
+import weakref
+
+from shiboken6 import isValid
 _logger = _logging.getLogger(__name__)
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel,
                                QTableWidgetItem,
@@ -730,6 +733,11 @@ POS_PILL = {
 }
 
 
+def _colourblind():
+    from native_ui.palette import colour_vision_mode
+    return colour_vision_mode() != "Standard"
+
+
 def ovr_pill(ovr):
     """(bg, fg) OVR tier colours -- same tiers as the roster table."""
     try:
@@ -739,13 +747,14 @@ def ovr_pill(ovr):
     # Shared ramp (palette.rating_color): gold great / green good /
     # white ok / red bad. Pill bgs are dark tints of the ramp colour
     # (white pill would glare); fg carries the ramp colour itself.
+    safe = _colourblind()
     if o >= 85:
         return "#e8b34b", "#1a1205"
     if o >= 75:
-        return "#166534", "#dcfce7"
+        return ("#1e4976", "#dbeafe") if safe else ("#166534", "#dcfce7")
     if o >= 60:
         return "#334155", "#f1f5f9"
-    return "#7f1d1d", "#fecaca"
+    return ("#7c4a03", "#ffedd5") if safe else ("#7f1d1d", "#fecaca")
 
 
 def tier_label(ovr, player=None):
@@ -1548,8 +1557,10 @@ def bar_panel(title, rows, accent=TOKENS["accent"]):
         frac = max(0.0, min(1.0, float(value) / float(vmax))) if vmax else 0.0
         # Ramp by share (red/white/green/gold, no light-blue bar):
         # identical blue bars read as decoration, not data.
-        _bc = ("#e8b34b" if frac >= 0.92 else "#22c55e" if frac >= 0.78
-               else "#f1f5f9" if frac >= 0.55 else "#ef4444")
+        from native_ui.palette import semantic
+        _bc = ("#e8b34b" if frac >= 0.92 else semantic("good")
+               if frac >= 0.78 else "#f1f5f9" if frac >= 0.55
+               else semantic("bad"))
         fill.setStyleSheet(f"background:{_bc}; border-radius:5px;")
         # width set on resize via stretch trick: use layout proportions
         th = QHBoxLayout(track); th.setContentsMargins(0, 0, 0, 0); th.setSpacing(0)
@@ -2025,9 +2036,13 @@ class BaseScreen(QWidget):
         # overrides never call super). Poll like the topbar's
         # degraded badge; only the visible screen does any work.
         from PySide6.QtCore import QTimer
-        self._home_poll = QTimer(self)
-        self._home_poll.timeout.connect(self._poll_home_btn)
-        self._home_poll.start(1000)
+        # One timer for every screen: about 70 are open at once.
+        cls = BaseScreen
+        if cls._home_timer is None:
+            cls._home_timer = QTimer()
+            cls._home_timer.timeout.connect(cls._poll_home_btns)
+            cls._home_timer.start(1000)
+        cls._open_screens.add(self)
 
     def _build_header(self):
         """Identity band: team-colour bar + title + club chip/context.
@@ -2079,9 +2094,14 @@ class BaseScreen(QWidget):
             if btn.isVisible() != want:
                 btn.setVisible(want)
 
-    def _poll_home_btn(self):
-        if self.isVisible():
-            self._refresh_home_btn()
+    _home_timer = None
+    _open_screens = weakref.WeakSet()
+
+    @staticmethod
+    def _poll_home_btns():
+        for screen in list(BaseScreen._open_screens):
+            if isValid(screen) and screen.isVisible():
+                screen._refresh_home_btn()
 
     def _refresh_identity(self):
         self._refresh_home_btn()

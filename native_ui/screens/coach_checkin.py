@@ -575,8 +575,6 @@ class CoachCheckinScreen(BaseScreen):
         self._layout.addWidget(splitter, 1)
         self._splitter.hide()
 
-        self.refresh()
-
     # ------------------------------------------------------------------
     # rendering
     # ------------------------------------------------------------------

@@ -7,7 +7,7 @@ career is loaded, and feature highlights. The redundant identity band
 ("MAIN MENU") and the topbar SAVE/GAME duplicates are hidden on this
 screen only (see TopBar.set_main_menu_mode).
 """
-import os
+import html
 
 from PySide6.QtCore import Qt, QRectF, QPointF
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen
@@ -43,19 +43,8 @@ _FEATURES = [
 
 
 def _version():
-    """VERSION file at the repo/install root; '' if unreadable."""
-    here = os.path.dirname(os.path.abspath(__file__))
-    for base in (os.path.join(here, "..", ".."),
-                 os.path.join(here, ".."), os.getcwd()):
-        try:
-            with open(os.path.join(base, "VERSION"),
-                      encoding="utf-8") as fh:
-                v = fh.read().strip()
-            if v:
-                return v
-        except OSError:
-            continue
-    return ""
+    from native_ui.updater import current_version
+    return current_version() or ""
 
 
 class RinkHero(QFrame):
@@ -229,7 +218,7 @@ class MainMenuScreen(BaseScreen):
         lay = QVBoxLayout(hero)
         lay.setContentsMargins(36, 22, 36, 20)
         lay.setSpacing(4)
-        kicker = QLabel("FRANCHISE MODE  ·  OFFLINE  ·  32 CLUBS  ·  "
+        kicker = QLabel("FRANCHISE MODE  ·  32 CLUBS  ·  "
                         "ONE CUP")
         style_text(kicker, "accent_light", 12, 800,
                    extra="letter-spacing:4px; background:transparent;")
@@ -339,8 +328,8 @@ class MainMenuScreen(BaseScreen):
         style_text(keys, "faint", 12)
         foot.addWidget(keys)
         foot.addStretch(1)
-        note = QLabel("Runs fully offline — your franchise lives "
-                      "on this machine.")
+        note = QLabel("Plays offline — your franchise lives on this "
+                      "machine. Only multiplayer and updates go online.")
         style_text(note, "faint", 12)
         foot.addWidget(note)
         # Launcher surface (updates / patch notes / community).
@@ -399,7 +388,7 @@ class MainMenuScreen(BaseScreen):
         self._card_title.setText(
             f"<span style='background:#111a2c;"
             f"color:{c['primary']}'>&nbsp;{c['abbr']}&nbsp;</span>"
-            f"&nbsp; {name}")
+            f"&nbsp; {html.escape(name)}")
         bits = [f"Record {w}-{l}-{otl}"]
         if date:
             bits.append(date.strftime("%b %d, %Y")

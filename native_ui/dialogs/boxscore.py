@@ -192,6 +192,18 @@ def _player_name(by_id, pid):
                  context="boxscore/get_player_name")
 
 
+def _side_of(r, pid, by_id):
+    """The club he played for in this game: as recorded that night, else
+    (older results) the club he is with now."""
+    stats = r.get("game_stats") or {}
+    row = stats.get(pid) if pid in stats else stats.get(str(pid))
+    if isinstance(row, dict) and row.get("team"):
+        return row["team"]
+    p = (row.get("player") if isinstance(row, dict) else None) \
+        or by_id.get(pid) or by_id.get(str(pid))
+    return (_pfield(p, "team_name", "") or "") if p is not None else ""
+
+
 def _scoring_summary(r, by_id, home_name, away_name):
     """Goals grouped by period with running score."""
     events = safe_call(lambda: list(r.get("event_log") or []), [], context="boxscore/load_event_log") or []
@@ -227,8 +239,7 @@ def _scoring_summary(r, by_id, home_name, away_name):
             d = e.get("details", {}) if isinstance(e.get("details"), dict) else {}
             period = d.get("period", e.get("period", 1))
             scorer_id = d.get("scorer_id")
-            sp = by_id.get(scorer_id) or by_id.get(str(scorer_id))
-            scorer_team = safe_call(lambda: getattr(sp, "team_name", ""), "", context="boxscore/get_team_name") or ""
+            scorer_team = _side_of(r, scorer_id, by_id)
             if e.get("home_score") is not None and \
                     e.get("away_score") is not None:
                 # Stored running score (bulk finals): truth even if
@@ -292,7 +303,7 @@ def _box_player_stats(r, by_id, home_name, away_name):
                 p = gs.get("player") or by_id.get(pid)
                 if p is None:
                     continue
-                if _pfield(p, "team_name", "") != team_name:
+                if _side_of(r, pid, by_id) != team_name:
                     continue
                 if _is_goalie(p):
                     sa = int(gs.get("shots_against", 0) or 0)
@@ -356,9 +367,7 @@ def _box_team_stats(r, by_id, home_name, away_name):
                     p = by_id.get(d.get("scorer_id"))
                     if p is None:
                         continue  # can't say whose shot it was
-                    if safe_call(lambda: getattr(
-                            p, "team_name", ""), "",
-                            context="boxscore/get_team_name") == home_name:
+                    if _side_of(r, d.get("scorer_id"), by_id) == home_name:
                         shots_h += 1
                     else:
                         shots_a += 1
@@ -366,9 +375,8 @@ def _box_team_stats(r, by_id, home_name, away_name):
                     p = by_id.get(d.get("goaltender_id"))
                     if p is None:
                         continue
-                    if safe_call(lambda: getattr(
-                            p, "team_name", ""), "",
-                            context="boxscore/get_team_name") == home_name:
+                    if _side_of(r, d.get("goaltender_id"),
+                                by_id) == home_name:
                         saves_h += 1
                         shots_a += 1
                     else:
@@ -433,7 +441,7 @@ def _xg(ts, r, by_id, team_name):
             if not isinstance(gs, dict):
                 continue
             pl = gs.get("player") or by_id.get(pid)
-            if pl is None or getattr(pl, "team_name", "") != team_name:
+            if pl is None or _side_of(r, pid, by_id) != team_name:
                 continue
             for grade in ("a", "b", "c"):
                 n = gs.get(f"grade_{grade}_shots")
@@ -798,10 +806,9 @@ class BoxscoreDialog(QDialog):
             self._stars.setText("   ".join(bits))
         else:
             self._stars.setText("")
+        # The other tabs are drawn when they are opened.
         self._render_scoring()
-        self._render_players()
-        self._render_lines()
-        self._render_teams()
+        self._on_tab_changed(self._tabs.currentIndex())
 
     def _on_tab_changed(self, idx):
         # Tabs render lazily on first view (same as web: renderPlayers /

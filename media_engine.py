@@ -30,6 +30,8 @@ import re
 from datetime import date
 from typing import Any, Dict, List, Optional, Tuple
 
+from nhl_teams import for_club, same_club
+
 
 # ---------------------------------------------------------------------------
 # Market profiles: intensity, adversarial, loyalty, patience (0-100)
@@ -82,7 +84,7 @@ _DEFAULT_MARKET = (55, 45, 65, 65)
 
 
 def market_of(team_name: str) -> Dict[str, int]:
-    prof = MARKET_PROFILES.get(team_name or "", _DEFAULT_MARKET)
+    prof = for_club(MARKET_PROFILES, team_name, _DEFAULT_MARKET)
     return {"intensity": prof[0], "adversarial": prof[1],
             "loyalty": prof[2], "patience": prof[3]}
 
@@ -176,7 +178,7 @@ def ensure_media_state(league: Any) -> None:
 
 def reporters_for(market: str, league: Any) -> List[Reporter]:
     ensure_media_state(league)
-    return [r for r in league.reporters if r.market == market]
+    return [r for r in league.reporters if same_club(r.market, market)]
 
 
 # ---------------------------------------------------------------------------

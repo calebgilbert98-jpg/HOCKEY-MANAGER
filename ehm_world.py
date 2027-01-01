@@ -18,6 +18,7 @@ queued on the state for the inbox/headlines layer to drain.
 from __future__ import annotations
 
 import copy
+import logging
 from typing import Any, Dict, List, Optional, Tuple
 
 __all__ = [
@@ -28,6 +29,9 @@ __all__ = [
 
 VERSION = 1
 _NEWS_CAP = 200
+
+
+_log = logging.getLogger(__name__)
 
 
 def ensure_state(league: Any) -> Dict[str, Any]:
@@ -44,7 +48,7 @@ def ensure_state(league: Any) -> Dict[str, Any]:
             except Exception:
                 pass
     st = root.get("ehm_world")
-    if not isinstance(st, dict) or st.get("version") != VERSION:
+    if not isinstance(st, dict):
         from league_rule_sheets import default_book
         from world_event_scheduler import empty_world
         st = {"version": VERSION,
@@ -54,6 +58,9 @@ def ensure_state(league: Any) -> Dict[str, Any]:
               "world": empty_world(),
               "news_queue": []}
         root["ehm_world"] = st
+    elif st.get("version") != VERSION:
+        # An older save: keep what it has, fill in what it lacks (below).
+        st["version"] = VERSION
     st.setdefault("news_queue", [])
     if not isinstance(st.get("world"), dict):
         from world_event_scheduler import empty_world
@@ -113,6 +120,7 @@ def advance_world(league: Any, on: Any) -> List[Dict[str, Any]]:
             del queue[:-_NEWS_CAP]
         return applied
     except Exception:
+        _log.warning("world events could not advance", exc_info=True)
         return []
 
 

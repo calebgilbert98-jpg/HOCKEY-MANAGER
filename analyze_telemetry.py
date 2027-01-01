@@ -46,7 +46,7 @@ def game_metrics(g):
     names = list(t.keys())
     goals = g["home_score"] + g["away_score"]
     shots = sum(t[n]["shots"] for n in names)
-    saves = sum(t[n]["goalie"]["shots_against"] for n in names)
+    faced = sum(t[n]["goalie"]["shots_against"] for n in names)
     stopped = sum(t[n]["goalie"]["saves"] for n in names)
     pp_opps = sum(t[n]["pp_opps"] for n in names)
     pp_goals = sum(t[n]["pp_goals"] for n in names)
@@ -55,7 +55,7 @@ def game_metrics(g):
         "goals": goals,
         "shots": shots,
         "shooting_pct": 100.0 * goals / shots if shots else 0,
-        "save_pct": stopped / saves if saves else 0,
+        "save_pct": stopped / faced if faced else 0,
         "penalties": g.get("penalties", 0),
         "pim": sum(t[n]["pim"] for n in names),
         "pp_opps": pp_opps,
@@ -84,8 +84,18 @@ def report(games, title):
     if not games:
         print("no games logged yet -- play or simulate some games first.")
         return
-    metrics = [game_metrics(g) for g in games]
-    sims = sorted({g.get("sim", "?") for g in games})
+    metrics, used = [], []
+    for g in games:
+        try:
+            metrics.append(game_metrics(g))
+            used.append(g)
+        except (KeyError, IndexError, TypeError, AttributeError):
+            continue
+    if len(used) < len(games):
+        print(f"skipped {len(games) - len(used)} unreadable record(s)")
+    if not used:
+        return
+    sims = sorted({g.get("sim", "?") for g in used})
     print(f"sim builds: {', '.join(sims)}")
     print(f"{'metric':<22}{'avg':>8}  {'NHL target':<16}{'flag':<7} hint")
     print("-" * 90)
@@ -116,7 +126,7 @@ def main():
 
     path = get_log_path()
     if args.by_sim:
-        games = load_games(path)
+        games = load_games(path, sim=args.sim)
         by_sim = {}
         for g in games:
             by_sim.setdefault(g.get("sim", "?"), []).append(g)

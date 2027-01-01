@@ -5,6 +5,7 @@
 
 import datetime
 import random
+import random as _random
 from typing import (List, Dict, Optional)
 from game_classes import (Player, Team, League, PlayerPosition, Contract, debug_print,
                                 StaffRole, STAFF_ROLE_BASE_SALARY,
@@ -1751,7 +1752,7 @@ class DatabaseGenerator:
             # the rating shift so monotonic pay survives it).
             ensure_gm_outrates_agm(team.staff)
     
-    def _generate_free_agent_staff(self, count):
+    def _generate_free_agent_staff(self, count, rng=None):
         """Generate unemployed staff members available for hiring.
 
         Staff pool expansion (Muck 2026-10-02): dense + diverse. Every
@@ -1765,6 +1766,7 @@ class DatabaseGenerator:
         Ratings spread across tiers (elite 85-95 / solid 65-84 / project 40-64)
         and ages (young innovators / prime / veteran winners). Never raises.
         """
+        random = rng or _random
         from game_classes import Staff, StaffRole
 
         free_agent_staff = []

@@ -82,7 +82,19 @@ def _pos_value(p):
     return safe_call(lambda: p.primary_position.value, "", context="team_analytics/get_position") or ""
 
 
-def _team_special_teams(team, gm):
+def _special_teams_rows(gm):
+    """{team name: [its team_stats, game by game]} over the season."""
+    rows = {}
+    for res in (getattr(gm, "game_results", None) or []):
+        if not isinstance(res, dict) or res.get("preseason"):
+            continue
+        for name, stats in (res.get("team_stats") or {}).items():
+            if isinstance(stats, dict):
+                rows.setdefault(name, []).append(stats)
+    return rows
+
+
+def _team_special_teams(team, gm, by_team=None):
     """(ppg, ppo, pp_pct, pk_kills, pk_opp, pk_pct) or None-ish.
 
     Reads team attrs first, falls back to game_manager.team_stats dict
@@ -96,13 +108,8 @@ def _team_special_teams(team, gm):
     # labelled fallback, never canonical PP%.
     try:
         from definitions_ledger import season_special_teams_aggregate
-        _rows = []
-        for _res in (getattr(gm, "game_results", None) or []):
-            if not isinstance(_res, dict) or _res.get("preseason"):
-                continue
-            _ts = (_res.get("team_stats") or {}).get(name)
-            if isinstance(_ts, dict):
-                _rows.append(_ts)
+        _rows = (_special_teams_rows(gm) if by_team is None
+                 else by_team).get(name)
         if _rows:
             _agg = season_special_teams_aggregate(_rows)
             _bucket = (_agg["canonical"] if _agg["provenance"] == "sequences"
@@ -462,6 +469,7 @@ class TeamAnalyticsScreen(BaseScreen):
             page.layout().setContentsMargins(4, 8, 4, 4)
             self.tabs.addTab(page, label)
             self._tab_widgets[key] = page
+        self.tabs.currentChanged.connect(self._fill_open_tab)
         self._layout.addWidget(self.tabs, 1)
 
     # -- refresh --------------------------------------------------------
@@ -476,12 +484,28 @@ class TeamAnalyticsScreen(BaseScreen):
             return
         name = safe_call(lambda: team.team_name, "?", context="team_analytics/get_team_name") or "?"
         self._team_lbl.setText(str(name).upper())
-        gm = _resolve_gm(game)
-        self._fill_overview(team, gm)
-        self._fill_league(team, gm, game)
-        self._fill_division(team, gm, game)
-        self._fill_lines(team)
-        self._fill_trends(team, game)
+        # Only the tab in front; the others when they are opened.
+        self._stale = set(self._tab_widgets)
+        self._fill_open_tab()
+
+    def _fill_open_tab(self, _index=None):
+        team = _user_team(self.game)
+        key = next((k for k, page in self._tab_widgets.items()
+                    if page is self.tabs.currentWidget()), None)
+        if team is None or key not in getattr(self, "_stale", ()):
+            return
+        self._stale.discard(key)
+        gm = _resolve_gm(self.game)
+        if key == "overview":
+            self._fill_overview(team, gm)
+        elif key == "league":
+            self._fill_league(team, gm, self.game)
+        elif key == "division":
+            self._fill_division(team, gm, self.game)
+        elif key == "lines":
+            self._fill_lines(team)
+        elif key == "trends":
+            self._fill_trends(team, self.game)
 
     @staticmethod
     def _clear(page):
@@ -665,6 +689,7 @@ class TeamAnalyticsScreen(BaseScreen):
         teams = _league_teams(game)
         my_name = safe_call(lambda: team.team_name, "", context="team_analytics/get_team_name") or ""
         rows = []
+        by_team = _special_teams_rows(gm)
         for t in teams:
             try:
                 tname = safe_call(lambda: t.team_name, "", context="team_analytics/get_team_name") or ""
@@ -673,7 +698,7 @@ class TeamAnalyticsScreen(BaseScreen):
                     continue
                 gf = safe_call(lambda: int(getattr(t, "goals_for", 0) or 0), 0, context="team_analytics/get_goals_for")
                 ga = safe_call(lambda: int(getattr(t, "goals_against", 0) or 0), 0, context="team_analytics/get_goals_against")
-                st = _team_special_teams(t, gm)
+                st = _team_special_teams(t, gm, by_team)
                 gt = _team_goalie_totals(t)
                 sk = _skater_totals(t)
                 rows.append({

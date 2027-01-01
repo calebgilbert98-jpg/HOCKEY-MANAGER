@@ -15,6 +15,7 @@ support, never on screen. SHA verification stays inside updater.py.
 """
 import errno
 import os
+import sys
 import tempfile
 import threading
 import urllib.error
@@ -272,8 +273,8 @@ class UpdateFlow(QObject):
         self._quit = quit_app or QApplication.quit
         self._check = check or updater.check_for_update
         self._sig = _Signals(self)
-        self._sig.progress.connect(
-            lambda pct, words: dialog.show_progress(pct, words))
+        # Queued: the download thread emits this.
+        self._sig.progress.connect(self._on_progress, Qt.QueuedConnection)
         self._sig.staged.connect(self._on_staged)
         self._sig.failed.connect(self._on_failed)
         self._sig.found.connect(self._on_found)
@@ -317,6 +318,9 @@ class UpdateFlow(QObject):
             except Exception as exc:
                 self._sig.check_failed.emit(exc)
         threading.Thread(target=work, daemon=True).start()
+
+    def _on_progress(self, pct, words):
+        self.dialog.show_progress(pct, words)
 
     def _on_found(self, manifest):
         if manifest:
@@ -375,6 +379,9 @@ def schedule_update_check(app, delay_ms=4000):
                 "Press Try again when you're ready.")
             dialog.show()
             return
+
+        if not getattr(sys, "frozen", False):
+            return      # a source checkout: an update would replace it
 
         sig = _Signals(app)
 

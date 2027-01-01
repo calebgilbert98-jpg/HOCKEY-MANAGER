@@ -310,8 +310,8 @@ def simulate_ahl_day(league, only_unscheduled=False):
 
     Called from the daily maintenance path in main.py. Cheap by design:
     a probability roll per player, and only players who "played" get a
-    generated line. No standings, no schedules, nothing persisted beyond
-    the per-player ledger.
+    generated line, kept in the per-player ledger. The real AHL schedule
+    and standings are ahl_league's; this rolls what is not on it.
 
     When ``only_unscheduled`` is true (the normal path while a Phase 2
     schedule is live), farm lists whose NHL club has an AHL affiliate
@@ -772,7 +772,7 @@ def _expected_ahl_sv(player):
 
 def _bump_morale(player, delta):
     m = getattr(player, "morale", 70) or 70
-    player.morale = max(1, min(100, m + delta))
+    player.morale = max(1, min(100, int(round(m + delta))))
 
 
 # T1 refinement (2026-09-30): adaptability in the farm-confidence pass.

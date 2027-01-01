@@ -487,13 +487,15 @@ def _cap_space(game):
 
 _LIST_ATTRS = ("roster", "ahl_roster", "prospects")
 _PLAYER_ATTRS = ("captaincy", "ir_status", "ltir_space_at_placement",
-                 "on_waivers", "waiver_days", "emergency_recall")
+                 "on_waivers", "waiver_days", "emergency_recall",
+                 "team_name", "waiver_placed_by_human", "jersey_number")
 
 
 def _snapshot(game):
     team = _user_team(game)
     league = _league(game)
-    snap = {"team": team, "lists": {}, "players": {}, "contracts": {}}
+    snap = {"team": team, "lists": {}, "players": {}, "contracts": {},
+            "others": {}}
     if team is None:
         return snap
     for attr in _LIST_ATTRS:
@@ -510,13 +512,29 @@ def _snapshot(game):
     everyone.extend(snap["fa_list"] or [])
     for p in everyone:
         snap["players"][id(p)] = (
-            p, {a: copy.deepcopy(getattr(p, a, None))
-                for a in _PLAYER_ATTRS})
+            p, {a: copy.deepcopy(getattr(p, a))
+                for a in _PLAYER_ATTRS if hasattr(p, a)})
         contract = getattr(p, "contract", None)
         if contract is not None and hasattr(contract, "__dict__"):
             snap["contracts"][id(p)] = (contract,
                                         copy.deepcopy(contract.__dict__))
     lineup = getattr(team, "lineup", None)
+    # Who stood where, league-wide: a claim or a signing touches others too.
+    gm = getattr(game, "game_manager", None) or game
+    snap["elsewhere"] = [
+        (holder, attr, list(getattr(holder, attr)))
+        for holder, attrs in [(t, _LIST_ATTRS + ("waiver_list",)) for t in
+                              getattr(league, "teams", None) or []]
+        + [(league, ("waiver_list", "waiver_wire")), (gm, ("waiver_list",))]
+        for attr in attrs
+        if holder is not None
+        and isinstance(getattr(holder, attr, None), list)]
+    for holder, _attr, men in snap["elsewhere"]:
+        for p in men:
+            if id(p) not in snap["players"] and hasattr(p, "team_name"):
+                snap["others"][id(p)] = (p, {
+                    a: copy.deepcopy(getattr(p, a))
+                    for a in _PLAYER_ATTRS if hasattr(p, a)})
     snap["lineup"] = dict(lineup) if isinstance(lineup, dict) else None
     snap["mandate"] = copy.deepcopy(getattr(team, "season_mandate", None))
     snap["meeting_pending"] = getattr(team, "season_meeting_pending", None)
@@ -622,6 +640,15 @@ def _make_undo(game, before):
         if team is None:
             return False, ["Nothing to undo -- no club snapshot."]
         notes = []
+        # The other clubs and the wire first: everyone back where he was, and
+        # anyone made up to fill a hole is gone again.
+        known = set(before["players"]) | set(before["others"])
+        for holder, attr, men in before["elsewhere"]:
+            if holder is not team:
+                getattr(holder, attr)[:] = men
+        for p, attrs in before["others"].values():
+            for a, v in attrs.items():
+                setattr(p, a, copy.deepcopy(v))
         # Membership: pull snapshot players out of wherever they are in
         # the org/FA lists, then rebuild each list in snapshot order
         # followed by anyone who was not in the snapshot.
@@ -647,7 +674,9 @@ def _make_undo(game, before):
             original = (before["lists"].get(name_attr)
                         if name_attr != "free_agents"
                         else before.get("fa_list")) or []
-            others = [p for p in lst if id(p) not in snap_ids]
+            # A man who came from another club is back there already.
+            others = [p for p in lst if id(p) not in known
+                      and name_attr == "free_agents"]
             lst[:] = [p for p in original if id(p) in found] + others
         if missing:
             notes.append("Could not restore (no longer in the "
@@ -665,6 +694,8 @@ def _make_undo(game, before):
             try:
                 contract.__dict__.clear()
                 contract.__dict__.update(copy.deepcopy(state))
+                # He may have signed a new one since.
+                before["players"][pid][0].contract = contract
             except Exception:
                 pass
         # Lineup / mandate / flags

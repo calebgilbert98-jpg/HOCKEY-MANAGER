@@ -620,7 +620,7 @@ def _resolve_stirring(sim: Any, inst: Any, team: Any, opp: Any) -> None:
                 from reputation_system import league_perception
                 return league_perception(p)
             except Exception:
-                return getattr(p, "overall_rating", 60)
+                return 60.0
         weights = [0.3 + _rep(p) / 100.0 for p in targets]
         target = random.choices(targets, weights=weights, k=1)[0]
     if target is None:
@@ -689,12 +689,15 @@ def _headline_spec(sim: Any, event: str, **kw) -> None:
     """Queue a controversy headline spec, the way brawls do.
 
     Only genuinely rare, high-leverage moments: a disallowed goal or a
-    failed challenge in the 3rd period/OT of a close game. The daily cap
+    failed challenge in the 3rd period/OT, the latter only in a game
+    within two goals. The daily cap
     in headlines.py keeps the newsroom honest.
     """
     try:
         period = int(kw.get("period", getattr(sim, "period", 1)))
-        if period < 3 and event != "disallowed_goal":
+        close = abs(int(getattr(sim, "home_score", 0) or 0)
+                    - int(getattr(sim, "away_score", 0) or 0)) <= 2
+        if event != "disallowed_goal" and not (period >= 3 and close):
             return
         spec = {"kind": "controversial_call", "event": event}
         spec.update(kw)

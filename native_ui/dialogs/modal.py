@@ -137,7 +137,8 @@ def get_text(parent, title, label, *args, **kwargs):
         print(f"[modal:auto-skip] getText '{title}' -> cancelled")
         return "", False
     from PySide6.QtWidgets import QInputDialog
-    return QInputDialog.getText(parent, title, label, *args, **kwargs)
+    with _suspend_progress_dialogs():
+        return QInputDialog.getText(parent, title, label, *args, **kwargs)
 
 
 def get_item(parent, title, label, items, *args, **kwargs):
@@ -146,7 +147,8 @@ def get_item(parent, title, label, items, *args, **kwargs):
         print(f"[modal:auto-skip] getItem '{title}' -> cancelled")
         return "", False
     from PySide6.QtWidgets import QInputDialog
-    return QInputDialog.getItem(parent, title, label, items, *args, **kwargs)
+    with _suspend_progress_dialogs():
+        return QInputDialog.getItem(parent, title, label, items, *args, **kwargs)
 
 
 def get_int(parent, title, label, *args, **kwargs):
@@ -155,7 +157,8 @@ def get_int(parent, title, label, *args, **kwargs):
         print(f"[modal:auto-skip] getInt '{title}' -> cancelled")
         return 0, False
     from PySide6.QtWidgets import QInputDialog
-    return QInputDialog.getInt(parent, title, label, *args, **kwargs)
+    with _suspend_progress_dialogs():
+        return QInputDialog.getInt(parent, title, label, *args, **kwargs)
 
 
 def confirm(parent, title, text):

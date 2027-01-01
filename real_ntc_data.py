@@ -403,7 +403,9 @@ def seed_real_clauses(league):
             elif clause == "NTC":
                 c.no_trade_clause = True
             elif clause == "M-NTC":
+                c.no_trade_clause = True    # as generated contracts have it
                 c.modified_ntc_teams = int(list_size or 0)
+            c.modified_ntc_approved = bool(approved and list_size)
             # NMCs paired with a list size (e.g. Landeskog 12): the list is
             # the fallback frame for waiver discussions.
             if clause == "NMC" and list_size:

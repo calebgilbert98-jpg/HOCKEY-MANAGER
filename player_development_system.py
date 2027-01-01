@@ -121,12 +121,14 @@ class DevelopmentHistory:
         self.development_events.append((date.today(), event))
 
 
+MAX_DEV_LOG = 16
+
+
 class PlayerDevelopmentEngine:
     """Core engine for player development calculations"""
     
     def __init__(self):
         self.active_training_programs: Dict[str, TrainingProgram] = {}
-        self.development_history: Dict[str, DevelopmentHistory] = {}
     
     def get_development_stage(self, player: Player) -> DevelopmentStage:
         """Determine a player's current development stage.
@@ -479,7 +481,8 @@ class PlayerDevelopmentEngine:
         return attribute_changes
     
     def process_monthly_development(self, player: Player, coach=None,
-                                        team=None, pace=1.0) -> Dict[str, int]:
+                                        team=None, pace=1.0,
+                                        today=None) -> Dict[str, int]:
         """Process natural monthly development for a player.
 
         ``team`` (optional) enables the archetype/system coaching
@@ -529,16 +532,21 @@ class PlayerDevelopmentEngine:
                     
                     # Record the change
                     reason = "Natural development" if change > 0 else "Age-related decline"
-                    self.record_development_change(player, attribute, change, reason)
+                    self.record_development_change(
+                        player, attribute, applied, reason, today)
         
         return attribute_changes
     
-    def record_development_change(self, player: Player, attribute: str, change: int, reason: str):
-        """Record a development change in the player's history"""
-        if player.id not in self.development_history:
-            self.development_history[player.id] = DevelopmentHistory()
-        
-        self.development_history[player.id].add_attribute_change(attribute, change, reason)
+    def record_development_change(self, player: Player, attribute: str,
+                                  change: int, reason: str, today=None):
+        """Note a change in the player's own log, which saves with him. Only
+        the last MAX_DEV_LOG lines are kept."""
+        log = getattr(player, "development_log", None)
+        if not isinstance(log, list):
+            log = player.development_log = []
+        log.append([today.isoformat() if today else "", attribute,
+                    int(change), reason])
+        del log[:-MAX_DEV_LOG]
     
     def start_training_program(self, player: Player, focus: TrainingFocus, 
                              intensity: int, duration_weeks: int, trainer_quality: int) -> bool:

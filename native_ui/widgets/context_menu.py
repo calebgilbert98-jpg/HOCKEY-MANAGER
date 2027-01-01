@@ -402,6 +402,17 @@ class EntityContextMenu(QMenu):
                     pass
 
     @staticmethod
+    def _ir_to_host(main_window, player, move):
+        """In multiplayer the host makes the move. True when it was sent."""
+        from mp_routes import _mp_route
+        return _mp_route(
+            _resolve_gm(main_window.game), "injured_reserve",
+            {"player_id": str(getattr(player, "id", "")), "move": move},
+            on_sent=lambda: modal.information(
+                main_window, "Injured Reserve",
+                "Sent to the host. Your roster updates at the next sync."))
+
+    @staticmethod
     def _ir_place(main_window, player, kind):
         """Place a player on IR/LTIR via ir_system. Never raises.
 
@@ -416,6 +427,8 @@ class EntityContextMenu(QMenu):
             if team is None:
                 modal.warning(main_window, "Injured Reserve",
                                     "No team loaded.")
+                return
+            if EntityContextMenu._ir_to_host(main_window, player, kind):
                 return
             import ir_system as _irs
             today = getattr(game, "current_date", None)
@@ -475,6 +488,8 @@ class EntityContextMenu(QMenu):
             if team is None:
                 modal.warning(main_window, "Injured Reserve",
                                     "No team loaded.")
+                return
+            if EntityContextMenu._ir_to_host(main_window, player, "activate"):
                 return
             import ir_system as _irs
             today = getattr(game, "current_date", None)
@@ -637,7 +652,8 @@ class EntityContextMenu(QMenu):
         # Same call the Scouting screen makes.
         try:
             from scouting_window_helpers import create_scout_assignment
-            ok, text = create_scout_assignment(game, player, scout)
+            ok, text = create_scout_assignment(
+                _resolve_gm(game), player, scout)
             (modal.information if ok else modal.warning)(
                 main_window,
                 "Scout Assigned" if ok else "Assignment Failed", text)
@@ -1016,6 +1032,14 @@ class EntityContextMenu(QMenu):
                          f"{getattr(history, 'total_sessions', 0)}")
         else:
             lines.append("No recorded practice sessions yet.")
+        # The direction only: exact ratings aren't the GM's to see.
+        changes = getattr(player, "development_log", None) or []
+        if changes:
+            lines += ["", "Monthly development:"]
+            for when, attribute, change, reason in reversed(changes):
+                lines.append(
+                    f"  - {when}: {attribute.replace('_', ' ')} "
+                    f"{'up' if change > 0 else 'down'} ({reason.lower()})")
         txt = QTextEdit()
         txt.setReadOnly(True)
         txt.setPlainText("\n".join(lines))

@@ -46,6 +46,8 @@ def make_headline(kind: str, game_date: date, **kw) -> Optional["EmailMessage"]:
     builders = {
         "line_brawl": _brawl_headline,
         "line_brawl_quick": _quick_brawl_headline,
+        "fight_quick": _fight_headline,
+        "suspension_lineup": _suspension_lineup_note,
         "statement_goal": _statement_goal_headline,
         "trade_request": _trade_request_headline,
         "star_injury": _star_injury_headline,
@@ -111,6 +113,34 @@ def _quick_brawl_headline(game_date, home="", away="", home_score=0,
         category="League",
         priority=3,
         is_important=True,
+    )
+
+
+def _fight_headline(game_date, home="", away="", pairs=(), home_score=0,
+                    away_score=0, **kw):
+    from game_classes import EmailMessage
+    fought = "; ".join(f"{a} and {b}" for a, b in pairs)
+    return EmailMessage(
+        sender="League News Desk",
+        sender_type="Media",
+        subject=f"Gloves off: {away} at {home}",
+        content=(f"{fought} dropped the gloves in {away} {away_score}, "
+                 f"{home} {home_score}. Five minutes each."),
+        category="League",
+        priority=1,
+    )
+
+
+def _suspension_lineup_note(game_date, team="", changes=(), **kw):
+    from game_classes import EmailMessage
+    lines = "\n".join(f"- {new} for {old}" for old, new in changes)
+    return EmailMessage(
+        sender="Coaching Staff",
+        sender_type="Staff",
+        subject="Lineup changed after a suspension",
+        content=f"We filled the gap in the lines:\n{lines}",
+        category="Team",
+        priority=2,
     )
 
 

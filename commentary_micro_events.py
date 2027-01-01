@@ -1746,7 +1746,8 @@ class MicroEventLedger:
                               or ev.get("scoring_team"))
             shooter = self._player(ev.get("shooter"))
             for bucket in (team, shooter):
-                self._bump(bucket, "shot_attempts")
+                if family != "goal":    # its shot was counted already
+                    self._bump(bucket, "shot_attempts")
                 self._bump(bucket, f"shot:{subtype}" if family == "shot"
                            else f"{family}:{subtype}")
                 if quality:

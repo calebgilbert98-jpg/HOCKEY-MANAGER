@@ -155,6 +155,12 @@ class DatabaseGenerationProgress:
             # No Tk installed at all: same logging-only path.
             self.headless = True
             return self
+        if self.parent is None and getattr(
+                tk, "_default_root", None) is None:
+            # No Tk app is running (the native game, a script): a window
+            # of our own would sit on top of it and grab its input.
+            self.headless = True
+            return self
         try:
             self.progress_window = ProgressWindow(self.parent)
         except tk.TclError as e:

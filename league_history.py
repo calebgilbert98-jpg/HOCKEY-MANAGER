@@ -29,10 +29,12 @@ def awards_of(player) -> List[str]:
 
 def clubs_of(player) -> List[str]:
     """Every NHL club he played for, oldest first, full names."""
-    from playoff_system import TEAM_ABBREVIATIONS
-    full: Dict[str, str] = {}
+    from nhl_teams import NHL_TEAMS
+    from playoff_system import TEAM_ABBREVIATIONS, team_abbr
+    full: Dict[str, str] = {team_abbr(n): n for n in NHL_TEAMS}
     for name, abbr in TEAM_ABBREVIATIONS.items():
         full.setdefault(abbr, name)  # first listed is the current name
+    full["NY "] = "New York"         # old saves: both clubs read the same
     clubs: List[str] = []
     for s in getattr(player, "season_history", None) or []:
         if isinstance(s, dict) and int(s.get("gp", 0) or 0) > 0:

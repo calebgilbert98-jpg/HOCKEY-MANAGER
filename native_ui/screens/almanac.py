@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QComboBox, QTabWidget,
     QPushButton, QLineEdit, QListWidget, QListWidgetItem, QSplitter,
 )
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 
 from ..safe import safe_call
 from .base import (BaseScreen, _gm, clear_layout, make_tiles,
@@ -186,17 +186,7 @@ class AlmanacScreen(BaseScreen):
         year = self.season_combo.currentData()
         season = next((s for s in seasons if s.get("year") == year), None)
         # clear tiles
-        while self.season_tiles_host.count():
-            item = self.season_tiles_host.takeAt(0)
-            if item.widget():
-                item.widget().hide()  # film-review: visible orphan becomes white top-level window
-                item.widget().setParent(None)
-            elif item.layout():
-                while item.layout().count():
-                    w = item.layout().takeAt(0).widget()
-                    if w:
-                        w.hide()  # film-review: visible orphan becomes white top-level window
-                        w.setParent(None)
+        clear_layout(self.season_tiles_host)
         if season is None:
             self.season_note.setText(
                 "No completed seasons yet. Champions, awards, final "
@@ -365,8 +355,12 @@ class AlmanacScreen(BaseScreen):
         self.career_search.setToolTip(
             "Type part of a name, then click a result for his "
             "season-by-season career page.")
+        self._search_wait = QTimer(self)
+        self._search_wait.setSingleShot(True)
+        self._search_wait.setInterval(150)
+        self._search_wait.timeout.connect(self._load_career_results)
         self.career_search.textChanged.connect(
-            lambda _t: self._load_career_results())
+            lambda _t: self._search_wait.start())
         ctl.addWidget(self.career_search, 1)
         lay.addLayout(ctl)
         split = QSplitter(Qt.Horizontal)
@@ -388,6 +382,8 @@ class AlmanacScreen(BaseScreen):
         lay.addWidget(split, 1)
         self._tabs.addTab(page, "Career")
 
+    _pool_cache = None
+
     def _career_pool(self):
         pool = []
         for p, team in all_players(self.game):
@@ -402,7 +398,10 @@ class AlmanacScreen(BaseScreen):
     def _load_career_results(self):
         q = self.career_search.text().strip().lower()
         self.career_results.clear()
-        pool = self._career_pool()
+        # Typing on reads the list again only when the screen does.
+        pool = self._pool_cache if q else None
+        if pool is None:
+            pool = self._pool_cache = self._career_pool()
         if q:
             pool = [r for r in pool if q in str(r[0]).lower()]
             pool.sort(key=lambda r: (str(r[0]).lower() != q,
@@ -543,4 +542,5 @@ class AlmanacScreen(BaseScreen):
         self._load_season()
         self._load_roll()
         self._load_records()
+        self._pool_cache = None
         self._load_career_results()

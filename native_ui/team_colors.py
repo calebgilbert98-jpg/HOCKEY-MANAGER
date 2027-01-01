@@ -9,17 +9,9 @@ still get an identity instead of generic blue.
 import colorsys
 import hashlib
 import re
-import unicodedata
 
-_ALIASES = {
-    "new york islanders": "NY Islanders",
-    "new york rangers": "NY Rangers",
-    "montreal canadiens": "Montreal Canadiens",
-    "utah mammoth": "Utah Hockey Club",
-    "arizona coyotes": "Utah Hockey Club",
-    "st louis blues": "St. Louis Blues",
-    "saint louis blues": "St. Louis Blues",
-}
+from nhl_teams import ALIASES as _ALIASES, normal as _norm
+
 _ABBR = {
     "Anaheim Ducks": "ANA", "Boston Bruins": "BOS", "Buffalo Sabres": "BUF",
     "Calgary Flames": "CGY", "Carolina Hurricanes": "CAR",
@@ -41,12 +33,6 @@ _ABBR = {
 }
 _cache = {}
 _ident = None
-
-
-def _norm(name):
-    s = unicodedata.normalize("NFKD", str(name or ""))
-    s = "".join(c for c in s if not unicodedata.combining(c))
-    return re.sub(r"[^a-z ]", "", s.lower()).strip()
 
 
 def _identity():

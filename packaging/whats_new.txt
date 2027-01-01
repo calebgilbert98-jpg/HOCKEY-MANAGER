@@ -1,3 +1,21 @@
+What's new in Puck Dynasty 0.26.114
+==================================
+0.26.114 (2027-01-01)
+- The biggest update so far: several hundred fixes across the whole game.
+- Every shot, pass, hit and save now comes from your players' real skills, in quick sims and watched games alike.
+- Players have traits, and old careers get them when you load.
+- Development follows coaching, ice time, roles and your practice schedule, and no one grows past their ceiling.
+- New careers start with a real training camp: about 26 players, cut down by October.
+- Young players start on entry-level deals, and every club has its own market, arena and taxes.
+- Watch Live opens the full Watch screen.
+- Vote on your own Vezina ballot, and see who is chasing the real NHL record book.
+- The playoff race follows division places and wild cards.
+- Each day ends with a short round-up of games around the league.
+- Loading a career no longer mixes in anything from the one you had open.
+- Multiplayer: mail and scouting are private to each club, trades between friends need both to agree, and friends can use injured reserve.
+- The colour vision setting now covers ratings and bars too.
+- Still a playtest build, not beta.
+
 What's new in Puck Dynasty 0.26.113
 ==================================
 0.26.113 (2027-01-01)

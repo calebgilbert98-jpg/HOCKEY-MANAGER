@@ -197,7 +197,7 @@ GOALIE_TRAITS = [
         name="Wall",
         description="Nearly impossible to beat cleanly; squares to every shot.",
         category="goalie",
-        requirements=[("positioning", 76)],  # p90 of generated goalies: true elites only
+        requirements=[("positioning", 86)],  # about one NHL goalie in six
         sim_effects={
             "save_chance_mult": 1.04,
         },
@@ -243,7 +243,7 @@ GOALIE_TRAITS = [
         name="Technician",
         description="Positional mastery; never beats himself on the soft ones.",
         category="goalie",
-        requirements=[("positioning", 73), ("anticipation", 71)],  # the technicians
+        requirements=[("positioning", 81), ("anticipation", 79)],  # the technicians
         sim_effects={
             # Core behavior lives in goalie_personality.py (soft-goal
             # suppression); this flat kicker is the always-on edge.
@@ -259,8 +259,10 @@ def infer_traits(player) -> List[str]:
     """Infer trait IDs from a player's attributes.
 
     Returns a list of trait IDs the player qualifies for. A player can have
-    multiple traits, but we cap at 3 to keep them special.
+    multiple traits, but we cap at 3 to keep them special. A trait he already
+    has survives a small slip, so it doesn't come and go month by month.
     """
+    held = getattr(player, "traits", None) or []
     from game_classes import PlayerPosition
 
     is_goalie = player.primary_position == PlayerPosition.GOALIE
@@ -270,7 +272,8 @@ def infer_traits(player) -> List[str]:
     for trait in pool:
         meets_all = True
         for attr_name, min_val in trait.requirements:
-            if getattr(player, attr_name, 0) < min_val:
+            slack = 3 if trait.id in held else 0
+            if getattr(player, attr_name, 0) < min_val - slack:
                 meets_all = False
                 break
         if meets_all:
@@ -288,6 +291,31 @@ def infer_traits(player) -> List[str]:
     return qualified
 
 
+
+
+def refresh_league(league) -> Dict[str, List[str]]:
+    """Traits follow the attributes, for everyone in the game's world: run
+    at creation, on loading a save that has none, and every month. Returns
+    {player id: [traits he has just earned]}."""
+    pools = [getattr(league, name, None) or []
+             for name in ("free_agents", "draft_prospects")]
+    for team in getattr(league, "teams", None) or []:
+        pools += [getattr(team, name, None) or []
+                  for name in ("roster", "ahl_roster", "prospects")]
+    earned = {}
+    for player in {id(p): p for pool in pools for p in pool}.values():
+        before = getattr(player, "traits", None) or []
+        player.traits = infer_traits(player)
+        new = [t for t in player.traits if t not in before]
+        if new:
+            earned[str(getattr(player, "id", ""))] = new
+    return earned
+
+
+def anyone_has_traits(league) -> bool:
+    return any(getattr(p, "traits", None)
+               for team in getattr(league, "teams", None) or []
+               for p in getattr(team, "roster", None) or [])
 
 
 def get_player_traits(player) -> List[Trait]:
@@ -328,6 +356,29 @@ def get_sim_bonus(player, effect_key: str,
         for trait in traits:
             result += trait.sim_effects.get(effect_key, 0.0)
         return result if result != 0.0 else default
+
+
+def finish_mult(shooter, goalie, shot_type="", power_play=False,
+                overtime=False, late=False, playoff=False) -> float:
+    """What both men's traits do to one shot's chance of going in. Used by
+    the quick engines; GameSim applies the same effects as the play builds."""
+    b = get_sim_bonus
+    m = b(shooter, "shot_quality_mult")
+    if shot_type in ("one-timer", "slap shot"):
+        m *= b(shooter, "one_timer_mult")
+    if power_play:
+        m *= b(shooter, "pp_shot_quality_mult")
+    if overtime:
+        m *= b(shooter, "overtime_mult")
+    elif late:
+        m *= b(shooter, "late_game_mult")
+    if goalie is not None:
+        m /= b(goalie, "save_chance_mult")
+        if overtime:
+            m /= b(goalie, "overtime_mult")
+        if playoff:
+            m /= b(goalie, "playoff_mult")
+    return m
 
 
 # ---------------------------------------------------------------------------

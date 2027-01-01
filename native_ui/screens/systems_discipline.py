@@ -47,6 +47,8 @@ class SystemsDisciplineScreen(BaseScreen):
             return
 
         active, history = [], {}
+        # A rap sheet is this season's; it follows the man to a new club.
+        opened = f"{int(getattr(league, 'season_year', 0) or 0)}-07-01"
         for team in list(getattr(league, "teams", None) or []):
             tname = str(getattr(team, "team_name", "?"))
             for p in list(getattr(team, "roster", None) or []):
@@ -65,7 +67,8 @@ class SystemsDisciplineScreen(BaseScreen):
                 for e in (getattr(p, "controversy_history", None) or []):
                     if not isinstance(e, dict):
                         continue
-                    if str(e.get("type", "") or "").lower() == "suspension":
+                    if str(e.get("type", "") or "").lower() == "suspension" \
+                            and str(e.get("date", "") or "")[:10] >= opened:
                         susp_evs.append(e)
                 if susp_evs:
                     latest = susp_evs[-1]

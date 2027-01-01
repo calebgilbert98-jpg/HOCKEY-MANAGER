@@ -77,7 +77,7 @@ def test_monthly_growth_uses_the_right_bench_and_pace(gm, monkeypatch):
     from player_development_system import PlayerDevelopmentEngine as Engine
     monkeypatch.setattr(
         Engine, "process_monthly_development",
-        lambda self, player, coach=None, team=None, pace=1.0:
+        lambda self, player, coach=None, team=None, pace=1.0, today=None:
         calls.append((player.id, coach, team, pace)) or {})
     team = gm.user_team
     for unit in manager_career.TRAINING_UNITS:

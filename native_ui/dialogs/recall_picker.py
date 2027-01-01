@@ -121,6 +121,10 @@ class RecallPickerDialog(QDialog):
                         modal.warning(
                             self, "Call Up Blocked", message or "Call up failed.")
                         return
+                    if message:     # a client's request, still to be done
+                        modal.information(self, "Recall", message)
+                        self._load()
+                        return
             else:
                 # Fallback: move via roster_limits
                 import roster_limits as _rl

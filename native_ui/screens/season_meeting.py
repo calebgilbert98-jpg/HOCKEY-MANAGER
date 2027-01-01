@@ -39,7 +39,12 @@ class SeasonMeetingScreen(BaseScreen):
         self._prompt_label = None
         self._options_layout = None
         self._options_inner = None
-        self._rng = random.Random()
+        # The same meeting asks the same things when a save is reloaded.
+        _lg = getattr(getattr(game, "game_manager", None) or game,
+                      "league", None)
+        self._rng = random.Random(
+            f"{getattr(_lg, 'career_id', '')}:"
+            f"{getattr(_lg, 'season_year', '')}:season-meeting")
         self.draft = {}
         self.team = None
         self.coach = None

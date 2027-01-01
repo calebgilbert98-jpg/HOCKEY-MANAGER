@@ -1128,13 +1128,9 @@ class TradesScreen(BaseScreen):
                       [], context='trades/_load_teams') or []
         my = _user_team(self.game)
         my_name = _team_name(my) if my else ""
-        block = safe_call(lambda: list(getattr(
-            _resolve_gm(self.game), "trade_block", None) or []), [], context='trades/_load_teams') or []
-        block_teams = set()
-        for p in block:
-            owner = safe_call(lambda: getattr(p, "team", None), context='trades/_load_teams') or \
-                safe_call(lambda: getattr(p, "team_name", None), context='trades/_load_teams')
-            block_teams.add(_team_name(owner))
+        # The clubs with men on the market, as the Trade Block screen has it.
+        from .trade_block import _others_blocks
+        block_teams = {row["team"] for row in _others_blocks(self.game)}
         self._teams = [t for t in teams if _team_name(t) != my_name]
         self._my_team_name = my_name
         self._block_teams = block_teams

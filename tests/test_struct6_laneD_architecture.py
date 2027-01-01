@@ -48,6 +48,7 @@ Then 362 with composite_events (PD-61), where composites decide on-ice
 events for all three engines; allowlist synced.
 Then 363 with auto_lineup, moved out of the Lines screen.
 Then 367: tk_compat, and three multiplayer modules the census missed.
+Then 368: the Vezina ballot dialog.
 
 Packaging beta25/26 attempted local-only and halted on
 execution-risk (VERSION mismatch + tree mutating under concurrent
@@ -188,14 +189,14 @@ def _imported_names(path):
 
 
 class TestBundleClosure(unittest.TestCase):
-    def test_closure_equals_allowlist_367(self):
+    def test_closure_equals_allowlist_368(self):
         _mods, closure, _imp = _census()
         allow = set(_spec_allowlist())
         self.assertEqual(
             closure, allow,
             f"missing={sorted(closure - allow)[:10]} "
             f"extra={sorted(allow - closure)[:10]}")
-        self.assertEqual(len(closure), 367)  # see header census
+        self.assertEqual(len(closure), 368)  # see header census
 
     def test_quarantined_stay_out_and_excluded(self):
         _mods, closure, importers = _census()

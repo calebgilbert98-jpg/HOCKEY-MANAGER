@@ -19,12 +19,11 @@ stories.
 Never raises: every entry point is try/except guarded.
 """
 
-from datetime import date
-
 _NARRATIVE_COOLDOWN_DAYS = 14
 _RACE_CUTOFF_MONTH = 1  # Calder races matter from January on
 _RACE_BAND_PTS = 4  # within 4 pts of the cut line = "in the race"
 _PROSPECT_MIN_GP = 15
+_PROSPECT_MAX_AGE = 24
 _PROSPECT_MIN_PPG = 1.0
 
 
@@ -110,6 +109,8 @@ def prospect_watch_narrative(league, user_team=None):
                     continue
                 if float(ppg) < _PROSPECT_MIN_PPG:
                     continue
+                if int(getattr(p, "age", 99) or 99) > _PROSPECT_MAX_AGE:
+                    continue        # a veteran on a tear is no prospect
                 best = (p, tname, led, ppg)
                 break
             except Exception:
@@ -170,6 +171,7 @@ def cinderella_narrative(league):
         seed_of = {}
         for seed, (idx, _rec) in enumerate(rows[:16], 1):
             seed_of[idx] = seed
+        story = None      # only the latest round is news; the rest is noted
         for ri, rnd in enumerate(bracket.get("rounds", [])):
             for si, s in enumerate(rnd):
                 try:
@@ -185,7 +187,7 @@ def cinderella_narrative(league):
                                     "conference finals", "Calder Cup final"]
                         rn = (rn_names[ri] if ri < len(rn_names)
                               else f"round {ri + 1}")
-                        return {
+                        story = {
                             "story_type": "cinderella",
                             "headline": f"Cinderella in the AHL: "
                                         f"No. {seed} seed {wn} advances",
@@ -197,7 +199,7 @@ def cinderella_narrative(league):
                         }
                 except Exception:
                     continue
-        return None
+        return story
     except Exception:
         return None
 
@@ -255,7 +257,8 @@ def maybe_fire_ahl_narratives(app, league=None, current_date=None):
 
         try:
             from headlines import make_headline, deliver
-            d = current_date or date.today()
+            from game_classes import career_today
+            d = current_date or career_today()
             msg = make_headline(
                 "ahl_story", d,
                 headline=story["headline"],

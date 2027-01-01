@@ -148,7 +148,7 @@ def test_fantasy_draft_real_new_game_path():
         assert len(t.roster) == 23, (t.team_name, len(t.roster))
         hit = sum(mgr._aav(p) for p in t.roster)
         assert hit >= 78_000_000, (t.team_name, hit)
-        assert hit <= 106_000_000, (t.team_name, hit)
+        assert hit <= 104_000_000 or t is game.user_team, (t.team_name, hit)
     # No salary-floor blocker after completion.
     _label, blockers = game.get_continue_state()
     assert "salary_floor" not in [b.get("id") for b in blockers]

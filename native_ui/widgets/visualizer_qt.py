@@ -436,7 +436,8 @@ class PhysicsVisualizer:
             snap["physics"] = True; snap["spatial"] = True
             self._spatial.append((float(ev.get("t") or 0.0), snap))
             if len(self._spatial) > 24000:
-                del self._spatial[:4000]
+                # Keep the early game, at half the frames.
+                del self._spatial[1:12000:2]
             self._feed_seq += 1
             self._latest_t = max(self._latest_t, float(ev.get("t") or 0.0))
             return
@@ -505,7 +506,11 @@ class PhysicsVisualizer:
         out = dict(s1)
         pos = {}
         for pid, xy in (s1.get("positions") or {}).items():
+            if not xy or xy[0] is None or xy[1] is None:
+                continue
             p0 = (s0.get("positions") or {}).get(pid, xy)
+            if not p0 or p0[0] is None or p0[1] is None:
+                p0 = xy
             pos[pid] = (p0[0]+(xy[0]-p0[0])*f, p0[1]+(xy[1]-p0[1])*f)
         out["positions"] = pos
         p0, p1 = s0.get("puck") or (100,42.5), s1.get("puck") or (100,42.5)

@@ -92,6 +92,15 @@ def is_decision(msg):
     return at in DECISION_WINDOWS or at in SOFT_TYPES
 
 
+def _own_deadline(data):
+    """The date a message's own data names, or None."""
+    for key in ("match_deadline", "trade_deadline", "deadline"):
+        d = _as_date(data.get(key)) if isinstance(data, dict) else None
+        if d is not None:
+            return d
+    return None
+
+
 def deadline_for(msg, today=None):
     """The game-calendar deadline for a decision message, or None.
 
@@ -101,12 +110,9 @@ def deadline_for(msg, today=None):
     """
     if not is_decision(msg):
         return None
-    data = getattr(msg, "action_data", None) or {}
-    if isinstance(data, dict):
-        for key in ("match_deadline", "trade_deadline", "deadline"):
-            d = _as_date(data.get(key))
-            if d is not None:
-                return d
+    named = _own_deadline(getattr(msg, "action_data", None) or {})
+    if named is not None:
+        return named
     at = getattr(msg, "action_type", None)
     if at in SOFT_TYPES:
         return None  # optional interaction: no countdown, ever
@@ -199,10 +205,7 @@ def stamp_message(msg, today):
             want = today + timedelta(days=window)
             have = _as_date(getattr(msg, "response_deadline", None))
             data = getattr(msg, "action_data", None) or {}
-            explicit = None
-            if isinstance(data, dict):
-                explicit = _as_date(data.get("match_deadline")
-                                    or data.get("trade_deadline"))
+            explicit = _own_deadline(data)
             if explicit is not None:
                 want = explicit
             if have != want and (have is None
@@ -463,6 +466,7 @@ class MentionIndex(object):
         self.by_name = {}
         self.teams = {}
         self.entries = []
+        self.last_context = None    # (message, its MentionContext)
         self.phrases = {}      # token tuple -> [candidate]
         self.singles = {}      # token -> [candidate]
         self.staff_names = set()
@@ -1179,9 +1183,14 @@ def mention_context(msg, index, body_cap=12000):
     in sender+subject+body (so 'Miller' in the subject resolves
     via 'Micah Miller' in the body)."""
     index = _ensure_index(index)
-    ctx = _structured_context(msg, index)
     if msg is None:
-        return ctx
+        return _structured_context(msg, index)
+    # One scan a message: the reading pane asks for it three times.
+    key = (id(msg), getattr(msg, "subject", ""), getattr(msg, "content", ""))
+    if index.last_context and index.last_context[0] == key:
+        return index.last_context[1]
+    ctx = _structured_context(msg, index)
+    index.last_context = (key, ctx)
     text = "\n".join([
         str(getattr(msg, "sender", "") or ""),
         str(getattr(msg, "subject", "") or ""),

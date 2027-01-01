@@ -275,6 +275,10 @@ def hire_staff(league: Any, team: Any, staff: Any, salary: int,
     staff.years_with_team = 0
     if staff not in (getattr(team, "staff", None) or []):
         team.staff.append(staff)
+    if _role(staff) == "Head Coach" and assignment == "nhl":
+        from fan_sentiment import nudge_for_coaching_change
+        nudge_for_coaching_change(team, was_fired=False,
+                                  current_date=current_date)
     src = {"pool": "free agency", "overseas": "overseas",
            "rival": f"poached from "
                     f"{getattr(employer, 'team_name', 'a rival')}"}.get(
@@ -402,7 +406,7 @@ def replenish_pool(league: Any, rng: Any = None) -> int:
     try:
         from database_generator import DatabaseGenerator
         gen = DatabaseGenerator.__new__(DatabaseGenerator)
-        fresh = gen._generate_free_agent_staff(total + 40)
+        fresh = gen._generate_free_agent_staff(total + 40, rng=rng)
     except Exception:
         fresh = []
     by_role: Dict[str, list] = {}

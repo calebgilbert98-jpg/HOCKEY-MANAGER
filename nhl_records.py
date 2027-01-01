@@ -4,7 +4,7 @@ NHL Records System for Hockey Manager
 Tracks all-time NHL records and compares current players against historical achievements
 """
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Dict, List, Optional, Tuple, Any
 from datetime import datetime
 import json
@@ -70,7 +70,7 @@ class NHL_Records:
             
             # SKATER CAREER RECORDS  
             "career_goals": CareerRecord(
-                all_time=RecordEntry("Wayne Gretzky", 894, "1979-1999", "Multiple Teams", additional_info="1,487 GP")
+                all_time=RecordEntry("Alex Ovechkin", 897, "2005-2025", "Washington Capitals", additional_info="1,491 GP")
             ),
             "career_assists": CareerRecord(
                 all_time=RecordEntry("Wayne Gretzky", 1963, "1979-1999", "Multiple Teams", additional_info="1,487 GP")
@@ -247,18 +247,9 @@ class NHL_Records:
     def save_records_to_file(self, filename: str = "nhl_records.json"):
         """Save current records to file for persistence"""
         # Convert records to JSON-serializable format
-        serializable_records = {}
-        for key, value in self.records.items():
-            if isinstance(value, (SeasonRecord, CareerRecord)):
-                serializable_records[key] = {
-                    'type': type(value).__name__,
-                    'data': value.__dict__
-                }
-            else:
-                serializable_records[key] = {
-                    'type': 'RecordEntry',
-                    'data': value.__dict__
-                }
+        serializable_records = {
+            key: {'type': type(value).__name__, 'data': asdict(value)}
+            for key, value in self.records.items()}
                 
         with open(filename, 'w') as f:
             json.dump(serializable_records, f, indent=2)
@@ -273,6 +264,9 @@ class NHL_Records:
             for key, value in data.items():
                 record_type = value['type']
                 record_data = value['data']
+                if record_type != 'RecordEntry':
+                    record_data = {k: RecordEntry(**v) if v else None
+                                   for k, v in record_data.items()}
                 
                 if record_type == 'SeasonRecord':
                     self.records[key] = SeasonRecord(**record_data)
@@ -434,13 +428,153 @@ class PlayerStatTracker:
             return 0.0
         return self.season_saves / self.season_shots_against
 
+def _season_line(player) -> Dict[str, int]:
+    """This season's regular-season numbers."""
+    stats = getattr(player, "stats", None)
+    playoffs = getattr(player, "playoff_stats", None)
+
+    def reg(name):
+        return max(0, int(getattr(stats, name, 0) or 0)
+                   - int(getattr(playoffs, name, 0) or 0))
+
+    return {"gp": reg("games_played"), "g": reg("goals"),
+            "a": reg("assists"), "w": reg("wins"), "so": reg("shutouts")}
+
+
+def _move_streaks(player, line):
+    """Point and goal streaks and hat tricks, from what the last game added
+    to his season line."""
+    now = [line["gp"], line["g"], line["a"]]
+    last = list(getattr(player, "streak_line", None) or [0, 0, 0])
+    if now[0] < last[0]:            # a new season
+        last = [0, 0, 0]
+    if now[0] == last[0]:
+        return
+    player.streak_line = now
+    if now[0] - last[0] > 1:        # games nobody followed: start afresh
+        player.current_point_streak = player.current_goal_streak = 0
+    goals, assists = max(0, now[1] - last[1]), max(0, now[2] - last[2])
+    player.current_point_streak = \
+        player.current_point_streak + 1 if goals + assists else 0
+    player.current_goal_streak = player.current_goal_streak + 1 if goals else 0
+    player.longest_point_streak = max(player.longest_point_streak,
+                                      player.current_point_streak)
+    player.longest_goal_streak = max(player.longest_goal_streak,
+                                     player.current_goal_streak)
+    if goals >= 3 and now[0] - last[0] == 1:
+        player.hat_tricks_season += 1
+        player.hat_tricks_career += 1
+
+
 class RecordManager:
     """Manages record tracking and notifications for the game"""
     
-    def __init__(self):
+    def __init__(self, league: Any = None):
+        self.league = league
         self.nhl_records = NHL_Records()
         self.player_trackers: Dict[str, PlayerStatTracker] = {}
+        # Records set in this career live with the league, so they are
+        # saved with it; the real ones come from the table above.
         self.recent_records_broken: List[Dict[str, Any]] = []
+        if league is not None:
+            from revolutionary_systems import ensure_state
+            self.recent_records_broken = ensure_state(league).setdefault(
+                "nhl_records_broken", [])
+            for row in self.recent_records_broken:
+                self._enter(row)
+
+    def _enter(self, row: Dict[str, Any]):
+        entry = RecordEntry(row["player_name"], row["new_value"],
+                            row["season"], row["team"],
+                            date_achieved=row.get("date"))
+        record = self.nhl_records.get_record(row["record_type"])
+        if row.get("is_rookie_record"):
+            record.rookie_record = entry
+        elif isinstance(record, SeasonRecord):
+            record.single_season = entry
+        elif isinstance(record, CareerRecord):
+            record.all_time = entry
+        else:
+            self.nhl_records.records[row["record_type"]] = entry
+
+    def check_day(self) -> List[Dict[str, Any]]:
+        """Every NHL player's season and career against the book. Returns
+        the records that fell; a man adding to a record he already holds
+        raises it without being announced again."""
+        from awards_race import calder_eligible
+        from league_history import career_totals
+        year = int(getattr(self.league, "season_year", 0) or 0)
+        self.nhl_records.current_season = f"{year}-{(year + 1) % 100:02d}"
+        fell = []
+        for team in getattr(self.league, "teams", None) or []:
+            if "American" in str(getattr(team, "league_name", "") or ""):
+                continue
+            for player in getattr(team, "roster", None) or []:
+                line = _season_line(player)
+                if not line["gp"]:
+                    continue
+                _move_streaks(player, line)
+                season = {
+                    "single_season_goals": line["g"],
+                    "single_season_assists": line["a"],
+                    "single_season_points": line["g"] + line["a"],
+                    "single_season_wins": line["w"],
+                    "single_season_shutouts": line["so"]}
+                total = career_totals(player)
+                career = {
+                    "career_goals": total["goals"],
+                    "career_assists": total["assists"],
+                    "career_points": total["points"],
+                    "career_wins": total["wins"],
+                    "career_shutouts": total["shutouts"],
+                    "longest_point_streak": player.current_point_streak,
+                    "longest_goal_streak": player.current_goal_streak,
+                    "most_hat_tricks_season": player.hat_tricks_season,
+                    "most_hat_tricks_career": player.hat_tricks_career}
+                for kind, value in {**season, **career}.items():
+                    self._claim(fell, player, team, kind, value, False)
+                if any(self.nhl_records.is_rookie_record_broken(
+                        k, v, "", True) for k, v in season.items()) \
+                        and calder_eligible(player, year)[0]:
+                    for kind, value in season.items():
+                        self._claim(fell, player, team, kind, value, True)
+        return fell
+
+    def _claim(self, fell, player, team, kind, value, rookie):
+        book = self.nhl_records
+        if not (book.is_rookie_record_broken(kind, value, "", True) if rookie
+                else book.is_record_broken(kind, value, "")):
+            return
+        pid = str(getattr(player, "id", ""))
+        per_season = kind.startswith("single_season") \
+            or kind.endswith("_season")
+        held = next((r for r in reversed(self.recent_records_broken)
+                     if r["record_type"] == kind
+                     and bool(r.get("is_rookie_record")) == rookie), None)
+        if held and held["player_id"] == pid and (
+                not per_season or held["season"] == book.current_season):
+            held.update(new_value=value, value=value,
+                        season=book.current_season,
+                        team=getattr(team, "team_name", ""))
+            self._enter(held)
+            return
+        old = book.get_record(kind)
+        old = (old.rookie_record if rookie else
+               getattr(old, "single_season", None)
+               or getattr(old, "all_time", None) or old)
+        row = {
+            "player_name": player.full_name, "player": player.full_name,
+            "player_id": pid, "record_type": kind,
+            "record": ("Rookie " if rookie else "")
+            + kind.replace("_", " ").capitalize(),
+            "new_value": value, "value": value,
+            "previous": f"{old.value} ({old.player_name})",
+            "team": getattr(team, "team_name", ""),
+            "season": book.current_season, "is_rookie_record": rookie,
+            "date": str(getattr(self.league, "current_date", "") or "")}
+        self.recent_records_broken.append(row)
+        self._enter(row)
+        fell.append(row)
         
     def get_or_create_tracker(self, player_id: str, player_name: str, team_name: str = "", is_rookie: bool = False) -> PlayerStatTracker:
         """Get existing tracker or create new one for player"""

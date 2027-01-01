@@ -492,29 +492,15 @@ class ManagerScreen(BaseScreen):
         board = self._board()
         if board is None:
             return
-        cd = getattr(getattr(self.game, "game_manager", None) or self.game,
-                     "current_date", None)
-        today = cd.isoformat() if cd is not None and hasattr(
-            cd, "isoformat") else ""
-        try:
-            granted, headline, body = board.request_patience(today)
-        except Exception as exc:
-            modal.warning(self, "Board",
-                                f"Request failed: {exc}")
+        from mp_routes import _mp_route
+        gm = self._gm()
+        if _mp_route(gm, "owner_meeting", {}, on_sent=lambda: modal.information(
+                self, "Board", "Your request went to the host.")):
             return
-        if granted:
-            # Mirror the Tk hub: the room settles knowing the manager
-            # is safe.
-            team = self._user_team()
-            for p in (safe_call(lambda: list(getattr(team, "roster", [])
-                                         or []), [], context='manager/_on_request_patience') or []):
-                try:
-                    m = float(getattr(p, "morale", 70) or 70)
-                    p.morale = min(100.0, m + 2)
-                except Exception:
-                    pass
-        modal.information(self, "Board",
-                                f"{headline}\n\n{body}")
+        # The engine asks the owner and settles the room, as it does for
+        # a remote manager.
+        _ok, text = gm._mp_owner_meeting({}, self._user_team(), None)
+        modal.information(self, "Board", text.replace(": ", "\n\n", 1))
         self.refresh()
 
     # ------------------------------------------------------------------
@@ -1772,6 +1758,10 @@ class ManagerScreen(BaseScreen):
             return 0
         team = self._user_team()
         gm = self._gm()
+        from mp_routes import _mp_route
+        if _mp_route(gm, "press_conference",
+                     {"answers": list(answers), "kind": str(kind)}):
+            return 0        # the host moves the room
         cd = (safe_call(lambda: getattr(gm, "current_date", None), context='manager/_apply_press_answers')
               or safe_call(lambda: getattr(self.game, "current_date", None), context='manager/_apply_press_answers'))
         iso = cd.isoformat() if cd is not None and hasattr(
@@ -2262,7 +2252,11 @@ class ManagerScreen(BaseScreen):
             modal.information(self, "Squad", "Select a player first.")
             return
         import manager_career as mc
+        from mp_routes import HOST_ONLY_TEXT, is_mp_client
         gm = self._gm()
+        if is_mp_client(gm):
+            modal.information(self, "Private Chat", HOST_ONLY_TEXT)
+            return
         today = (safe_call(lambda: getattr(gm, "current_date", None), context='manager/_do_chat')
                  or safe_call(lambda: getattr(self.game, "current_date", None), context='manager/_do_chat'))
         try:

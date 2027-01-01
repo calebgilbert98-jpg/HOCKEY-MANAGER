@@ -1069,8 +1069,10 @@ def ensure_team_tactics(team: Any) -> Dict[str, str]:
     """Seed a team's tactics (NHL identity if known) and familiarity."""
     try:
         if not getattr(team, "tactics", None):
+            from nhl_teams import for_club
             name = getattr(team, "team_name", "") or ""
-            team.tactics = dict(NHL_TEAM_TACTICS.get(name, DEFAULT_TACTICS))
+            team.tactics = dict(
+                for_club(NHL_TEAM_TACTICS, name, DEFAULT_TACTICS))
             try:
                 _c = _coach_for(team)
                 team.tactics_installed_by = getattr(_c, "id", None) if _c else None

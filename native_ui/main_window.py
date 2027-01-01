@@ -2679,7 +2679,8 @@ class HubPage(QWidget):
             return QSettings("Puck Dynasty", "Hub")
 
         def save_named():
-            name, ok = QInputDialog.getText(
+            from native_ui.dialogs import modal as _input
+            name, ok = _input.get_text(
                 dlg, "Save theme", "Theme name:")
             if ok and name.strip():
                 _hub_theme.save_named_theme(
@@ -6246,7 +6247,7 @@ class MainWindow(QMainWindow):
         so PyInstaller's module graph still bundles every screen
         module (it analyzes function bodies whether called or not).
         """
-        from native_ui.screens.ahl import AhIScreen
+        from native_ui.screens.ahl import AHLScreen
         from native_ui.screens.analytics import AnalyticsScreen
         from native_ui.screens.awards_ceremony import AwardsCeremonyScreen
         from native_ui.screens.calendar import CalendarScreen
@@ -6375,7 +6376,7 @@ class MainWindow(QMainWindow):
                 "season_summary": ("native_ui.screens.season_summary", "SeasonSummaryScreen"),
                 "season_wrapped": ("native_ui.screens.season_wrapped", "SeasonWrappedScreen"),
                 "awards_ceremony": ("native_ui.screens.awards_ceremony", "AwardsCeremonyScreen"),
-                "ahl": ("native_ui.screens.ahl", "AhIScreen"),
+                "ahl": ("native_ui.screens.ahl", "AHLScreen"),
                 "calendar": ("native_ui.screens.calendar", "CalendarScreen"),
                 "team": ("native_ui.screens.team", "TeamScreen"),
                 "team_analytics": ("native_ui.screens.team_analytics", "TeamAnalyticsScreen"),
@@ -8523,8 +8524,24 @@ class MainWindow(QMainWindow):
         for key, screen in nav_targets.items():
             _bind(key, lambda s=screen: self._shortcut_navigate(s))
 
+    def _welcome_card(self):
+        """The first-day card, while it is up: it gets the keys first."""
+        card = getattr(self, "_onboarding_overlay", None)
+        try:
+            return card if card is not None and card.isVisible() else None
+        except RuntimeError:        # already deleted by Qt
+            return None
+
     def _shortcut_continue(self):
         if self._typing_in_field() or self._modal_dialog_open():
+            return
+        card = self._welcome_card()
+        if card is not None:
+            from PySide6.QtWidgets import QAbstractButton, QApplication
+            button = QApplication.focusWidget()
+            if isinstance(button, QAbstractButton) \
+                    and card.isAncestorOf(button):
+                button.click()
             return
         # Keyboard-only completion: Space is an ApplicationShortcut, so
         # it used to advance the day even with a button focused --
@@ -8556,6 +8573,10 @@ class MainWindow(QMainWindow):
     def _shortcut_escape(self):
         if self._modal_dialog_open():
             return  # dialog handles Esc itself (top card only)
+        card = self._welcome_card()
+        if card is not None:
+            card.deferred.emit()
+            return
         # Esc cancels auto-advance FIRST (the overlay promises
         # "press ESC to stop" -- it used to navigate back instead,
         # leaving automation running behind you).

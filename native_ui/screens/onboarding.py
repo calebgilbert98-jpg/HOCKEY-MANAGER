@@ -27,9 +27,17 @@ def _settings():
     return QSettings("PuckDynasty", "PuckDynasty")
 
 
-def onboarding_state():
+def _done_key(game):
+    """Ticks belong to the career they were made in."""
+    from trade_market import league_shortlist_key
+    league = getattr(gm_of(game), "league", None) if game else None
+    return "onboarding/done" if league is None else \
+        f"onboarding/done-{league_shortlist_key(league)}"
+
+
+def onboarding_state(game=None):
     s = _settings()
-    done = s.value("onboarding/done", []) or []
+    done = s.value(_done_key(game), []) or []
     if isinstance(done, str):
         done = [done]
     # IniFormat round-trips bools as "true"/"false" strings and
@@ -40,11 +48,11 @@ def onboarding_state():
             "dismissed": _as_bool(s.value("onboarding/dismissed", False))}
 
 
-def set_task_done(task_id, done):
-    state = onboarding_state()
+def set_task_done(task_id, done, game=None):
+    state = onboarding_state(game)
     ids = set(state["done"])
     ids.add(task_id) if done else ids.discard(task_id)
-    _settings().setValue("onboarding/done", sorted(ids))
+    _settings().setValue(_done_key(game), sorted(ids))
     _settings().sync()
 
 
@@ -181,14 +189,15 @@ class OnboardingScreen(BaseScreen):
                   + (getattr(team, "losses", 0) or 0)
                   + (getattr(team, "ot_losses", 0) or 0))
         ids = {b.get("id") for b in blockers}
-        # Captains/meeting tick themselves once their Continue
-        # blocker clears (the game knows; a manual tick could lie).
-        # Guarded on has_team: pre-career there are no blockers,
-        # which must not read as "done".
+        # Captains and the meeting tick themselves from what the club
+        # has: no blocker can also mean it isn't asked for yet.
+        from coach_checkins import _mandate
+        captain = any(getattr(p, "captaincy", None) == "C"
+                      for p in getattr(team, "roster", None) or [])
         return {"has_team": team is not None,
-                "captains_done": team is not None
+                "captains_done": captain
                 and "captaincy_choice" not in ids,
-                "meeting_done": team is not None
+                "meeting_done": bool(team and _mandate(team))
                 and "season_meeting" not in ids,
                 "played": gp > 0}
 
@@ -204,7 +213,7 @@ class OnboardingScreen(BaseScreen):
         self.refresh()
 
     def refresh(self):
-        state = onboarding_state()
+        state = onboarding_state(self.game)
         self.dismiss_btn.setText(
             "Show guide again" if state["dismissed"] else "Hide guide")
         label, blockers = self._blockers()
@@ -241,7 +250,7 @@ class OnboardingScreen(BaseScreen):
                 "Tick when you've done this. Saved between sessions.")
             box.toggled.connect(
                 lambda checked, tid=task_id: (
-                    set_task_done(tid, checked), self.refresh()))
+                    set_task_done(tid, checked, self.game), self.refresh()))
             rl.addWidget(box)
             why_lab = QLabel(
                 why + ("  ● Blocking Continue right now — clear this "

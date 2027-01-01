@@ -416,6 +416,52 @@ def travel_burden(from_place, to_place, days_rest=0):
         return 0.0
 
 
+_next_games = {}        # the last schedule indexed: see _next_game
+
+
+def _plain_date(d):
+    """A date from a date or datetime, else None."""
+    if d is None or isinstance(d, str):
+        return None
+    if callable(getattr(d, "date", None)):
+        d = d.date()
+    return d if hasattr(d, "year") else None
+
+
+def _next_game(schedule, team, game_date):
+    """(date, home club) of the team's next game after ``game_date``, or
+    None. The schedule is sorted by club once, not read through for both
+    clubs of every game."""
+    from bisect import bisect_right
+    schedule = schedule or []
+    ends = tuple(id(schedule[i]) for i in (0, len(schedule) // 2, -1)) \
+        if len(schedule) else ()
+    key = (id(schedule), len(schedule), ends)
+    if _next_games.get("key") != key:
+        clubs = {}
+        for item in schedule:
+            if isinstance(item, dict):
+                d, h, a = (item.get("date"), item.get("home_team"),
+                           item.get("away_team"))
+            elif isinstance(item, (tuple, list)) and len(item) >= 3:
+                d, h, a = item[0], item[1], item[2]
+            else:
+                continue
+            d = _plain_date(d)
+            if d is None:
+                continue
+            for side in (h, a):
+                clubs.setdefault(getattr(side, "team_name", side),
+                                 []).append((d, h))
+        for games in clubs.values():
+            games.sort(key=lambda g: g[0])
+        _next_games.update(key=key, clubs=clubs, schedule=schedule)
+    gdate = _plain_date(game_date)
+    games = _next_games["clubs"].get(getattr(team, "team_name", team)) or []
+    i = bisect_right(games, gdate, key=lambda g: g[0]) if gdate else len(games)
+    return games[i] if i < len(games) else None
+
+
 def next_game_travel(schedule, team, game_date, from_place):
     """(rest_days, travel_burden) to the team's next scheduled game.
 
@@ -424,31 +470,7 @@ def next_game_travel(schedule, team, game_date, from_place):
     """
     rest = rest_days_after(schedule, team, game_date)
     try:
-        def _as_date(d):
-            if d is None or isinstance(d, str):
-                return None
-            if callable(getattr(d, "date", None)):
-                d = d.date()
-            return d if hasattr(d, "year") else None
-        gdate = _as_date(game_date)
-        team_name = getattr(team, "team_name", team)
-        best = None
-        for item in schedule or []:
-            if isinstance(item, dict):
-                d, h, a = item.get("date"), item.get("home_team"), item.get("away_team")
-            elif isinstance(item, (tuple, list)) and len(item) >= 3:
-                d, h, a = item[0], item[1], item[2]
-            else:
-                continue
-            d = _as_date(d)
-            if d is None or gdate is None or d <= gdate:
-                continue
-            hn = getattr(h, "team_name", h)
-            an = getattr(a, "team_name", a)
-            if team_name != hn and team_name != an:
-                continue
-            if best is None or d < best[0]:
-                best = (d, h)
+        best = _next_game(schedule, team, game_date)
         if best is None:
             return rest, 0.0
         return rest, travel_burden(from_place, best[1], rest)
@@ -536,43 +558,11 @@ def rest_days_after(schedule, team, game_date):
     future game is found (end of season), 2 when the schedule is unreadable.
     Never raises.
     """
-    def _as_date(d):
-        # datetime -> date; date passes through; anything else -> None.
-        try:
-            if d is None or isinstance(d, str):
-                return None
-            if callable(getattr(d, "date", None)):
-                d = d.date()
-            return d if hasattr(d, "year") else None
-        except Exception:
-            return None
-
     try:
-        gdate = _as_date(game_date)
-        team_name = getattr(team, "team_name", team)
-        best = None
-        for item in schedule or []:
-            try:
-                if isinstance(item, dict):
-                    d, h, a = item.get("date"), item.get("home_team"), item.get("away_team")
-                elif isinstance(item, (tuple, list)) and len(item) >= 3:
-                    d, h, a = item[0], item[1], item[2]
-                else:
-                    continue
-                d = _as_date(d)
-                if d is None or gdate is None or d <= gdate:
-                    continue
-                hn = getattr(h, "team_name", h)
-                an = getattr(a, "team_name", a)
-                if team_name != hn and team_name != an:
-                    continue
-                if best is None or d < best:
-                    best = d
-            except Exception:
-                continue
+        best = _next_game(schedule, team, game_date)
         if best is None:
             return 3
-        return max(0, (best - gdate).days - 1)
+        return max(0, (best[0] - _plain_date(game_date)).days - 1)
     except Exception:
         return 2
 

@@ -235,7 +235,7 @@ def _avg_ovr(players, top=None, team=None):
     return round(sum(vals) / len(vals), 1)
 
 
-class AhIScreen(BaseScreen):
+class AHLScreen(BaseScreen):
     """Five-tab AHL hub."""
 
     title = "AHL"

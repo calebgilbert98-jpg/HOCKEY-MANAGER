@@ -256,9 +256,13 @@ class LauncherScreen(BaseScreen):
 
         def work():
             try:
-                self._check_done.emit(self.checker(), None)
+                found = (self.checker(), None)
             except Exception as exc:  # offline: plain, non-blocking
-                self._check_done.emit(None, exc)
+                found = (None, exc)
+            try:
+                self._check_done.emit(*found)
+            except RuntimeError:
+                pass    # the launcher was closed while it looked
         threading.Thread(target=work, daemon=True).start()
 
     def _on_check_done(self, manifest, error):

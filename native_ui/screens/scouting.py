@@ -1812,7 +1812,8 @@ class ScoutingScreen(BaseScreen):
             try:
                 scored = filter_by_profile(
                     out, profile,
-                    lambda p: _profile_is_scouted(p, user_team))
+                    lambda p: _profile_is_scouted(p, user_team),
+                    team=user_team)
                 out = [p for p, _score in scored]
             except Exception:
                 pass

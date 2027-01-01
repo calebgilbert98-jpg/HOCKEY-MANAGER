@@ -9,10 +9,10 @@ Names are hyperlinks (profile / team) and table rows carry the
 player object in Qt.UserRole so the app-wide name-action filter
 (double-click / right-click) works here like everywhere else.
 """
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QFrame, QHBoxLayout, QHeaderView,
-    QLabel, QLineEdit, QPushButton, QScrollArea, QSplitter,
+    QLabel, QLineEdit, QScrollArea, QSplitter,
     QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
@@ -54,6 +54,7 @@ class DecisionJournalScreen(BaseScreen):
     def _build_body(self):
         self._entries = []
         self._index = ({}, {})
+        self._audits = {}
         self._tabs = QTabWidget()
         self._journal_page = self._make_entries_page("journal")
         self._audit_page = self._make_entries_page("audit")
@@ -73,6 +74,7 @@ class DecisionJournalScreen(BaseScreen):
             dj.ensure_backfill(league, _gm(self.game))
             self._entries = dj.entries(league)
             self._index = dj.player_index(league, _gm(self.game))
+            self._audits = {}
         except Exception as e:
             print(f"[decision_journal] load failed: {e}")
             self._entries = []
@@ -106,7 +108,12 @@ class DecisionJournalScreen(BaseScreen):
             lambda _i, k=key: self._fill_entries(k))
         search = QLineEdit()
         search.setPlaceholderText("Search player / club…")
-        search.textChanged.connect(lambda _t, k=key: self._fill_entries(k))
+        # Typing filters once the typing stops.
+        wait = QTimer(self)
+        wait.setSingleShot(True)
+        wait.setInterval(180)
+        wait.timeout.connect(lambda k=key: self._fill_entries(k))
+        search.textChanged.connect(lambda _t, w=wait: w.start())
         for w in (scope, kind):
             ctl.addWidget(w)
         ctl.addWidget(search, 1)
@@ -182,11 +189,22 @@ class DecisionJournalScreen(BaseScreen):
             out.append(e)
         return out
 
+    def _audit(self, entry):
+        """The verdict on one entry, worked out once a refresh."""
+        import decision_journal as dj
+        key = id(entry)
+        if key not in self._audits:
+            self._audits[key] = safe_call(
+                lambda: dj.audit_entry(
+                    entry, _league(self.game), _gm(self.game),
+                    user_team=_user_team_name(self.game),
+                    _index=self._index),
+                {}, context="decision_journal/audit") or {}
+        return self._audits[key]
+
     def _fill_entries(self, key):
         if not hasattr(self, f"_{key}_table"):
             return
-        import decision_journal as dj
-        league = _league(self.game)
         user = _user_team_name(self.game)
         rows = self._filtered(key)
         total = len(rows)
@@ -225,11 +243,7 @@ class DecisionJournalScreen(BaseScreen):
         # The entries are saved with the league: keep grades out of them.
         shown = []
         for r, e in enumerate(rows):
-            audit = safe_call(
-                lambda e=e: dj.audit_entry(e, league, _gm(self.game),
-                                           user_team=user,
-                                           _index=self._index),
-                {}, context="decision_journal/audit_row") or {}
+            audit = self._audit(e)
             grade = audit.get("grade", "—")
             shown.append(grade)
             date = e.get("date") or (f"{e.get('season')} season"
@@ -321,11 +335,7 @@ class DecisionJournalScreen(BaseScreen):
                 "— here is what is already on your desk:",
                 panels=self._on_deck_panels()))
             return
-        import decision_journal as dj
-        league = _league(self.game)
-        user = _user_team_name(self.game)
-        audit = dj.audit_entry(entry, league, _gm(self.game),
-                               user_team=user, _index=self._index)
+        audit = self._audit(entry)
         ctx = entry.get("context") or {}
         lay.addWidget(make_section_header(entry.get("title", ""), "title"))
         meta = " · ".join(x for x in [

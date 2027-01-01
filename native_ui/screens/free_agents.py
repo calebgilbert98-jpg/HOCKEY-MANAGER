@@ -394,8 +394,9 @@ def _compare_rows(game, pids):
     return out
 
 
-def _market_data(game):
-    """Market overview: counts, top available by position, avg asking."""
+def _market_data(game, rows=None):
+    """Market overview: counts, top available by position, avg asking.
+    ``rows``: {player id: _fa_row} already worked out for the list."""
     try:
         pool = _fa_pool(game)
         by_pos, by_type = {}, {"UFA": 0, "RFA": 0}
@@ -403,7 +404,8 @@ def _market_data(game):
         top = []
         for p in pool:
             try:
-                d = _fa_row(game, p)
+                d = (rows or {}).get(str(getattr(p, "id", ""))) \
+                    or _fa_row(game, p)
                 pos = d.get("position") or "?"
                 by_pos[pos] = by_pos.get(pos, 0) + 1
                 ft = d.get("fa_type") or "FA"
@@ -1821,7 +1823,9 @@ class FreeAgentsScreen(BaseScreen):
     # -- market tab -----------------------------------------------------
 
     def _render_market(self):
-        d = _market_data(self.game)
+        d = _market_data(self.game, {
+            str(r.get("id") or ""): r
+            for r in getattr(self, "_fa_rows", None) or []})
         for card, key in ((self._mk_size, "size"), (self._mk_ask, "ask"),
                           (self._mk_pos, "pos"), (self._mk_top, "top")):
             self._card_body(card)

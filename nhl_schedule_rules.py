@@ -51,13 +51,9 @@ MAX_GAMES_PER_TEAM_PER_DAY = 1
 # clubs (16 at 32 teams, 17 at 34 after expansion).
 MAX_GAMES_PER_DAY = 16
 
-# Regular season window (month, day). Games outside this are flagged.
+# Regular season window (month, day). The generator stops at SEASON_END too.
 SEASON_START = (10, 1)
-SEASON_END = (4, 30)
-
-# Home/away balance: half the slate at home is perfect; +/-2 is
-# "fine, don't flag" (band derived from games_per_team at validate).
-HOME_GAME_BAND = (40, 44)
+SEASON_END = (4, 25)
 
 HARD = "hard"
 SOFT = "soft"
@@ -188,7 +184,8 @@ def _validate_inner(games, season_year, violations,
     # --- Hard: daily league load ---
     day_counts = defaultdict(int)
     for g in games:
-        if isinstance(g, dict) and not g.get("preseason"):
+        if isinstance(g, dict) and not g.get("preseason") \
+                and g.get("date") is not None:
             day_counts[g.get("date")] += 1
     for d, n in sorted(day_counts.items()):
         if n > max_games_per_day:
@@ -256,15 +253,16 @@ def enforce_schedule(games, season_year=None, games_per_team=None,
     if not hard:
         return games, []
 
+    load = max_games_per_day or MAX_GAMES_PER_DAY
     unfixable = []
     for v in hard:
         try:
             if v.rule == "consecutive_days":
-                if not _repair_streak(games, v.team, season_year):
+                if not _repair_streak(games, v.team, season_year, load):
                     unfixable.append(v)
             elif v.rule == "doubleheader":
                 if not _repair_doubleheader(games, v.team, v.detail,
-                                            season_year):
+                                            season_year, load):
                     unfixable.append(v)
             else:
                 # game_count / season_window / daily_load have no safe
@@ -273,6 +271,14 @@ def enforce_schedule(games, season_year=None, games_per_team=None,
         except Exception as exc:
             unfixable.append(Violation(v.rule, HARD, v.team,
                                        f"{v.detail} (repair crashed: {exc})"))
+
+    # One repair can break another club's calendar: what is still wrong
+    # with the schedule as it now stands counts too.
+    known = {(v.rule, v.team) for v in unfixable}
+    unfixable += [v for v in validate_schedule(
+                      games, season_year, games_per_team=games_per_team,
+                      max_games_per_day=max_games_per_day)
+                  if v.severity == HARD and (v.rule, v.team) not in known]
 
     for v in unfixable:
         print(f"   🚨 Schedule HARD violation unfixable: {v.rule}: "
@@ -336,8 +342,16 @@ def _is_dark_date(d):
         return False
 
 
-def _try_move_game(games, target, min_date, max_date):
+def _games_on(games, day):
+    return sum(1 for g in games if isinstance(g, dict)
+               and g.get("date") == day and not g.get("preseason"))
+
+
+def _try_move_game(games, target, min_date, max_date,
+                   load=MAX_GAMES_PER_DAY):
     """Move target game to a nearby open date. True if moved."""
+    if target.get("date") is None:
+        return False
     home = _team_name(target["home_team"])
     away = _team_name(target["away_team"])
     others = [g for g in games if g is not target]
@@ -348,7 +362,8 @@ def _try_move_game(games, target, min_date, max_date):
                              target["date"] - timedelta(days=offset)):
                 if new_date < min_date or new_date > max_date:
                     continue
-                if _is_dark_date(new_date):
+                if _is_dark_date(new_date) \
+                        or _games_on(others, new_date) >= load:
                     continue
                 playing = _playing_on(others, new_date)
                 if home in playing or away in playing:
@@ -362,7 +377,7 @@ def _try_move_game(games, target, min_date, max_date):
     return False
 
 
-def _try_swap_game(games, target):
+def _try_swap_game(games, target, min_date, max_date):
     """Swap target's date with another game. True if swapped.
 
     After the swap, target's teams (home/away) sit on other_date and the
@@ -377,7 +392,10 @@ def _try_swap_game(games, target):
         if other is target or not isinstance(other, dict):
             continue
         other_date = other.get("date")
-        if other_date is None:
+        if other_date is None or other.get("preseason") \
+                or other_date == d2 \
+                or not min_date <= other_date <= max_date \
+                or _is_dark_date(other_date):
             continue
         oh = _team_name(other["home_team"])
         oa = _team_name(other["away_team"])
@@ -404,7 +422,8 @@ def _try_swap_game(games, target):
     return False
 
 
-def _repair_streak(games, team_name, season_year):
+def _repair_streak(games, team_name, season_year,
+                   load=MAX_GAMES_PER_DAY):
     """Move the middle game(s) of a 3+ streak. True if all fixed."""
     min_date, max_date = _season_bounds(games, season_year)
     if min_date is None:
@@ -439,18 +458,20 @@ def _repair_streak(games, team_name, season_year):
                 if target is None:
                     ok = False
                     break
-                if _try_move_game(games, target, min_date, max_date) \
-                        or _try_swap_game(games, target):
+                if _try_move_game(games, target, min_date, max_date, load) \
+                        or _try_swap_game(games, target, min_date, max_date):
                     moved_this_pass = True
                     break
                 ok = False
                 break
         if not moved_this_pass:
             break
-    return ok
+    return ok and _max_streak(_team_dates(games).get(team_name, [])) \
+        <= MAX_CONSECUTIVE_GAME_DAYS
 
 
-def _repair_doubleheader(games, team_name, detail, season_year):
+def _repair_doubleheader(games, team_name, detail, season_year,
+                         load=MAX_GAMES_PER_DAY):
     """Move one of the same-day games. True if fixed."""
     min_date, max_date = _season_bounds(games, season_year)
     if min_date is None:
@@ -460,13 +481,12 @@ def _repair_doubleheader(games, team_name, detail, season_year):
         if not isinstance(g, dict) or g.get("preseason"):
             continue
         d = g.get("date")
+        if d is None:
+            continue
         names = {_team_name(g.get("home_team")),
                  _team_name(g.get("away_team"))}
         if team_name in names:
             by_date[d].append(g)
-    for d, glist in by_date.items():
-        if len(glist) > 1:
-            target = glist[1]
-            return _try_move_game(games, target, min_date, max_date) \
-                or _try_swap_game(games, target)
-    return True
+    return all(_try_move_game(games, extra, min_date, max_date, load)
+               or _try_swap_game(games, extra, min_date, max_date)
+               for glist in by_date.values() for extra in glist[1:])

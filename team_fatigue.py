@@ -27,7 +27,7 @@ and bounded by QA F4, well within sim calibration noise.
 """
 
 # ----------------------------------------------------------------------
-# Tuning (flagged for Chris's sign-off -- not yet approved)
+# Tuning
 # ----------------------------------------------------------------------
 #: Per-point slope of the fatigue factor on the stamina blend. Sized from
 #: the event sim on current main: fresh-vs-gassed (90/50 stamina blend)
@@ -58,7 +58,10 @@ def team_fatigue_factor(team):
         roster = getattr(team, "roster", None) or []
         skaters = [p for p in roster
                    if getattr(getattr(p, "primary_position", None),
-                              "name", "") != "GOALIE"]
+                              "name", "") != "GOALIE"
+                   and not getattr(p, "is_injured", False)
+                   and int(getattr(p, "suspension_games_remaining", 0)
+                           or 0) <= 0]
         if not skaters:
             return 1.0
         try:

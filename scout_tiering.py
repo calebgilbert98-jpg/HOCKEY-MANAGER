@@ -17,9 +17,6 @@ belief_overall) -- JPA-scaled shrinkage/bias/noise, seeded-stable per
 player+scout so tiering doesn't flicker.
 """
 
-import hashlib
-import random as _random
-
 # True-tier cutoffs on overall_rating()
 NHL_CUTOFF = 78
 AHL_CUTOFF = 68
@@ -45,38 +42,6 @@ def true_tier(player) -> str:
     if ovr >= AHL_CUTOFF:
         return TIER_AHL
     return TIER_EURO
-
-
-def _scout_jpa(scout) -> int:
-    """Head-scout eye on the 1-20 EHM scale. Mirrors analytics_scouting._scout_jpa."""
-    try:
-        raw = int(getattr(scout, "judging_player_ability", 50) or 50)
-    except (TypeError, ValueError):
-        raw = 50
-    raw = max(1, min(100, raw))
-    return max(1, min(20, int(round(raw / 5.0))))
-
-
-def _noise_half_width(jpa: int) -> int:
-    """How far off a scout's read can be, by quality."""
-    if jpa >= 16:
-        return 2
-    if jpa >= 11:
-        return 5
-    if jpa >= 6:
-        return 8
-    return 12
-
-
-def _deterministic_seed(player, scout) -> int:
-    """Stable seed per player+scout so tiering doesn't flicker between views."""
-    try:
-        pid = str(getattr(player, "id", getattr(player, "full_name", "p")))
-        sid = str(getattr(scout, "id", getattr(scout, "full_name", "s")))
-        h = hashlib.md5(f"{pid}|{sid}".encode("utf-8")).hexdigest()
-        return int(h[:8], 16)
-    except Exception:
-        return 0
 
 
 def perceived_overall(player, scout) -> int:

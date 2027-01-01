@@ -76,6 +76,7 @@ def _series_to_web(s):
         "team2_wins": t2_wins,
         "score": f"{t1_wins}-{t2_wins}",
         "complete": complete,
+        "to_win": safe_call(lambda: int(s.series_format) // 2 + 1, 4, context="playoffs/_series_to_web"),
         "winner": winner_name,
         "leader": winner_name or (_abbr(t1) if t1_wins > t2_wins
                                  else _abbr(t2) if t2_wins > t1_wins else None),
@@ -121,6 +122,28 @@ def _bracket_payload(game):
     }
 
 
+def _projected_bracket(ps, league):
+    """Round 1 as the standings have it today, or None. The clubs keep
+    the seed they had: the builder writes one on each of them."""
+    teams = list(getattr(league, "teams", None) or [])
+    seeds = [getattr(t, "standings_position", None) for t in teams]
+    try:
+        proj = ps.PlayoffBracket(league)
+        proj.build_projection()
+        proj.is_projection = True
+        proj.seeds = {getattr(t, "team_name", ""):
+                      getattr(t, "standings_position", "") for t in teams}
+        return proj
+    except Exception:
+        return None
+    finally:
+        for t, seed in zip(teams, seeds):
+            try:
+                t.standings_position = seed
+            except Exception:
+                pass
+
+
 def _projection_payload(game):
     """Standings-based projection bracket (built on a copy, never the real one)."""
     try:
@@ -133,10 +156,8 @@ def _projection_payload(game):
         league = safe_call(lambda: getattr(game, "league", None), context="playoffs/_projection_payload")
     if league is None:
         return {"available": False, "rounds": []}
-    try:
-        proj = ps.PlayoffBracket(league)
-        proj.build_projection()
-    except Exception:
+    proj = _projected_bracket(ps, league)
+    if proj is None:
         return {"available": False, "rounds": []}
     sm = safe_call(lambda: dict(getattr(proj, "playoff_series", None) or {}), {}, context="playoffs/_projection_payload")
     rounds = []
@@ -176,31 +197,24 @@ def _series_detail(game, series_id):
     projected = False
     if found is None:
         # Maybe it's a projection series id.
-        proj = _projection_payload(game)
-        if proj["available"]:
-            # Look up the projection bracket again for the raw series.
-            bracket = _bracket(game)
-            try:
-                ps2 = importlib.import_module("playoff_system")
-                _gm = _resolve_gm(game)
-                _league = safe_call(lambda: getattr(_gm, "league", None), context="playoffs/_series_detail") or safe_call(lambda: getattr(game, "league", None), context="playoffs/_series_detail")
-                if _league is None:
-                    raise ValueError("no league")
-                pbr = ps2.PlayoffBracket(_league)
-                pbr.build_projection()
-                pbr.is_projection = True
-                sm = safe_call(lambda: dict(getattr(pbr, "playoff_series", None)
-                                        or {}), {}, context="playoffs/_series_detail") or {}
-                for series_list in sm.values():
-                    for s in safe_call(lambda: list(series_list or []), [], context="playoffs/_series_detail") or []:
-                        if safe_call(lambda: str(getattr(s, "series_id", "")
-                                             or ""), context="playoffs/_series_detail") == series_id:
-                            found = (s, pbr)
-                            break
-                    if found:
+        try:
+            _gm = _resolve_gm(game)
+            _league = safe_call(lambda: getattr(_gm, "league", None), context="playoffs/_series_detail") or safe_call(lambda: getattr(game, "league", None), context="playoffs/_series_detail")
+            if _league is None:
+                raise ValueError("no league")
+            pbr = _projected_bracket(ps, _league)
+            sm = safe_call(lambda: dict(getattr(pbr, "playoff_series", None)
+                                    or {}), {}, context="playoffs/_series_detail") or {}
+            for series_list in sm.values():
+                for s in safe_call(lambda: list(series_list or []), [], context="playoffs/_series_detail") or []:
+                    if safe_call(lambda: str(getattr(s, "series_id", "")
+                                         or ""), context="playoffs/_series_detail") == series_id:
+                        found = (s, pbr)
                         break
-            except Exception:
-                pass
+                if found:
+                    break
+        except Exception:
+            pass
     if found is None:
         return {"found": False}
     series, bracket = found
@@ -213,7 +227,9 @@ def _series_detail(game, series_id):
 
         def _team_card(t):
             nm = safe_call(lambda: getattr(t, "team_name", "") or "", "", context="playoffs/_team_card")
-            pos = safe_call(lambda: getattr(t, "standings_position", ""), "", context="playoffs/_team_card")
+            pos = (getattr(bracket, "seeds", None) or {}).get(nm)
+            if pos is None:
+                pos = safe_call(lambda: getattr(t, "standings_position", ""), "", context="playoffs/_team_card")
             return {
                 "name": nm, "abbr": _abbr(t), "seed": pos,
                 "record": {
@@ -972,10 +988,12 @@ class PlayoffsScreen(BaseScreen):
 
         cl.addLayout(self._series_row(
             s["team1"], s["team1_name"], s["team1_wins"],
-            winner=t1w, leads=lead1, dim=s["complete"] and not t1w))
+            winner=t1w, leads=lead1, dim=s["complete"] and not t1w,
+            to_win=s.get("to_win", 4)))
         cl.addLayout(self._series_row(
             s["team2"], s["team2_name"], s["team2_wins"],
-            winner=t2w, leads=lead2, dim=s["complete"] and not t2w))
+            winner=t2w, leads=lead2, dim=s["complete"] and not t2w,
+            to_win=s.get("to_win", 4)))
         if s["complete"] and s["winner"]:
             note = QLabel(f"🏆 {s['winner']} wins {s['score']}")
             style_text(note, "gold", 12, 700)
@@ -997,7 +1015,7 @@ class PlayoffsScreen(BaseScreen):
 
     @staticmethod
     def _series_row(abbr, full_name, wins, winner=False, leads=False,
-                    dim=False):
+                    dim=False, to_win=4):
         row = QHBoxLayout()
         row.setSpacing(8)
         name = QLabel(f"{abbr}  {full_name}" if full_name else abbr)
@@ -1012,7 +1030,7 @@ class PlayoffsScreen(BaseScreen):
             "color: %s; font-size: 12px; font-weight: 700;" %
             (TOKENS["gold"] if winner else TOKENS["good"]))
         row.addWidget(badge)
-        pips = QLabel("●" * int(wins or 0) + "○" * max(0, 4 - int(wins or 0)))
+        pips = QLabel("●" * int(wins or 0) + "○" * max(0, to_win - int(wins or 0)))
         style_text(pips, "gold" if winner else "muted2", 11, 700)
         row.addWidget(pips)
         w = QLabel(str(wins))

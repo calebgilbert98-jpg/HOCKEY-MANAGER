@@ -140,6 +140,8 @@ def _parse_lock(lock_path):
         line = raw.split("#", 1)[0].strip()
         if not line:
             continue
+        # `name==1.2 ; sys_platform == "win32"`: an exact pin for one system.
+        line = re.sub(r"""\s*;\s*sys_platform == ["']win32["']$""", "", line)
         m = _PIN_RE.match(line)
         assert m, (
             f"{lock_path.name}:{lineno}: not an exact pin: {raw!r} "
@@ -956,6 +958,38 @@ def verify_lockfile(repo_root=None):
 
 def test_lockfile_is_current():
     verify_lockfile()
+
+
+def _runs_where(marker):
+    """False for a dependency that only another system or an extra needs."""
+    return "extra ==" not in marker and not re.search(
+        r"darwin|python_version\s*<|python_full_version\s*<", marker)
+
+
+def test_lock_names_what_the_packages_bring_with_them():
+    from importlib import metadata
+    locked = {re.sub(r"[-_.]+", "-", n): v
+              for n, v in _parse_lock(LOCK).items()}
+    missing, refused, read = [], [], 0
+    for name, version in locked.items():
+        try:
+            wants = metadata.requires(name) or []
+        except metadata.PackageNotFoundError:
+            continue            # a Windows-only one, or not installed here
+        read += 1
+        for want in wants:
+            want, _, marker = want.partition(";")
+            if not _runs_where(marker):
+                continue
+            m = re.match(r"([A-Za-z0-9_.\-]+)(?:\[[^\]]*\])?\s*(.*)",
+                         want.strip())
+            dep = re.sub(r"[-_.]+", "-", m.group(1)).lower()
+            if dep not in locked:
+                missing.append(f"{name} needs {dep}")
+            elif not _satisfies(locked[dep],
+                                m.group(2).strip("() ").replace(", ", ",")):
+                refused.append(f"{name} refuses {dep} {locked[dep]}")
+    assert read and not missing and not refused, (missing, refused)
 
 
 if __name__ == "__main__":

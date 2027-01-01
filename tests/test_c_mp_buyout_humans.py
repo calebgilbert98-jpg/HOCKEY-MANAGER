@@ -57,9 +57,9 @@ def run(league, app):
         bought.append((team.team_name, player.id))
         return 1, 1, 1, []
 
-    rows = lambda team: [(p, p.contract, 70, p.contract.salary)
+    rows = lambda team, today=None: [(p, p.contract, 70, p.contract.salary)
                          for p in team.roster]
-    card = lambda p, c, ovr, hit: {"player_id": p.id, "name": p.full_name,
+    card = lambda p, c, ovr, hit, today=None: {"player_id": p.id, "name": p.full_name,
                                    "age": p.age, "overall": ovr,
                                    "cap_hit": hit, "years_left": 3,
                                    "buyout_cost": 1, "annual_dead": 1,
@@ -73,7 +73,7 @@ def run(league, app):
             mock.patch.object(bw, "_record_ledger", lambda *a, **k: None), \
             mock.patch.object(bw, "MIN_Y1_SAVINGS", 0), \
             mock.patch.object(buyout_math, "buyout_schedule",
-                              lambda p: (1, 1, 1, [(0, 0, 3_000_000)])):
+                              lambda p, today=None: (1, 1, 1, [(0, 0, 3_000_000)])):
         summary = bw.process_buyout_window(
             league, app=app, rng=NS(random=lambda: 0.0))
     return bought, summary

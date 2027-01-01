@@ -129,7 +129,7 @@ def bank_accolade(player: Any, award_key: str, year_label: str) -> bool:
             except Exception:
                 return False
         for e in acc:
-            if isinstance(e, dict) and e.get("award") == key \
+            if isinstance(e, dict) and _canon_key(e.get("award")) == key \
                     and str(e.get("year")) == year:
                 return False  # already banked -- never duplicate
         acc.append({"award": key, "year": year})
@@ -178,7 +178,8 @@ def has_accolade(player: Any, award_key: str, year_label: str) -> bool:
     try:
         key = _canon_key(award_key)
         year = str(year_label or "")
-        return any(isinstance(e, dict) and e.get("award") == key
+        return any(isinstance(e, dict)
+                   and _canon_key(e.get("award")) == key
                    and str(e.get("year")) == year
                    for e in getattr(player, "career_accolades", None) or [])
     except Exception:
@@ -211,11 +212,12 @@ def season_label(season_year: int) -> str:
 # with the regular-season awards, and again after the Cup with
 # ['conn_smythe'] -- one bump per season total, whichever lands first.
 MAJOR_AWARD_KEYS = frozenset({
-    "calder", "conn_smythe", "norris", "rocket",
+    "hart", "calder", "conn_smythe", "norris", "rocket",
     "art_ross", "vezina", "ted_lindsay",
 })
 
 MAJOR_AWARD_NAMES = {
+    "hart": "Hart Trophy",
     "calder": "Calder Trophy",
     "conn_smythe": "Conn Smythe Trophy",
     "norris": "Norris Trophy",

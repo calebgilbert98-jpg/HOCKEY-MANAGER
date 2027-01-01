@@ -3708,6 +3708,7 @@ def remember_coach(coach: Any, team: Any = None, reason: str = "fired",
         "bonds": bonds,
         "grudges": grudges,
         "past_clubs": past,
+        "club": tname,
         "reason": reason,
         "date": date_str,
     }
@@ -3778,6 +3779,9 @@ def fire_coach(team: Any, reason: str = "fired",
                 _rf(_rivs, coach, team)
         except Exception:
             pass
+    import fan_sentiment
+    fan_sentiment.nudge_for_coaching_change(
+        team, was_fired=True, current_date=date_str or None)
     entry = remember_coach(coach, team, reason=reason, date_str=date_str)
     cname = entry["name"]
     roster = _roster(team)

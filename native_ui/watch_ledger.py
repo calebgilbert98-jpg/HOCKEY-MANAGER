@@ -193,7 +193,7 @@ def stat_line(st):
     }
 
 
-def reconcile(ledger, game_stats, id_meta):
+def reconcile(ledger, game_stats, id_meta, went_to_shootout=False):
     """Ledger vs engine game_stats identities; returns [mismatch str].
 
     ``id_meta`` maps str(pid) -> {"team": 0 home / 1 away,
@@ -216,7 +216,10 @@ def reconcile(ledger, game_stats, id_meta):
     for pid, st in (game_stats or {}).items():
         if not isinstance(st, dict):
             continue
-        meta = (id_meta or {}).get(str(pid), {})
+        meta = (id_meta or {}).get(str(pid))
+        if meta is None:
+            problems.append("unknown player id %s" % pid)
+            continue
         side = "home" if meta.get("team", 0) == 0 else "away"
         line = stat_line(st)
         if meta.get("goalie"):
@@ -244,8 +247,10 @@ def reconcile(ledger, game_stats, id_meta):
                 % (side, goals[side], ledger.goals_by_side[side]))
         # Goals credited vs score: shootout winner gets +1 score
         # with no credited goal.
-        if not (goals[side] == ledger.score[side]
-                or goals[side] == ledger.score[side] - 1):
+        # Only in a shootout, and only for its winner.
+        won_so = went_to_shootout \
+            and ledger.score[side] > ledger.score[_other(side)]
+        if goals[side] != ledger.score[side] - (1 if won_so else 0):
             problems.append(
                 "%s goals credited=%d score=%d"
                 % (side, goals[side], ledger.score[side]))

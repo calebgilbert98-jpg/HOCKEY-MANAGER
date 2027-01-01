@@ -338,7 +338,9 @@ def record_trade_outcome(league, team, counterparty, ratio_received,
         key = str(getattr(team, "team_name", team))
         ledger = tb.GrudgeLedger.from_dict(state["grudges"].get(key)) \
             if state["grudges"].get(key) else tb.GrudgeLedger()
-        ledger.record_trade(counterparty, ratio_received,
+        # By name: str(team) is "Team(Boston Bruins)", which nobody asks for.
+        ledger.record_trade(getattr(counterparty, "team_name", counterparty),
+                            ratio_received,
                             season=season or _season_year(league))
         state["grudges"][key] = ledger.to_dict()
         if fleecing_severity:

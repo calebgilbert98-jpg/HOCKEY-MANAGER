@@ -3,7 +3,7 @@
 
 Eastside-style club economics for every top-flight club, user and AI:
 
-  Revenue   gate receipts (attendance x ticket price, 8% to the league
+  Revenue   gate receipts (attendance x ticket price, 12% to the league
             revenue-sharing pool), concessions/merch net margin per fan,
             a multi-year sponsorship contract, local media (market
             scaled), central media (equal shares, cap-linked), merch.
@@ -41,7 +41,7 @@ from __future__ import annotations
 
 import hashlib
 from datetime import date
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 VERSION = 1
 _POOL_SHARE = 0.12          # gate share into revenue sharing
@@ -189,6 +189,19 @@ def _star_draw(team: Any) -> float:
         return min(0.03, 0.01 * n)
     except Exception:
         return 0.0
+
+
+HOME_GAMES = 41
+
+
+def preview_home_game(team: Any, fin: Dict[str, Any], price: float,
+                      conc_idx: float) -> Tuple[float, int, int, int]:
+    """What a regular home game would bring at these prices: (fill, fans,
+    gate after the players' pool, concessions)."""
+    fill = expected_fill(team, price=price)
+    fans = int(int(fin.get("capacity") or 0) * fill)
+    return (fill, fans, int(fans * price * (1.0 - _POOL_SHARE)),
+            int(fans * _CONC_BASE_SPEND * (conc_idx ** 0.65) * _CONC_MARGIN))
 
 
 def expected_fill(team: Any, opp: Any = None, *, when: Any = None,
@@ -581,14 +594,8 @@ def record_home_gate(home: Any, away: Any, when: Any = None, *,
 
 
 def _payroll_cash(team: Any) -> int:
-    total = 0
-    for pool in ("roster", "ahl_roster"):
-        for p in (getattr(team, pool, None) or []):
-            try:
-                total += int(getattr(p, "salary", 0) or 0)
-            except Exception:
-                pass
-    return total + int(getattr(team, "bonus_spent", 0) or 0)
+    return int(team.organizational_cash()) \
+        if hasattr(team, "organizational_cash") else 0
 
 
 def monthly_tick(league: Any, when: Any) -> int:
@@ -613,6 +620,14 @@ def monthly_tick(league: Any, when: Any) -> int:
     pool_total = sum(int(f.get("pool_contrib_mtd") or 0) for _, f in fins
                      if f is not None)
     share = pool_total // max(1, len(fins)) if pool_total else 0
+    # Paid out once: a club already accrued this month would otherwise
+    # have its share counted again when the others catch up.
+    for _, f in fins:
+        if f is not None:
+            f["pool_contrib_mtd"] = 0
+            if all(f is not d for _t, d in due):
+                f["ledger"]["revenue"]["revenue_sharing"] += share
+                f["cash"] = int(f.get("cash") or 0) + share
     for team, fin in due:
         led = fin["ledger"]
         m = float(fin.get("market") or 0.95)
@@ -648,7 +663,6 @@ def monthly_tick(league: Any, when: Any) -> int:
             led["expenses"][k] += int(v)
         fin["cash"] = int(fin.get("cash") or 0) + sum(rev.values()) \
             - sum(exp.values())
-        fin["pool_contrib_mtd"] = 0
         fin["months_accrued"] = (fin.get("months_accrued") or []) + [stamp]
         # Board watches the cash: overdrawn months cost confidence.
         try:

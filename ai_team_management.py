@@ -628,7 +628,8 @@ class AITeamManager:
                         this season; returns savings or 0."""
                         try:
                             from buyout_math import buyout_schedule
-                            _tot, _annual, _yrs, _rows = buyout_schedule(p)
+                            _tot, _annual, _yrs, _rows = buyout_schedule(
+                                    p, current_date)
                             if not _rows:
                                 return 0
                             savings = charge_now - int(_annual)
@@ -636,11 +637,14 @@ class AITeamManager:
                                 return 0
                             import buyout_window as _bw
                             league = getattr(self, "_league_ref", None)
-                            _sy = int(getattr(league, "season_year", 0)
-                                      or getattr(team, "_cap_season_year", 0)
-                                      or 2026)
+                            from buyout_math import first_season
+                            _sy = first_season(
+                                getattr(league, "season_year", 0)
+                                or getattr(team, "_cap_season_year", 0)
+                                or 2026, current_date)
                             _bt, _ba, _by, _brows = _bw.execute_buyout(
-                                league, team, p, season_year=_sy)
+                                league, team, p, season_year=_sy,
+                                today=current_date)
                             if not _brows:
                                 return 0  # refused (NMC/non-owner)
                             for _lst in (getattr(team, "roster", None),
@@ -740,7 +744,8 @@ class AITeamManager:
                                 continue
                             try:
                                 from buyout_math import buyout_schedule
-                                _t, _ann, _y, _rows = buyout_schedule(p)
+                                _t, _ann, _y, _rows = buyout_schedule(
+                                    p, current_date)
                                 sav = chg - int(_ann) if _rows else 0
                             except Exception:
                                 sav = 0
@@ -784,7 +789,8 @@ class AITeamManager:
                                 continue
                             try:
                                 from buyout_math import buyout_schedule
-                                _t, _ann, _y, _rows = buyout_schedule(p)
+                                _t, _ann, _y, _rows = buyout_schedule(
+                                    p, current_date)
                                 sav = chg - int(_ann) if _rows else 0
                             except Exception:
                                 sav = 0

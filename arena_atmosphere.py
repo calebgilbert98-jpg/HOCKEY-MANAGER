@@ -22,7 +22,8 @@ Integration points:
   - pregame_crowd(...)        -> called once per game, pre-sim.
   - live_crowd_update(state, ...) -> called on goals in both sims.
   - crowd_effects(...)        -> (home_mult, away_mult) finishing multipliers,
-                                 both in [0.97, 1.03]. Feed through the
+                                 home in [0.97, 1.05], away in
+                                 [0.96, 1.03]. Feed through the
                                  existing team_boost channel in the quick sim,
                                  and as ctx fields in the deep sim.
 Everything is defensive: missing teams/ledger/rosters degrade to a quiet
@@ -289,7 +290,8 @@ def crowd_effects(energy: float, mood: float,
     away_mult: hostile barns rattle YOUNG visitors; veterans shrug.
         1 - 0.02 * hostile * youth, where hostile = energy * max(0,mood) / 1e4
         and youth = 1 for avg age <= 26, 0 for >= 28.5, linear between.
-    Both clamped to [0.97, 1.03] -- the crowd is a factor, never the game.
+    On top of a base edge of 1.020 / 0.985. Clamped to [0.97, 1.05] home
+    and [0.96, 1.03] away -- the crowd is a factor, never the game.
     """
     try:
         e = max(0.0, min(100.0, float(energy))) / 100.0

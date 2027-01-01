@@ -652,17 +652,6 @@ class SaveLoadView(ctk.CTkFrame):
 
         # Check if file already exists and handle backup
         if os.path.exists(filepath):
-            if self.backup_var.get():
-                backup_name = f"{save_name}.backup"
-                backup_path = os.path.join(os.path.dirname(filepath), backup_name)
-                try:
-                    import shutil
-                    shutil.copy2(filepath, backup_path)
-                    print(f"Backup created: {backup_path}")
-                except Exception as e:
-                    print(f"Failed to create backup: {e}")
-
-            result = None
             self._ask_confirm(f"Save file '{save_name}' already exists. Overwrite?",
                               lambda: self._do_advanced_save(save_name, filepath, category))
             return
@@ -671,6 +660,15 @@ class SaveLoadView(ctk.CTkFrame):
 
     def _do_advanced_save(self, save_name, filepath, category):
         """Perform the advanced save (after overwrite confirmation)."""
+        if os.path.exists(filepath) and self.backup_var.get():
+            backup_name = f"{save_name}.backup"
+            backup_path = os.path.join(os.path.dirname(filepath), backup_name)
+            try:
+                import shutil
+                shutil.copy2(filepath, backup_path)
+                print(f"Backup created: {backup_path}")
+            except Exception as e:
+                print(f"Failed to create backup: {e}")
         # Prepare enhanced save data
         enhanced_data = {
             'description': self.description_text.get('1.0', 'end-1c').strip(),
@@ -753,7 +751,14 @@ class SaveLoadView(ctk.CTkFrame):
         filepath = os.path.join(self.save_manager.save_directory, "QuickSaves", slot_name)
 
         if os.path.exists(filepath):
-            self.save_manager.load_game(filepath)
+            def _load():
+                if not self.save_manager.load_game(filepath):
+                    self._show_banner(
+                        f"Quick Save Slot {slot_number} could not be loaded",
+                        "error")
+            self._ask_confirm(
+                f"Load Quick Save Slot {slot_number}? Anything since your "
+                "last save will be lost.", _load)
         else:
             self._show_banner(f"Quick Save Slot {slot_number} is empty", "error")
 

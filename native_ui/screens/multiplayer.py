@@ -635,7 +635,8 @@ class MultiplayerScreen(BaseScreen):
         self._pair_copy_btn.setVisible(bool(code))
         self._pair_host.setVisible(True)
 
-    def _start_host(self, game, cfg, label, bundle=None, secret=None):
+    def _start_host(self, game, cfg, label, bundle=None, secret=None,
+                    lineage=""):
         """Start serving this league. ``bundle`` and ``secret`` come from
         the host who left, when taking over from them. None when it could
         not start (the person has been told)."""
@@ -666,7 +667,8 @@ class MultiplayerScreen(BaseScreen):
                       join_secret=secret)
         try:
             if bundle or secret:
-                host = MultiplayerHost.from_handoff(bundle, mine, **wiring)
+                host = MultiplayerHost.from_handoff(
+                    bundle, mine, known_lineage=lineage, **wiring)
             else:
                 host = MultiplayerHost(**wiring)
             host.host_team_id = mine
@@ -1219,7 +1221,8 @@ class MultiplayerScreen(BaseScreen):
         self._teardown_session()
         host = self._start_host(game, cfg, "promoted-host",
                                 bundle=takeover.get("bundle"),
-                                secret=takeover.get("secret"))
+                                secret=takeover.get("secret"),
+                                lineage=takeover.get("lineage") or "")
         if host is None:
             return
         self._install_notify_hook()
@@ -1303,7 +1306,8 @@ class MultiplayerScreen(BaseScreen):
             self._log_msg("Every club held by a GM has its GM connected.")
             return
         from PySide6.QtWidgets import QInputDialog
-        name, ok = QInputDialog.getItem(
+        from native_ui.dialogs import modal as _input
+        name, ok = _input.get_item(
             self, "Release club",
             "The AI will run this club and its GM loses the seat:",
             names, 0, False)

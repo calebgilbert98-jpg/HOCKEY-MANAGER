@@ -1242,6 +1242,16 @@ def _finish_sim_impl(game, sim, home_team, away_team, hs, aws, period,
             sim._watched_result_recorded = True
         except Exception:
             pass
+        if gm is not None and hasattr(sim, "_analytics_logs"):
+            try:
+                from shot_charts import ShotChartStore, chart_of
+                chart = chart_of(sim, str(today)[:10])
+                if chart:
+                    if getattr(gm, "shot_chart_store", None) is None:
+                        gm.shot_chart_store = ShotChartStore()
+                    gm.shot_chart_store.add(chart)
+            except Exception as e:
+                print(f"[watch] shot chart not stored: {e!r}")
         try:
             _credit = getattr(gm, "_credit_nhl_games_played", None)
             if callable(_credit):
@@ -3119,7 +3129,9 @@ class WatchScreen(BaseScreen):
             _gs = _normalize_gs(safe_call(
                 lambda: getattr(_sim, "game_stats", None), {},
                 context="watch/finish:game_stats") or {})
-            _problems = _ledger_reconcile(self._ledger, _gs, _meta) \
+            _problems = _ledger_reconcile(
+                self._ledger, _gs, _meta, went_to_shootout=bool(
+                    getattr(_sim, "went_to_shootout", False))) \
                 if _gs else []
             if _problems:
                 from native_ui.degraded import report_degraded

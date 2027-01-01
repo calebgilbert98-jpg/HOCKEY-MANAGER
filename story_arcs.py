@@ -261,9 +261,9 @@ def _injury_resolved(p) -> bool:
         return False
 
 
-def _carousel_fired_date(coach_name: str,
+def _carousel_fired_date(coach_name: str, team_name: str,
                          opened: Optional[date]) -> Optional[date]:
-    """The engine's own firing record for this coach on/after the arc's
+    """The club's own firing record for this coach on/after the arc's
     opened date, or None.
 
     Source: dressing_room.COACH_CAROUSEL, written by fire_coach() with
@@ -285,6 +285,11 @@ def _carousel_fired_date(coach_name: str,
                 if not isinstance(e, dict):
                     continue
                 if str(e.get("name") or "") != coach_name:
+                    continue
+                # Two men can share a name; the club tells them apart.
+                clubs = [e["club"]] if e.get("club") \
+                    else e.get("past_clubs")
+                if clubs and team_name not in clubs:
                     continue
                 if str(e.get("reason") or "") != "fired":
                     continue
@@ -408,7 +413,7 @@ def _detect_hot_seat(app, arc, game_date):
         # The arc's own timeline is unreadable: no firing record can be
         # proved to postdate the story. Fail closed.
         return None
-    fired_on = _carousel_fired_date(coach, opened)
+    fired_on = _carousel_fired_date(coach, team, opened)
     if fired_on is not None:
         return ("resolve", "fired", {
             "coach_name": coach, "team_name": team,

@@ -28,7 +28,7 @@ def test_docs_match_source_zip_no_exe():
         assert "Puck Dynasty.bat" in text, name
         assert "Python 3.11+" in text, name
     quick = _read("QUICKSTART.md")
-    for dep in ("PySide6", "Pillow", "Flask", "customtkinter"):
+    for dep in ("PySide6", "Pillow", "customtkinter"):
         assert dep in quick, dep
 
 

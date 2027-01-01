@@ -110,8 +110,8 @@ class SystemsConditionScreen(BaseScreen):
             gl.addWidget(gl_lbl)
         content.addWidget(gcard)
 
-        # --- Skater condition table ---
-        content.addWidget(section_title("Skater condition"))
+        # --- Condition table ---
+        content.addWidget(section_title("Player condition"))
         content.addWidget(explainer_label(
             "Condition = season wear (0-100). Energy = current in-game "
             "pool. Injury risk = engine multiplier right now "

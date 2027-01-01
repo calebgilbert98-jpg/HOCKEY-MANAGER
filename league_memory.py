@@ -25,7 +25,8 @@ events that actually create bad blood between two teams --
 
 Memory decays: intensity and bad blood shrink every season, event
 salience fades for story ranking, and revenge windows close. The event
-log itself is permanent -- old grudges stop *burning* long before they
+log keeps the newest and heaviest events (``MAX_EVENTS``; playoff series
+are the last to go) -- old grudges stop *burning* long before they
 stop being *mentioned*.
 
 Design rules (matching the rest of the codebase):
@@ -362,15 +363,16 @@ class LeagueMemory:
         if len(self._events) > MAX_EVENTS:
             protected = {f["event_id"] for f in self._revenge
                          if f.get("status") == "active"}
-            excess = len(self._events) - MAX_EVENTS
-            kept = []
-            for old in self._events:
-                if excess > 0 and old["id"] not in protected \
-                        and old["id"] != event["id"]:
-                    excess -= 1
-                    continue
-                kept.append(old)
-            self._events = kept
+            # The lightest go first, the oldest of them before the newer;
+            # a playoff series goes only when nothing else is left.
+            spare = sorted((e for e in self._events
+                            if e["id"] not in protected
+                            and e["id"] != event["id"]),
+                           key=lambda e: (e["kind"] == "playoff_series",
+                                          e["weight"], e["id"]))
+            drop = {e["id"]
+                    for e in spare[:len(self._events) - MAX_EVENTS]}
+            self._events = [e for e in self._events if e["id"] not in drop]
         return dict(event)
 
     # -- recording events ----------------------------------------------------
@@ -391,7 +393,7 @@ class LeagueMemory:
             if len(parts) == 2 and all(p.strip().isdigit() for p in parts):
                 loser_wins = int(parts[1])
                 games_played = games_played or int(parts[0]) + loser_wins
-        if not score_text and games_played:
+        if not score_text and 4 <= games_played <= 7:
             score_text = f"4-{games_played - 4}"
             loser_wins = games_played - 4
         season_i = _season_of(season, date, self.current_season)
@@ -853,14 +855,15 @@ class LeagueMemory:
                     "text": "",
                 })
                 hooks[-1]["text"] = hooks[-1]["media_line"]
-        surfaced = hooks[:limit]
-        if surfaced:
-            self._surfaced_count += len(surfaced)
-            for hook in surfaced:
-                kind = str(hook.get("kind", "generic"))
-                self._surfaced_by_kind[kind] = \
-                    self._surfaced_by_kind.get(kind, 0) + 1
-        return surfaced
+        return hooks[:limit]
+
+    def mark_surfaced(self, hooks: List[Dict[str, Any]]) -> None:
+        """Count hooks that were put in front of the player."""
+        self._surfaced_count += len(hooks)
+        for hook in hooks:
+            kind = str(hook.get("kind", "generic"))
+            self._surfaced_by_kind[kind] = \
+                self._surfaced_by_kind.get(kind, 0) + 1
 
     def surfacing_report(self) -> Dict[str, Any]:
         """{events_recorded, hooks_surfaced, surfaced_by_kind} --
@@ -894,12 +897,14 @@ class LeagueMemory:
     def callback_lines(self, team_a: Any, team_b: Any,
                        audience: str = "media", season: Any = None,
                        limit: int = 3) -> List[str]:
-        """Just the lines, for a headline/ticker/fan-feed surface."""
+        """Just the lines, for a headline/ticker/fan-feed surface. These
+        are counted as shown; the hook queries above are not."""
         key = "fan_line" if str(audience).casefold() == "fan" \
             else "media_line"
-        return [h[key] for h in
-                self.story_hooks_for_matchup(team_a, team_b,
-                                             season=season, limit=limit)]
+        hooks = self.story_hooks_for_matchup(team_a, team_b,
+                                             season=season, limit=limit)
+        self.mark_surfaced(hooks)
+        return [h[key] for h in hooks]
 
     # -- persistence -----------------------------------------------------------
     def to_dict(self) -> Dict[str, Any]:
@@ -971,6 +976,10 @@ class LeagueMemory:
                 }
                 memory._events.append(event)
                 memory._seq = max(memory._seq, event["id"])
+        if not memory.current_season:
+            # A save from before the season was stored: the newest event's.
+            memory.current_season = max(
+                (e["season"] for e in memory._events), default=0)
         rivalries = data.get("rivalries")
         if isinstance(rivalries, list):
             for raw in rivalries:

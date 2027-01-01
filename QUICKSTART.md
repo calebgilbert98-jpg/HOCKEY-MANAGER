@@ -27,7 +27,7 @@ no `.exe` or installer inside it**, so don't hunt for one. To run it:
    "Add python.exe to PATH").
 2. Unzip, then double-click `Puck Dynasty.bat`.
    First run installs everything in `requirements-lock.txt`
-   (PySide6, Pillow, Flask and customtkinter), so the first
+   (PySide6, Pillow and customtkinter), so the first
    launch downloads more and takes longer than later ones.
    Manual equivalent: `pip install -r requirements-lock.txt` then
    `python puck_dynasty_native.py`.

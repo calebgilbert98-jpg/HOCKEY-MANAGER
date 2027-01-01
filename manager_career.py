@@ -823,8 +823,10 @@ _EUROPE_COUNTRIES = {
 def _market_city(team_name: str) -> str:
     try:
         name = str(team_name or "")
-        if name in _TEAM_CITIES:
-            return _TEAM_CITIES[name]
+        from nhl_teams import for_club
+        city = for_club(_TEAM_CITIES, name)
+        if city:
+            return city
         parts = name.rsplit(" ", 1)
         return parts[0] if len(parts) == 2 else name
     except Exception:
@@ -924,7 +926,8 @@ def market_happiness_delta(player, team) -> Tuple[int, str]:
         intensity = adversarial = loyalty = patience = None
         try:
             from media_engine import MARKET_PROFILES
-            prof = MARKET_PROFILES.get(team_name)
+            from nhl_teams import for_club
+            prof = for_club(MARKET_PROFILES, team_name)
             if prof:
                 intensity, adversarial, loyalty, patience = prof
         except Exception:

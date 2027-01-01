@@ -23,6 +23,7 @@ from player_archetypes import (
     ARCHETYPE_FIT, ARCHETYPE_TO_ROLE_NAME, attribute_value as _arch_attr,
 )
 from player_traits import get_sim_bonus as _trait_bonus
+import physicality as _physicality
 # Lane7 perf: position_training is stdlib-only (math/re), so import
 # once at module load instead of a from-import per sim event
 # (_familiarity_factor/_lineup_player run ~100k-400k times per
@@ -1089,7 +1090,9 @@ class GameSim:
             from arena_atmosphere import crowd_effects as _ce, roster_avg_age as _raa
             _hm, _am = _ce(self._crowd_energy, self._crowd_mood,
                            away_avg_age=_raa(self.away_team))
-            self._crowd_home_mult = _hm
+            # The slow climate under tonight's weather, as quick sim has it.
+            from fan_narratives import fanbase_crowd_layer as _fcl
+            self._crowd_home_mult = _fcl(_hm, self.home_team)
             self._crowd_away_mult = _am
         except Exception:
             pass
@@ -1104,6 +1107,14 @@ class GameSim:
         self._opening_brawl = None     # team_name if a premeditated opening-draw
                                        # brawl is scripted (see _evaluate_punishment_orders)
         self._retaliation_mod = 1.0
+        # --- Physicality (physicality.py owns the rules) ---
+        self._fight_spark = {}         # team_name -> {"until", "mult"}
+        self._dirty_watch = {}         # victim club -> statement-goal watch
+        self._fight_log = []           # tonight's fights: who, winner, when
+        self._receipts = []            # debts for hits that hurt somebody
+        self._stevens = {}             # grudges by hitter id
+        self._last_missed_dirty = None
+        _physicality.init_crew(self)
         # --- Impact-tier engine (additive; inert when unused) ---
         # Coach instructions keyed by team name (e.g. "play_harder").
         # Derived automatically from coach makeup + game state when unset;
@@ -3220,6 +3231,7 @@ class GameSim:
             self._sync_final_team_stats()
         except Exception:
             pass
+        _physicality.settle_receipts(self)  # unpaid debts carry over
         self._emit_telemetry()
 
         # engine_contract: canonical stat keys/values on every line,
@@ -3431,6 +3443,8 @@ class GameSim:
             self._game_elapsed += time_elapsed
             self.zone_time += time_elapsed
             self.possession_time += time_elapsed
+            _physicality.decay_heat(self, time_elapsed)
+            _physicality.tick_receipts(self)
             # Tick-local log indices: used below to spread this tick's
             # elapsed game time across the events logged during the tick,
             # so sequential plays get distinct chronological timestamps.
@@ -3911,6 +3925,7 @@ class GameSim:
         try:
             weights[ZoneEntryType.CONTROLLED_CARRY] *= self._trait(puck_carrier, "zone_entry_mult")
             weights[ZoneEntryType.CONTROLLED_CARRY] *= self._trait(puck_carrier, "controlled_entry_mult")
+            weights[ZoneEntryType.CONTROLLED_CARRY] *= self._trait(puck_carrier, "transition_mult")
         except Exception:
             pass
 
@@ -4129,8 +4144,11 @@ class GameSim:
                        if p.primary_position == PlayerPosition.GOALIE), None)
         if goalie is None:
             return 1.0
-        return _ce.goalie_puck_factor(self, goalie, forechecker,
-                                      defending_team, attacking_team)
+        # Trait: a Puck Handler kills dump-ins and starts the breakout.
+        return (_ce.goalie_puck_factor(self, goalie, forechecker,
+                                       defending_team, attacking_team)
+                * (1.0 + self._trait(goalie, "dump_in_negation", 0.0))
+                * self._trait(goalie, "breakout_pass_mult"))
 
     def _get_forecheckers(self, team):
         """Get players who would forecheck on a dump-in."""
@@ -4426,7 +4444,8 @@ class GameSim:
     BREAKAWAY_SHARE = 0.10
 
     def _off_the_rush(self):
-        return self._moments_ago("_entry_mark", self.possession_team,
+        return self._moments_ago("_entry_mark",
+                                 getattr(self, "possession_team", None),
                                  self.RUSH_SECONDS)
 
     def _moments_ago(self, mark, team, seconds):
@@ -4472,7 +4491,11 @@ class GameSim:
         edge = _ce.entry_factor(self, shooter, last, team, other)
         # The battle's own rails are tight; a step on the last man is
         # where a speed gap shows most.
-        return random.random() < self.BREAKAWAY_SHARE * edge ** 6
+        # Traits: a Speedster springs loose, and chases one down.
+        return random.random() < (
+            self.BREAKAWAY_SHARE * edge ** 6
+            * self._trait(shooter, "breakaway_chance_mult")
+            / self._trait(last, "backcheck_mult"))
 
     def composite_familiarity(self, player):
         """How well he plays the slot he dressed in tonight."""
@@ -5056,7 +5079,14 @@ class GameSim:
             # breakout hard, 1-4 concedes the zone and barely pressures.
             fc = _forecheck_shape(defending_team)
             pressure *= {"2-1-2": 1.05, "1-2-2": 1.0, "1-4": 0.85}.get(fc, 1.0)
-        
+            # Traits: Grinders force it; a Big Hitter or Enforcer coming
+            # in makes a man hurry.
+            pressure *= sum(
+                self._trait(p, "forecheck_pressure_mult")
+                * self._trait(p, "turnover_forcing_mult")
+                * (1.0 + self._trait(p, "intimidation", 0.0))
+                for p in top_fc) / len(top_fc)
+
         # Forecheck pressure is physical: finish the check on the breakout passer
         hit_outcome = self._maybe_throw_hit(defending_team, attacking_team, best_defender, 0.30)
         if hit_outcome is not None:
@@ -5064,6 +5094,7 @@ class GameSim:
 
         # Breakout attempt (per-attribute average, comparable to pressure)
         breakout_skill = (best_defender.passing + best_defender.first_pass + best_defender.vision) / 3
+        breakout_skill *= self._trait(best_defender, "transition_mult")
         # Gassed players are worse, not statues: fatigue scales skill from
         # 100% (fresh) to 50% (empty), never to zero. A zeroed factor
         # made clears/breakouts literally impossible for tired units,
@@ -6961,6 +6992,10 @@ class GameSim:
                     _otb = self._trait(shooter, "one_timer_mult")
                     quality_score *= _otb
                     factor *= _otb
+                if self._is_team_on_power_play(attacking_team):
+                    _ppb = self._trait(shooter, "pp_shot_quality_mult")
+                    quality_score *= _ppb
+                    factor *= _ppb
                 # Trait: Clutch players elevate in OT and late-game pressure
                 # OT is period 4+; late game is last 5 min of 3rd, tied or down 1
                 is_ot = getattr(self, 'period', 1) >= 4
@@ -7706,6 +7741,10 @@ class GameSim:
         # controversy momentum channel -- not part of any capped budget.
         expected_goal = min(0.95, expected_goal * self._situation_xg_factor(
             attacking_team))
+        # A won fight lifts his bench for about five minutes.
+        expected_goal = min(0.95, expected_goal
+                            * _physicality.fight_spark_mult(
+                                self, attacking_team))
 
         # Tie-late / score-state tightening moved to the VOLUME gate
         # (Slice C): the conversion factor here was clamp-absorbed by
@@ -9153,7 +9192,7 @@ class GameSim:
         self._resolve_penalty(culprit, team, infraction=(name, minutes, detail))
         return "Penalty", attacking_team
 
-    def _resolve_penalty(self, player, team, infraction=None):
+    def _resolve_penalty(self, player, team, infraction=None, victim=None):
         """
         NHL-style penalty call: named infraction, realistic length, whistle,
         and a defensive-zone faceoff for the offending team.
@@ -9176,6 +9215,26 @@ class GameSim:
         else:
             name, penalty_length, detail = infraction
 
+        # Dirty plays are usually called. A miss goes unwhistled and the
+        # other bench remembers it.
+        if name in _physicality.DIRTY_INFRACTIONS:
+            _physicality.note_dirty_watch(self, player, team, name)
+            if _physicality.is_missed_call(self, name):
+                _physicality.apply_missed_call(self, player, team, name,
+                                               victim=victim)
+                return
+        opponent = None
+        if name == "Fighting":
+            # The willing drop the gloves, not whoever stood nearest.
+            others = (self.away_team if team is self.home_team
+                      else self.home_team)
+            player = _physicality.pick_fight_instigator(
+                self._on_ice_skaters(team), heat=self._live_heat,
+                rivalry=_physicality.rivalry_heat_between(
+                    self.rivalries, self.home_team, self.away_team)) or player
+            opponent = _physicality.pick_willing_combatant(
+                self._on_ice_skaters(others))
+
         if (name != "Fighting"
                 and getattr(self, "_delayed_penalty", None) is None
                 and getattr(self, "possession_team", None) is not None
@@ -9196,13 +9255,17 @@ class GameSim:
                            away_score=self.away_score)
             return
 
-        self._whistle_penalty(player, team, name, penalty_length, detail)
+        self._whistle_penalty(player, team, name, penalty_length, detail,
+                              opponent=opponent)
 
-    def _whistle_penalty(self, player, team, name, penalty_length, detail):
+    def _whistle_penalty(self, player, team, name, penalty_length, detail,
+                         opponent=None):
         """Book a penalty and blow the whistle immediately (faceoff in the
         offending team's defensive zone). Used for immediate calls and for
-        forcing a delayed call at a period boundary."""
-        self._book_penalty(player, team, name, penalty_length, detail)
+        forcing a delayed call at a period boundary. opponent: the man who
+        answered, for Fighting."""
+        self._book_penalty(player, team, name, penalty_length, detail,
+                           opponent=opponent)
         # Whistle: play stops, faceoff in the offending team's defensive zone
         self._forced_faceoff_team = team
         self.possession_team = self._resolve_faceoff(reason="penalty",
@@ -9416,7 +9479,11 @@ class GameSim:
             target = fight_probability(self._live_tension(),
                                        is_playoff=self.is_playoff,
                                        ordered=ordered,
-                                       retaliation_mod=getattr(self, "_retaliation_mod", 1.0))
+                                       retaliation_mod=getattr(self, "_retaliation_mod", 1.0),
+                                       personnel_mult=_physicality.personnel_fight_mult(
+                                           getattr(self.home_team, "roster", ()),
+                                           getattr(self.away_team, "roster", ())))
+            target *= _physicality.stevens_fight_mult(self)
             # Denominator is the MEASURED unscaled base (SIM TRUTH lane:
             # 0.062 fights/game over 64 watched games), not the assumed
             # 0.175 -- with 0.175 the tension target could never be hit.
@@ -9575,10 +9642,18 @@ class GameSim:
                 "FIGHT")
         else:
             self._log_event(f"{player.full_name} drops the gloves!", "FIGHT")
-        self._emit_pbp("fight", player=player, team=team.team_name)
+        winner, _loser, method = self._settle_fight(
+            player, team, opponent, opposing_team)
+        winner_team = opposing_team if winner is opponent else team
+        self._emit_pbp("fight", player=player, team=team.team_name,
+                       opponent=getattr(opponent, "full_name", None),
+                       winner=getattr(winner, "full_name", None),
+                       method=method,
+                       winner_team=(winner_team.team_name if winner
+                                    else None))
         try:
             from momentum import observe as _mom_observe4
-            _mom_observe4(self, "fight", team)
+            _mom_observe4(self, "fight", winner_team)
         except Exception:
             pass
         self.fights_called += 1
@@ -9593,8 +9668,37 @@ class GameSim:
             self.home_penalties_called += 1
             self.home_pim_called += 5
         if not self._in_brawl:
-            self._live_heat = min(40.0, self._live_heat + 6.0)
+            self._live_heat = min(40.0, self._live_heat + (
+                8.0 if self._is_heated() else 6.0))
             self._maybe_brawl("fight")
+
+    def _is_heated(self):
+        return (self._live_tension() >= 65.0
+                or _physicality.rivalry_heat_between(
+                    self.rivalries, self.home_team, self.away_team) >= 40.0)
+
+    def _settle_fight(self, player, team, opponent, opposing_team):
+        """Who won, what it does for his bench, what the clubs remember and
+        what it costs. Returns (winner, loser, method)."""
+        if opponent is None:
+            return player, None, "decision"
+        winner, loser, method = _physicality.fight_outcome(player, opponent)
+        winner_team = opposing_team if winner is opponent else team
+        if winner is not None:
+            _physicality.apply_fight_spark(self, winner_team,
+                                           heated=self._is_heated())
+        _physicality.store_fight(self, player, team, opponent, opposing_team,
+                                 winner, method)
+        if not self._in_brawl:
+            self._log_event(
+                "Nobody wins that one: a draw." if winner is None else
+                f"{winner.full_name} takes the fight ({method}) -- the "
+                f"{winner_team.team_name} bench is buzzing.", "FIGHT")
+            # A line brawl has its own answer: misconducts for everybody.
+            _physicality.apply_fight_consequences(
+                self, player, team, opponent, opposing_team, winner, loser,
+                method, instigator=player)
+        return winner, loser, method
 
     def _book_misconduct(self, player, team):
         """10-minute misconduct: the player sits, no manpower change."""
@@ -9611,7 +9715,8 @@ class GameSim:
         else:
             self.away_pim_called += 10
 
-    def _book_penalty(self, player, team, name, penalty_length, detail):
+    def _book_penalty(self, player, team, name, penalty_length, detail,
+                      opponent=None):
         """Record a penalty (box time, PIM, PP/PK bookkeeping, PBP) without
         stopping play. The whistle/faceoff is the caller's job."""
         opposing_team = self.away_team if team is self.home_team else self.home_team
@@ -9629,7 +9734,7 @@ class GameSim:
 
         if name == "Fighting":
             # Coincidental fighting majors: both combatants get 5, teams stay 5v5.
-            self._book_fight_pair(player, team)
+            self._book_fight_pair(player, team, opponent)
             self.penalties_called += 1  # second penalty of the pair
         else:
             player.stats.penalties_in_minutes += penalty_length
@@ -9898,6 +10003,7 @@ class GameSim:
             _mom_observe(self, "goal", scoring_team)
         except Exception:
             pass
+        _physicality.check_statement_goal(self, scoring_team, shooter)
         try:
             from matchups import record_goal as _mu_goal
             _mu_goal(self, scoring_team)
@@ -12363,11 +12469,14 @@ class GameSim:
             near=self._ppos_get(puck_carrier) if puck_carrier else None)
         if potential_hitter is None:
             return None
-        hit_result = self._attempt_hit(potential_hitter, puck_carrier, HitType.BODY_CHECK)
+        hit_type = _physicality.choose_hit_type(
+            potential_hitter, puck_carrier, sim=self) or HitType.BODY_CHECK
+        hit_result = self._attempt_hit(potential_hitter, puck_carrier, hit_type)
         if hit_result == HitResult.TURNOVER_CAUSED:
             return self._resolve_turnover(puck_carrier, potential_hitter, TurnoverType.FORCED_ERROR)
         elif hit_result == HitResult.PENALTY_DRAWN:
-            self._resolve_penalty(potential_hitter, hitting_team)
+            self._resolve_penalty(potential_hitter, hitting_team,
+                                  victim=puck_carrier)
         return None
 
     def _attempt_hit(self, hitting_player, target_player, hit_type=HitType.BODY_CHECK):
@@ -12452,6 +12561,12 @@ class GameSim:
             hit_impact = _imp.classify_hit_impact(hitting_player, target_player, _hctx)
         except Exception:
             hit_impact = 1
+        hit_impact = _physicality.stevens_impact_bump(
+            self, hitting_player, hit_impact)
+        _physicality.set_last_hit_context(
+            self, _physicality.build_hit_context(
+                hitting_player, target_player, hit_type, hit_impact,
+                sim=self))
 
         try:
             from momentum import observe as _mom_observe5
@@ -12661,6 +12776,9 @@ class GameSim:
             self._apply_hit_injury(target_player, hitting_player,
                                    hitting_team, target_team,
                                    hit_type, impact)
+            _physicality.maybe_open_receipt(
+                self, hitting_player, target_player, hit_type, impact)
+        _physicality.mark_stevens(self, hitting_player, hit_type, impact)
 
     def _apply_hit_injury(self, victim, hitter, hitting_team, target_team,
                           hit_type, impact):
@@ -13147,8 +13265,10 @@ class GameSim:
         elif goalie_style == GoaltenderStyle.BUTTERFLY and shot_location in [ShotLocation.LOW_SLOT, ShotLocation.CREASE]:
             save_probability += 0.02
 
-        # Trait: Wall goalies are harder to beat
-        save_probability *= self._trait(goaltender, "save_chance_mult")
+        # Trait: Wall goalies are harder to beat. Traits act on what gets
+        # past him, as in the shootout: 1.04 is 4% fewer goals.
+        save_probability = 1.0 - (1.0 - save_probability) / self._trait(
+                goaltender, "save_chance_mult")
 
         # The shooter's finishing matters: elite snipers pick corners and
         # change the angle; weak shooters telegraph it. finishing is 1-100;
@@ -13161,9 +13281,11 @@ class GameSim:
         # Trait: Big-game goalies elevate in playoffs and OT
         try:
             if getattr(self, 'is_playoff', False):
-                save_probability *= self._trait(goaltender, "playoff_mult")
+                save_probability = 1.0 - (1.0 - save_probability) / self._trait(
+                goaltender, "playoff_mult")
             if getattr(self, 'period', 1) >= 4:
-                save_probability *= self._trait(goaltender, "overtime_mult")
+                save_probability = 1.0 - (1.0 - save_probability) / self._trait(
+                goaltender, "overtime_mult")
         except Exception:
             pass
 

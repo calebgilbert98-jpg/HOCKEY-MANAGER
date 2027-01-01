@@ -265,24 +265,25 @@ def _position_breakdown(team):
 # buyout helpers (ported from web_ui/screens/finances.py)
 # ---------------------------------------------------------------------------
 
-def _buyout_schedule(p):
+def _buyout_schedule(p, today=None):
     """(total, annual, byears, rows) via the game's real NHL buyout math."""
     try:
         from buyout_math import buyout_schedule
-        return buyout_schedule(p)
+        return buyout_schedule(p, today)
     except Exception:
         return 0, 0, 0, []
 
 
-def _buyout_candidate(p):
+def _buyout_candidate(p, today=None):
     c = safe_call(lambda: getattr(p, "contract", None), context="finances/get_contract")
     if c is None:
         return None
     salary = safe_call(lambda: int(getattr(c, "salary", 0) or 0), 0, context="finances/get_salary")
-    years = safe_call(lambda: int(getattr(c, "years_remaining", 0) or 0), 0, context="finances/get_years_remaining")
+    from buyout_math import seasons_left
+    years = safe_call(lambda: int(seasons_left(p, today)), 0, context="finances/get_years_remaining")
     if salary <= 0 or years <= 0:
         return None
-    total, annual, byears, rows = _buyout_schedule(p)
+    total, annual, byears, rows = _buyout_schedule(p, today)
     if not rows:
         return None
     return {
@@ -1222,9 +1223,10 @@ class FinancesScreen(BaseScreen):
         roster = safe_call(lambda: list(getattr(team, "roster", None) or []),
                        [], context="finances/load_roster") or []
         cands = []
+        today = getattr(_resolve_gm(self.game), "current_date", None)
         for p in roster:
             try:
-                c = _buyout_candidate(p)
+                c = _buyout_candidate(p, today)
                 if c:
                     cands.append(c)
             except Exception:
@@ -1277,12 +1279,6 @@ class FinancesScreen(BaseScreen):
         sched_rows = [[f"Year {i}", _fmt_money(hit), _fmt_money(sav)]
                       for (i, hit, sav) in c["schedule"]]
         self._set_table(self._buyout_sched, sched_rows)
-        if c["nmc"] or c["ntc"]:
-            clause = "no-movement" if c["nmc"] else "no-trade"
-            self._buyout_warn.setText(
-                f"⚠️ Buyout blocked: {c['name']} has a {clause} clause.")
-            self._buyout_exec.setVisible(False)
-            return
         win_ok, win_msg = _buyout_window_ok(self.game)
         if not win_ok:
             self._buyout_warn.setText(
@@ -1347,8 +1343,8 @@ class FinancesScreen(BaseScreen):
         if not _rows:
             modal.warning(
                 self, "Buyout",
-                f"{c['name']} can't be bought out. A player with a no-trade "
-                "or no-movement clause has to agree first.")
+                f"{c['name']} can't be bought out: he is no longer on your "
+                "books, or his deal is already ending.")
             return
         modal.information(
             self, "Buyout",

@@ -53,7 +53,8 @@ class PlayerBrowserView(ctk.CTkFrame):
         self._all_rows = []
         for p in players:
             try:
-                rating = p.overall_rating()
+                # What the list shows is what it filters and sorts by.
+                rating = displayed_overall(p, user_team)
                 # Talent tier (Muck's directive 2026-10-01: numeric overall is
                 # never shown to the user). Fog-of-war noise still applies --
                 # the tier is derived from the fogged value, so unscouted
@@ -62,7 +63,7 @@ class PlayerBrowserView(ctk.CTkFrame):
                 self._all_rows.append((p, (
                     p.full_name,
                     p.primary_position.value,
-                    talent_tier(displayed_overall(p, user_team)),
+                    talent_tier(rating),
                     p.age,
                     getattr(p, 'former_team', 'Unknown'),
                 ), rating))
@@ -171,7 +172,7 @@ class PlayerBrowserView(ctk.CTkFrame):
         tree_frame.grid_columnconfigure(0, weight=1)
         
         # Bind events
-        self.tree.bind('<Button-1>', self.on_player_select)
+        self.tree.bind('<<TreeviewSelect>>', self.on_player_select)
         self.tree.bind('<Double-1>', self.on_player_draft)
         # EHM/FM24: right-click a player row -> player context menu.
         try:
@@ -185,7 +186,7 @@ class PlayerBrowserView(ctk.CTkFrame):
                 if not item:
                     return None
                 try:
-                    idx = int(self.tree.set(item, '#0'))
+                    idx = int(item)
                 except Exception:
                     return None
                 try:
@@ -250,9 +251,9 @@ class PlayerBrowserView(ctk.CTkFrame):
 
         for j, (player, values, _rating) in enumerate(page_rows):
             try:
-                item_id = self.tree.insert('', 'end', values=values)
-                # Index into filtered_players (global, not page-local)
-                self.tree.set(item_id, '#0', str(start + j))
+                # The row's id is its place in filtered_players (global, not
+                # page-local); Tk has no readable column #0.
+                self.tree.insert('', 'end', iid=str(start + j), values=values)
             except Exception as e:
                 debug_print(f"DEBUG: Error adding player {start + j}: {e}")
                 continue
@@ -329,7 +330,7 @@ class PlayerBrowserView(ctk.CTkFrame):
             item = selection[0]
             try:
                 # Get player index from the tree item
-                player_index = int(self.tree.set(item, '#0'))
+                player_index = int(item)
                 if 0 <= player_index < len(self.filtered_players):
                     self.selected_player = self.filtered_players[player_index]
                     self.draft_btn.configure(state='normal')

@@ -19,6 +19,7 @@ anywhere in the row, then exact cell text, then longest player/team name
 contained in the row text (Trade Block rows are "85 OVR  Name · C ...").
 Never raises; unresolved rows fall through to default Qt behaviour.
 """
+import re
 import time
 
 from PySide6.QtCore import QEvent, QObject, Qt
@@ -32,12 +33,18 @@ _NO_DBLCLICK_SCREENS = {
 }
 
 
+def _own_words(name, text):
+    """True when ``name`` stands in ``text`` as whole words."""
+    return re.search(rf"(?<!\w){re.escape(name)}(?!\w)", text) is not None
+
+
 class NameActionFilter(QObject):
     def __init__(self, main_window, parent=None):
         super().__init__(parent)
         self._mw = main_window
         self._index = None        # (players_by_name, teams_by_name, player_team)
         self._index_at = 0.0
+        self._index_state = None
 
     # -- index ---------------------------------------------------------
     @staticmethod
@@ -91,10 +98,22 @@ class NameActionFilter(QObject):
                 add(p)
         self._index = (players, teams, pteam, by_id_team)
         self._index_at = time.monotonic()
+        self._index_state = self._clubs_state()
         return self._index
 
+    def _clubs_state(self):
+        """Changes when men move: how many each club has, and the free
+        agents."""
+        game = getattr(self._mw, "game", None)
+        league = getattr(getattr(game, "game_manager", None) or game,
+                         "league", None)
+        return (id(league), len(getattr(league, "free_agents", None) or ()),
+                *((len(t.roster), len(t.ahl_roster), len(t.prospects))
+                  for t in getattr(league, "teams", None) or ()))
+
     def _idx(self):
-        if self._index is None or time.monotonic() - self._index_at > 30:
+        if self._index is None or time.monotonic() - self._index_at > 30 \
+                or self._clubs_state() != self._index_state:
             try:
                 return self._build_index()
             except Exception:
@@ -161,12 +180,14 @@ class NameActionFilter(QObject):
                         by_id_team.get(id(p), pteam.get(t, "")))
             if t in teams:
                 return ("team", t)
-        # substring: longest known name contained in any row text
+        # Longest known name standing as its own words in a row text that
+        # reads like a name cell, not a sentence that mentions someone.
+        texts = [t for t in texts if t and len(t) <= 60]
         best = None
         for txt in texts:
             t = txt or ""
             for nm, cands in players.items():
-                if len(nm) > 4 and nm in t and (
+                if len(nm) > 4 and nm in t and _own_words(nm, t) and (
                         best is None or len(nm) > len(best[0])):
                     p = self._pick(cands, texts, by_id_team)
                     best = (nm, ("player", p,

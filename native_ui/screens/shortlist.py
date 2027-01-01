@@ -10,8 +10,8 @@ Game data used (all real):
   - shortlist_system.ShortlistEntry (player_id, category, priority, notes)
 """
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QDialogButtonBox, QFormLayout, QGroupBox,
-    QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMessageBox,
+    QComboBox, QDialog, QDialogButtonBox, QFormLayout,
+    QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
     QPushButton, QTextEdit, QVBoxLayout, QWidget,
 )
 import importlib  # R18: deferred Tk-module imports use importlib.import_module
@@ -20,7 +20,7 @@ from PySide6.QtCore import Qt
 
 from .base import (BaseScreen, clear_layout, people_panel, player_pos,
                    soul_hero, team_accent, tier_label, user_team, _ovr)
-from .spice import heatmap_panel, spice_bar_panel, tier_colour
+from .spice import spice_bar_panel
 from ..widgets.player_table import PlayerTable
 
 from native_ui.safe import safe_call
@@ -38,6 +38,19 @@ CATEGORIES = [
 ]
 
 PRIORITIES = {1: "High Priority", 2: "Medium Priority", 3: "Low Priority"}
+
+
+_CATEGORY = Qt.UserRole + 7        # which list a row stands on
+
+
+def _league_players(league):
+    """{id: player} for everyone who can go on a list."""
+    pools = [getattr(league, src, None) or []
+             for src in ("free_agents", "draft_prospects")]
+    for t in getattr(league, "teams", None) or []:
+        pools += [getattr(t, src, None) or []
+                  for src in ("roster", "ahl_roster", "prospects")]
+    return {str(p.id): p for pool in pools for p in pool}
 
 
 class AddPlayerDialog(QDialog):
@@ -58,6 +71,12 @@ class AddPlayerDialog(QDialog):
             self._table.set_main_window(main_window)
         self._selected = None
         self._table.player_clicked.connect(self._on_pick)
+        self._search = QLineEdit()
+        self._search.setPlaceholderText(
+            "Search every club, the farm, free agents and the draft…")
+        self._search.setClearButtonEnabled(True)
+        self._search.textChanged.connect(self._show_matches)
+        layout.addRow(self._search)
         layout.addRow(self._table)
 
         self._category = QComboBox()
@@ -86,20 +105,17 @@ class AddPlayerDialog(QDialog):
         gm = safe_call(lambda: getattr(self.game, "game_manager", None),
                        context="shortlist/get_game_manager") or self.game
         league = safe_call(lambda: gm.league, context="shortlist/load_league")
-        players = []
-        # Free agents + prospects are the main shortlist sources
-        for src in ("free_agents", "draft_prospects"):
-            players.extend(
-                safe_call(lambda: list(getattr(league, src, None) or []), [],
-                          context="shortlist/load_player_pool"))
-        # Dedupe
-        seen, uniq = set(), []
-        for p in players:
-            pid = getattr(p, "id", id(p))
-            if pid not in seen:
-                seen.add(pid)
-                uniq.append(p)
-        self._table.set_players(uniq[:500])
+        # Free agents and the draft first: they are what most lists hold.
+        self._everyone = list(_league_players(league).values())
+        self._show_matches("")
+
+    def _show_matches(self, text):
+        words = text.lower().split()
+        self._selected = None
+        self._table.set_players(
+            [p for p in self._everyone
+             if all(w in (getattr(p, "full_name", "") or "").lower()
+                    for w in words)][:500])
 
     def _on_pick(self, player):
         self._selected = player
@@ -115,6 +131,7 @@ class AddPlayerDialog(QDialog):
 
 
 class ShortlistScreen(BaseScreen):
+    _index = None           # {id: player}, built by the last full refresh
     title = "Shortlist"
 
     def _build_body(self):
@@ -129,7 +146,8 @@ class ShortlistScreen(BaseScreen):
         self._cat_filter = QComboBox()
         self._cat_filter.addItem("All")
         self._cat_filter.addItems(CATEGORIES)
-        self._cat_filter.currentIndexChanged.connect(self.refresh)
+        self._cat_filter.currentIndexChanged.connect(
+            lambda _i: self.refresh(keep_index=True))
         filter_row.addWidget(self._cat_filter)
         filter_row.addStretch()
 
@@ -211,13 +229,13 @@ class ShortlistScreen(BaseScreen):
         if not item:
             return
         pid = item.data(Qt.UserRole)
+        if pid is None:
+            return
         try:
             mgr = self._manager()
             if mgr is not None:
-                mgr.entries = [
-                    e for e in mgr.entries
-                    if str(getattr(e, "player_id", "")) != str(pid)]
-                mgr.save_shortlist()
+                # This entry only: he may be on another list as well.
+                mgr.remove_player(pid, item.data(_CATEGORY))
             self.refresh()
         except Exception as ex:
             modal.warning(self, "Shortlist", f"Failed: {ex}")
@@ -360,7 +378,7 @@ class ShortlistScreen(BaseScreen):
         except Exception as e:
             print(f"[shortlist] suggestions failed: {e}")
 
-    def refresh(self):
+    def refresh(self, keep_index=False):
         self._list.clear()
         self._list.setMaximumHeight(16777215)
         cat_filter = self._cat_filter.currentText()
@@ -377,20 +395,10 @@ class ShortlistScreen(BaseScreen):
                 getattr(e, "player_name", "")))
             # Resolve player objects once (rosters + FA + prospects);
             # entries store the player's `id` (see _add_player).
-            index = {}
             league = self._league()
-            if league:
-                pools = []
-                for t in getattr(league, "teams", []) or []:
-                    pools.extend(list(getattr(t, "roster", None) or []))
-                for src in ("free_agents", "draft_prospects"):
-                    pools.extend(list(getattr(league, src, None) or []))
-                for p in pools:
-                    cand = getattr(p, "id", None)
-                    if cand is None:
-                        cand = getattr(p, "player_id", None)
-                    if cand is not None:
-                        index.setdefault(str(cand), p)
+            index = self._index if keep_index else None
+            if index is None:
+                index = self._index = _league_players(league)
             shown = 0
             tracked = []
             for e in entries:
@@ -413,6 +421,7 @@ class ShortlistScreen(BaseScreen):
                 item = QListWidgetItem(text)
                 item.setData(Qt.UserRole, getattr(e, "player_id", ""))
                 item.setData(Qt.UserRole + 1, player_obj)
+                item.setData(_CATEGORY, cat)
                 if player_obj is not None:
                     from .base import add_people_item
                     add_people_item(self._list, item, player_obj,

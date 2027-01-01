@@ -74,16 +74,28 @@ def visible_card(player, perceiver_team=None) -> dict:
     return {k: card[k] for k in VISIBLE_CARD_FIELDS if k in card}
 
 
+def _sealed_paths(value, path=""):
+    """(container, key, path) of every sealed key, however deep it sits."""
+    if isinstance(value, dict):
+        for key in list(value):
+            here = f"{path}.{key}" if path else str(key)
+            if str(key).lower() in SEALED_KEYS:
+                yield value, key, here
+            else:
+                yield from _sealed_paths(value[key], here)
+    elif isinstance(value, (list, tuple)):
+        for i, item in enumerate(value):
+            yield from _sealed_paths(item, f"{path}[{i}]")
+
+
 def stamp_decision(decision, perceiver_team=None):
     """Attach the visible-card snapshot to an AI decision and strip
     sealed keys from its logged offer details. Returns the decision.
     Never raises: logging must not break the sim."""
     try:
         details = getattr(decision, "offer_details", None)
-        if isinstance(details, dict):
-            for key in list(details):
-                if str(key).lower() in SEALED_KEYS:
-                    del details[key]
+        for holder, key, _path in list(_sealed_paths(details)):
+            del holder[key]
         decision.visible_fields = visible_card(
             getattr(decision, "target_player", None), perceiver_team)
     except Exception:
@@ -97,12 +109,10 @@ def audit_decision_log(decisions) -> list:
     violations = []
     for d in decisions or []:
         details = getattr(d, "offer_details", None) or {}
-        if isinstance(details, dict):
-            for key in details:
-                if str(key).lower() in SEALED_KEYS:
-                    violations.append(
-                        f"{getattr(d, 'decision_type', '?')}: "
-                        f"sealed key {key!r} in offer_details")
+        for _holder, _key, path in _sealed_paths(details):
+            violations.append(
+                f"{getattr(d, 'decision_type', '?')}: "
+                f"sealed key {path!r} in offer_details")
         visible = getattr(d, "visible_fields", None) or {}
         if isinstance(visible, dict):
             for key in visible:

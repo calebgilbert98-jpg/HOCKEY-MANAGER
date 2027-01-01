@@ -524,6 +524,7 @@ def seed_retired_numbers(team: Any) -> int:
     try:
         rn = retired_numbers(team)
         have = {r.get("number") for r in rn}
+        from nhl_teams import for_club
         name = getattr(team, "team_name", "") or ""
         for num in sorted(LEAGUE_RETIRED_NUMBERS):
             if num not in have:
@@ -531,7 +532,7 @@ def seed_retired_numbers(team: Any) -> int:
                            "year": 2000, "league_wide": True})
                 have.add(num)
                 added += 1
-        for num in REAL_RETIRED_NUMBERS.get(name, []):
+        for num in for_club(REAL_RETIRED_NUMBERS, name, []):
             if num not in have:
                 rn.append({"number": num, "player": "", "year": 0,
                            "historic": True})

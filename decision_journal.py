@@ -269,16 +269,14 @@ def entries(league, kind=None, team=None) -> List[Dict[str, Any]]:
 # recorders (called from the real funnels)
 # ----------------------------------------------------------------------
 def _season_of(league, date=""):
-    y = _i(getattr(league, "season_year", 0))
-    if y:
-        return y
+    """The season a move belongs to: its own date, else the one running."""
     d = _s(date)
     if len(d) >= 7 and d[:4].isdigit():
         # Oct-Jun season labelled by its starting year in this game;
         # Jul-Sep belongs to the season about to start.
         yr, mo = int(d[:4]), int(d[5:7] or 1)
         return yr if mo >= 7 else yr - 1
-    return 0
+    return _i(getattr(league, "season_year", 0))
 
 
 def record_trade(league, team_a, team_b, a_assets, b_assets,
@@ -330,7 +328,8 @@ def record_draft_class(league, draft_year, picks_made):
     for team_name, overall, p in picks_made or []:
         ov = _i(overall)
         # Stamped from the real number of clubs by persist_draft_grades.
-        rnd = (_i(getattr(p, "draft_round", 0)) or (ov - 1) // 32 + 1) \
+        clubs = len({t for t, _o, _p in picks_made}) or 32
+        rnd = (_i(getattr(p, "draft_round", 0)) or (ov - 1) // clubs + 1) \
             if ov else 0
         asset = player_asset(p, "in")
         asset["pick"] = {"year": year, "round": rnd,
@@ -733,6 +732,7 @@ def audit_entry(entry, league, gm=None, user_team="", _index=None):
         aav, years = _i(ctx.get("aav")), _i(ctx.get("years"))
         elapsed = max(0.0, cur_season - _i(entry.get("season")) + 0.5)
         delta_pts = delta_gp = 0
+        d, pos = {}, ""
         if rows:
             hit = _resolve_asset_player(
                 {"player_id": rows[0]["player_id"],
@@ -741,8 +741,18 @@ def audit_entry(entry, league, gm=None, user_team="", _index=None):
                 d = performance_since((entry.get("assets") or [{}])[0],
                                       hit[0])
                 delta_pts, delta_gp = d["pts"], d["gp"]
+                pos = _pos(hit[0])
         spent = aav * min(elapsed, years or elapsed)
         exp_pts_yr = min(110.0, max(0.0, (aav / 1e6 - 1.0) * 9.0))
+        # Points are a forward's job. A defenceman is paid for fewer of
+        # them; a goalie is judged on wins.
+        unit = "pts"
+        if pos == "G":
+            unit = "wins"
+            delta_pts = _i(d.get("w"))
+            exp_pts_yr = min(38.0, max(0.0, (aav / 1e6 - 1.0) * 4.5))
+        elif pos in ("LD", "RD", "D"):
+            exp_pts_yr *= 0.5
         exp_pts = exp_pts_yr * min(elapsed, years or elapsed)
         if delta_gp == 0:
             grade = "NO RETURN YET"
@@ -750,23 +760,23 @@ def audit_entry(entry, league, gm=None, user_team="", _index=None):
                        f"(${aav:,}/yr × {years}y).")
         elif exp_pts <= 5:
             grade = "VALUE"
-            verdict = (f"{delta_pts} pts in {delta_gp} GP on a "
+            verdict = (f"{delta_pts} {unit} in {delta_gp} GP on a "
                        f"${aav:,}/yr deal — cheap production.")
         elif delta_pts >= exp_pts * 1.15:
             grade = "GOOD VALUE"
-            verdict = (f"{delta_pts} pts since signing vs ~{exp_pts:.0f} "
+            verdict = (f"{delta_pts} {unit} since signing vs ~{exp_pts:.0f} "
                        f"expected at ${aav:,}/yr "
-                       f"(${spent / max(delta_pts, 1):,.0f}/pt).")
+                       f"(${spent / max(delta_pts, 1):,.0f}/{unit[:-1]}).")
         elif delta_pts >= exp_pts * 0.7:
             grade = "FAIR"
-            verdict = (f"{delta_pts} pts since signing vs ~{exp_pts:.0f} "
+            verdict = (f"{delta_pts} {unit} since signing vs ~{exp_pts:.0f} "
                        f"expected at ${aav:,}/yr "
-                       f"(${spent / max(delta_pts, 1):,.0f}/pt).")
+                       f"(${spent / max(delta_pts, 1):,.0f}/{unit[:-1]}).")
         else:
             grade = "OVERPAY"
-            verdict = (f"Only {delta_pts} pts since signing vs "
+            verdict = (f"Only {delta_pts} {unit} since signing vs "
                        f"~{exp_pts:.0f} expected at ${aav:,}/yr "
-                       f"(${spent / max(delta_pts, 1):,.0f}/pt).")
+                       f"(${spent / max(delta_pts, 1):,.0f}/{unit[:-1]}).")
     elif kind == "coach":
         ctx = entry.get("context") or {}
         grade = "AGREED" if ctx.get("listened") else "REFUSED"

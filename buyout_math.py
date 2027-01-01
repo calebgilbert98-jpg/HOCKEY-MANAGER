@@ -8,20 +8,35 @@ module -- importing it there raises ImportError and the bundle silently
 shows empty buyout candidates. This module has no UI imports at all, so
 it is safe to bundle and to import headless.
 
-Behavior is byte-identical to the original: the differential test in
-``tests/test_r18_bundle_hygiene.py`` asserts identical results against
-``windows.buyout_schedule`` across the fixture matrix, including with
-``tkinter`` blocked from import (simulating the bundle).
+Every deal in the game pays the same salary each year, so the league's cap
+formula (cap hit less the salary saved that year) comes to the yearly
+instalment. Signing bonuses are paid when a deal is signed and never sit in
+the cap hit, so a buyout neither saves nor owes any.
 """
 
 
-def buyout_schedule(player):
+def seasons_left(player, today=None):
+    """Seasons still to be played on a deal. In June the one just finished
+    is still counted in ``years_remaining``: the rollover on July 1 takes
+    it off."""
+    years = player.contract.years_remaining
+    return max(0, years - 1) if getattr(today, "month", 0) == 6 else years
+
+
+def first_season(season_year, today=None):
+    """The season a buyout made ``today`` first counts in: in June, the
+    coming one."""
+    return today.year if getattr(today, "month", 0) == 6 else int(season_year)
+
+
+def buyout_schedule(player, today=None):
     """NHL buyout math. Returns (total_cost, annual_hit, buyout_years, rows).
+    ``today`` is the day of the buyout; without it the whole deal counts.
 
     rows: list of (season_offset, cap_hit, savings) for each buyout year.
     """
     salary = player.contract.salary
-    years = player.contract.years_remaining
+    years = seasons_left(player, today)
     if years <= 0 or salary <= 0:
         return 0, 0, 0, []
     fraction = 1 / 3 if player.age < 26 else 2 / 3

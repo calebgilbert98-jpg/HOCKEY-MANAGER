@@ -545,7 +545,9 @@ def _bump_rep(p: Any, amount: int) -> None:
     try:
         from reputation_system import ensure_reputation_fields
         ensure_reputation_fields(p)
-        p.reputation = (getattr(p, "reputation", 0) or 0) + amount
+        from reputation_system import REPUTATION_MAX
+        p.reputation = min(REPUTATION_MAX,
+                           (getattr(p, "reputation", 0) or 0) + amount)
     except Exception:
         pass
 
@@ -577,7 +579,7 @@ def intl_bond_event(p1: Any, p2: Any) -> str:
 def _bond_entry(p1: Any, p2: Any) -> Tuple[int, str]:
     try:
         b1 = getattr(p1, "intl_bonds", None) or {}
-        v = b1.get(_pname(p2))
+        v = b1.get(str(getattr(p2, "id", "")), b1.get(_pname(p2)))
         if isinstance(v, dict):
             return int(v.get("s", 0)), str(v.get("e", ""))
         return int(v or 0), ""
@@ -593,8 +595,9 @@ def _add_bond(p1: Any, p2: Any, event: str, amount: int = 2,
             if bonds is None:
                 a.intl_bonds = {}
                 bonds = a.intl_bonds
-            n = _pname(b)
-            cur = bonds.get(n)
+            # By id; bonds from older saves are filed under the name.
+            n = str(getattr(b, "id", "") or _pname(b))
+            cur = bonds.pop(_pname(b), None) or bonds.get(n)
             cur_s = cur.get("s", 0) if isinstance(cur, dict) else int(cur or 0)
             bonds[n] = {"s": min(cap, cur_s + amount), "e": event}
         except Exception:

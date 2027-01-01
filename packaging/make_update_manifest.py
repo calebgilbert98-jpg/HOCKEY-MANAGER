@@ -21,11 +21,10 @@ payload = os.path.join(dist, f"PuckDynasty-v{version}-update.zip")
 
 # Version consistency: every version stamp in the repo must agree
 # with the version being released.
+_repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 for _vf in ("VERSION", os.path.join("native_ui", "VERSION")):
-    try:
-        _v = open(_vf).read().strip()
-    except OSError:
-        continue
+    with open(os.path.join(_repo, _vf), encoding="utf-8") as _f:
+        _v = _f.read().strip()
     if _v != version:
         raise SystemExit(
             f"version mismatch: {_vf} says {_v!r}, releasing "
@@ -53,10 +52,14 @@ build_stamp = {"version": version, "commit": commit}
 with zipfile.ZipFile(payload, "w", zipfile.ZIP_DEFLATED,
                     compresslevel=9) as z:
     for root, dirs, files in os.walk(src):
-        dirs[:] = [d for d in dirs if d not in
-                   ("saves", "logs", ".rollback", "user_data")]
+        # A player's own things sit at the install root; the same names
+        # deeper down are the game's.
+        top = os.path.samefile(root, src)
+        if top:
+            dirs[:] = [d for d in dirs if d not in
+                       ("saves", "logs", ".rollback", "user_data")]
         for f in files:
-            if f == "settings.json":
+            if top and f == "settings.json":
                 continue
             p = os.path.join(root, f)
             rel = os.path.relpath(p, src)

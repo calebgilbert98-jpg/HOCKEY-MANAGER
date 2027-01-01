@@ -448,9 +448,10 @@ class GameManager(MultiplayerMixin, CaptaincyMixin, InboxMixin):
 
     def record_manager(self):
         """Lazy initialization of record manager to avoid blocking startup"""
-        if self._record_manager is None:
+        if self._record_manager is None \
+                or self._record_manager.league is not self.league:
             from nhl_records import RecordManager
-            self._record_manager = RecordManager()
+            self._record_manager = RecordManager(self.league)
         return self._record_manager
         
     def apply_startup_settings(self, settings):
@@ -619,8 +620,10 @@ class GameManager(MultiplayerMixin, CaptaincyMixin, InboxMixin):
                 # Add basic NHL teams
                 from nhl_teams import NHL_TEAMS
                 from game_classes import Team
+                from database_generator import club_city
                 for team_name in NHL_TEAMS:
-                    team = Team(team_name=team_name, city=team_name.split()[-1])
+                    team = Team(team_name=team_name,
+                                city=club_city(team_name))
                     self.league.add_team(team)
                 debug_print(f"DEBUG: Created {len(self.league.teams)} basic teams")
                 
@@ -1345,6 +1348,22 @@ NHL League Office""",
             _og.schedule_outdoor_games(self.league)
         except Exception as e:
             print(f"⚠️ Outdoor-game scheduling skipped: {e}")
+
+        from player_traits import refresh_league
+        refresh_league(self.league)
+
+        # Is this a league that can be played? Looked at before camp, which
+        # takes the clubs over 23 men on purpose. A warning, never a stop.
+        try:
+            import ehm_world as _ew
+            _bad = [i.message for i in
+                    _ew.validate_career(self.league).issues
+                    if i.severity == "error"]
+            if _bad:
+                _log.warning("new league: %d problem(s): %s",
+                             len(_bad), "; ".join(_bad[:5]))
+        except Exception:
+            _log.warning("new league could not be checked", exc_info=True)
 
         # New-save realism (Muck 2026-10-02; camp-start 2026-10-04):
         # run training camp (Sep 12-30) during setup and start the game
@@ -2538,13 +2557,16 @@ NHL League Office""",
             # contract, ambition fit, controversy. See staff_morale.
             try:
                 import staff_morale as _sm
-                _sm_ctx = None
+                from trade_storylines import stance as _stance
+                _sm_ctx = {"direction": {
+                    "seller": "rebuild", "buyer": "contender"}.get(
+                        _stance(self, team.team_name), "")}
                 if team == self.user_team:
                     _bd = getattr(getattr(self, "career", None),
                                   "board", None)
                     if _bd is not None:
-                        _sm_ctx = {"board_confidence":
-                                   getattr(_bd, "confidence", None)}
+                        _sm_ctx["board_confidence"] = getattr(
+                            _bd, "confidence", None)
                 for _line in _sm.staff_morale_tick(
                         team, win_pct=_wp, ctx=_sm_ctx):
                     if team == self.user_team:
@@ -2561,13 +2583,15 @@ NHL League Office""",
                           team.bench_boss("ahl") or team.head_coach
                           if roster_name == 'ahl_roster' else
                           team.head_coach)
+                team._tactics_cache = None      # new skills, new fit
                 for player in getattr(team, roster_name, []) or []:
                     # team= enables the archetype/system coaching
                     # dimensions (additive; legacy formula unchanged).
                     changes = self._dev_engine.process_monthly_development(
                         player, coach=_coach, team=team,
                         pace=self._development_pace(
-                            team, roster_name, player))
+                            team, roster_name, player),
+                        today=self.current_date)
                     # Item 8: season star counts nudge development -- young
                     # players starring break out, starring veterans resist
                     # decline. Additive wrapper around the engine (its
@@ -2609,6 +2633,13 @@ NHL League Office""",
                                 f"{attr.replace('_', ' ')} +{delta} (now {getattr(player, attr)})"
                             )
         
+        from player_traits import ALL_TRAITS, refresh_league
+        _earned = refresh_league(self.league)
+        for player in getattr(self.user_team, "roster", None) or []:
+            for _trait_id in _earned.get(str(player.id), []):
+                _tr = ALL_TRAITS[_trait_id]
+                notable.insert(0, f"⭐ {player.full_name} now plays as a "
+                                  f"{_tr.name}: {_tr.description}")
         # Cap news spam; show the most interesting ones
         for story in notable[:5]:
             if hasattr(self, 'news_log'):
@@ -2886,7 +2917,7 @@ NHL League Office""",
                 from mp_routes import _mp_route as _route
                 if _route(self, "call_up",
                           {"player_id": str(getattr(player, "id", ""))}):
-                    return True, None
+                    return True, "The recall was sent to the host."
             except Exception:
                 _log.debug("suppressed exception", exc_info=True)
             # The host owns the rosters: a client never moves anyone here.
@@ -4397,6 +4428,12 @@ NHL League Office""",
         except Exception as _pe:
             print(f"pipeline daily tick failed: {_pe}")
         try:
+            # The day's other games in a few lines, not saved up to spring.
+            import league_digest as _ld
+            _ld.deliver_digest(self)
+        except Exception:
+            _log.debug("suppressed exception", exc_info=True)
+        try:
             from invariant_checker import check_league as _chk
             _m = getattr(getattr(self, 'current_date', None), 'month', 10)
             _phase = ('offseason' if _m in (6, 7, 8)
@@ -4991,7 +5028,8 @@ NHL League Office""",
             # Milestones hit today: ledger + four-viewpoint headlines, once
             # the day's career totals are final.
             self._milestone_postgame()
-            self.current_date += timedelta(days=1)
+            self._check_records()
+            self._set_current_date(self.current_date + timedelta(days=1))
 
             # Offseason programs weekly tick (offseason_programs.py): during
             # July + August, run one PracticeEngine tick per week for every
@@ -5684,6 +5722,11 @@ NHL League Office""",
             except Exception:
                 _log.debug("suppressed exception", exc_info=True)
             self.user_team.add_player(person, "roster")
+            import fan_sentiment as _fans
+            _fans.nudge_for_signing(
+                self.user_team, _fans.signing_tier_for(
+                    person.overall_rating(), salary, _market_ask),
+                getattr(self, "current_date", None))
             # Rivalry lifecycle: a free-agent signing is a transfer -- his
             # personal beefs follow him to the new room; ambient noise he
             # merely encouraged stays behind. Same chokepoint as trades.
@@ -7015,7 +7058,8 @@ NHL League Office""",
                 except Exception:
                     _log.debug("suppressed exception", exc_info=True)
                 try:
-                    self.current_date += timedelta(days=1)
+                    self._set_current_date(
+                        self.current_date + timedelta(days=1))
                 except Exception:
                     _log.debug("suppressed exception", exc_info=True)
                 try:
@@ -11053,6 +11097,10 @@ NHL League Office""",
                 overlay = getattr(self, '_day_sim_overlay', None)
                 if busy:
                     if overlay is None or not overlay.is_showing:
+                        import sys as _sys
+                        if getattr(_sys.modules.get("tkinter"),
+                                   "_default_root", None) is None:
+                            return      # a Tk toast: only for the Tk shell
                         try:
                             DaySimLoadingOverlay = importlib.import_module("day_sim_loading").DaySimLoadingOverlay
                             overlay = DaySimLoadingOverlay(self)
@@ -11140,6 +11188,12 @@ NHL League Office""",
                 focus_name=_focus if _focus in _names else None)
         except Exception:
             _log.debug("suppressed exception", exc_info=True)
+        # Who he played for that night: he may be traded before the box
+        # score is opened.
+        for _row in (game_result.get("game_stats") or {}).values():
+            if isinstance(_row, dict) and _row.get("player") is not None:
+                _row.setdefault("team", getattr(
+                    _row["player"], "team_name", "") or "")
         self.game_results.append(game_result)
         # Stamp the schedule entry itself (played/score/OT/SO/preseason):
         # entries were never stamped, so once game_results trimmed (or
@@ -12133,6 +12187,11 @@ NHL League Office""",
             candidates = []
         if not candidates:
             return
+        # The club a man plays for is the one whose roster he is on.
+        clubs = {id(p): getattr(t, "team_name", "")
+                 for t in teams for p in getattr(t, "roster", None) or ()}
+        for row in candidates:
+            row["club"] = clubs.get(id(row.get("player")), "")
         team_pct = {}
         for t in teams:
             gp = getattr(t, "games_played", 0) or 0
@@ -12485,6 +12544,7 @@ NHL League Office""",
             "send_to_minors": self._mp_send_to_minors,
             "call_up": self._mp_call_up,
             "return_to_junior": self._mp_return_to_junior,
+            "injured_reserve": self._mp_injured_reserve,
             "claim_waivers": self._mp_claim_waivers,
             "place_on_waivers": self._mp_place_on_waivers,
             "answer_ai_offer": self._mp_answer_ai_offer,
@@ -12644,7 +12704,8 @@ NHL League Office""",
                       # "unsupported". ntc_waiver_answer / trade_response
                       # stay out: they ride dedicated message types.
                       "set_captaincy", "set_trade_block",
-                      "return_to_junior", "practice_session",
+                      "return_to_junior", "injured_reserve",
+                      "practice_session",
                       "start_practice_plan", "offer_sheet",
                       "request_save", "place_on_waivers",
                       "answer_ai_offer", "rfa_qualify", "staff_renew",
@@ -12704,6 +12765,8 @@ NHL League Office""",
                 if claimed is not None:
                     _gm.user_team = claimed
                     self.user_team = claimed
+                    # His own shortlist, whatever the host's league says.
+                    _gm.league.mp_client_club = claimed.team_name
             elif hasattr(_gm, 'user_team'):
                 self.user_team = _gm.user_team
                 if self.mp_client is not None:
@@ -13713,6 +13776,18 @@ NHL League Office""",
         # Central) follows immediately and its buttons open the draft board,
         # so draft day has a single entry point instead of two popups.
 
+    @staticmethod
+    def _team_points_share(teams):
+        """{team name: share of its points taken}, for the Hart vote: by
+        club, because player.team_name can be stale."""
+        share = {}
+        for t in teams:
+            gp = getattr(t, "games_played", 0) or 0
+            pts = getattr(t, "points", 0) or 0
+            share[getattr(t, "team_name", "")] = (
+                pts / (2 * gp) if gp else 0.5)
+        return share
+
     def _calculate_season_awards(self, all_players):
         """Calculate award winners using the awards_race voting model.
 
@@ -13730,13 +13805,7 @@ NHL League Office""",
         players = [p for p in (all_players or []) if p is not None]
         teams = list(getattr(getattr(self, "league", None), "teams", []) or [])
 
-        # Authoritative team strength map for Hart voting (from standings,
-        # not player.team_name which may be stale).
-        team_pct = {}
-        for t in teams:
-            gp = getattr(t, "games_played", 0) or 0
-            pts = getattr(t, "points", 0) or 0
-            team_pct[getattr(t, "team_name", "")] = (pts / (2 * gp)) if gp else 0.5
+        team_pct = self._team_points_share(teams)
         # Authoritative player -> team map from roster membership. The
         # roster is the truth; player.team_name is just a label.
         roster_map = ar.roster_team_map(teams)
@@ -13894,10 +13963,14 @@ NHL League Office""",
         awards["Calder Trophy (Rookie of the Year)"] = info
 
         # Jennings - fewest team goals against
-        e = _top(lambda: ar.jennings_race(teams))
-        if e:
+        race = ar.jennings_race(teams)
+        if race:
+            e = race[0]
+            # Level on goals against: the clubs share it.
+            shared = " and ".join(r["team"] for r in race if
+                                  r["goals_against"] == e["goals_against"])
             awards["Jennings Trophy (Fewest GA)"] = {
-                "name": e["team"], "team": e["team"],
+                "name": shared, "team": shared,
                 "stats": f"{e['goals_against']} GA"}
         else:
             awards["Jennings Trophy (Fewest GA)"] = None
@@ -14713,6 +14786,24 @@ NHL League Office""",
         except Exception:
             _log.debug("suppressed exception", exc_info=True)
 
+    def _gm_season_mark(self):
+        """The club this GM ran this season and how the board and the fans
+        felt as it ended. He may have moved on by the time it is read."""
+        team = getattr(self, "user_team", None)
+        board = getattr(getattr(self, "career", None), "board", None)
+        mark = {"club": getattr(team, "team_name", "") or "",
+                "division": getattr(team, "division", "") or "",
+                "board": getattr(board, "confidence", None),
+                "expectation": getattr(board, "expectation", None),
+                "fans": None}
+        try:
+            from fan_sentiment import get_fan_sentiment
+            mark["fans"] = round(float(
+                get_fan_sentiment(team, self.current_date)), 1)
+        except Exception:
+            _log.debug("no fan mood to record", exc_info=True)
+        return mark
+
     def _record_season_to_history(self):
         """Record the completed season to League Memory.
 
@@ -14845,7 +14936,7 @@ NHL League Office""",
             awards=awards,
             standings_snapshot=standings_snapshot,
             leaders=leaders,
-        )
+        ).setdefault("gm_season", self._gm_season_mark())
 
         # History engine (records/landmarks/awards/milestones): was
         # only rebuilt on save LOAD, so a fresh career's book stayed
@@ -15348,7 +15439,6 @@ NHL League Office""",
                     })
                     if len(notable) > 200:
                         del notable[:-200]
-                self._check_player_records(player)
 
             # PP goals first: unit draw, then scorer within unit.
             for _ in range(_n_pp_goals):
@@ -15430,7 +15520,6 @@ NHL League Office""",
                     _pool = [q for q in _pool if q is not _pl]
                     _pl.stats.assists += 1
                     _assisters.setdefault(team.team_name, []).append(_pl)
-                    self._check_player_records(_pl)
                 _goal_assisters.append(_picked)
 
             # PP credit: the PP goals are known by construction now;
@@ -15496,7 +15585,6 @@ NHL League Office""",
             # Games played: ONLY dressed players (18 skaters)
             for player in dressed_skaters:
                 player.stats.games_played += 1
-                self._check_player_records(player)
             # Condition wear on the lightweight path too (was GameSim-
             # only, so quick-sim seasons left condition pinned at 100).
             # Synthetic TOI by dressed rank: F lines / D pairs.
@@ -15607,7 +15695,6 @@ NHL League Office""",
             starting_goalie.stats._update_goalie_stats()
             _sync_lw(starting_goalie)
             
-            self._check_player_records(starting_goalie)
             
             if shutout:
                 print(f"🥅 SHUTOUT! {starting_goalie.first_name} {starting_goalie.last_name} records a shutout!")
@@ -15744,48 +15831,14 @@ NHL League Office""",
         except Exception:
             _log.debug("suppressed exception", exc_info=True)
 
-    def _check_player_records(self, player):
-        """Check if player broke any records and notify if so"""
-        # record_manager lives on GameManager (property); in the GUI this was
-        # accessed via self.game_manager.record_manager.
-        rm = self.record_manager
-        # Initialize player in record manager if needed
-        tracker = rm.get_or_create_tracker(
-            str(player.id), 
-            player.full_name, 
-            player.team_name,
-            player.is_rookie
-        )
-        
-        # Update the tracker with current stats
-        rm.player_trackers[str(player.id)] = tracker
-        tracker.season_goals = player.goals
-        tracker.season_assists = player.assists
-        tracker.season_points = player.points
-        tracker.season_games = player.games_played
-        tracker.season_pim = player.penalty_minutes
-        tracker.season_wins = player.wins
-        tracker.season_shutouts = player.shutouts
-        tracker.career_goals = player.career_goals
-        tracker.career_assists = player.career_assists
-        tracker.career_points = player.career_points
-        tracker.career_games = player.career_games
-        tracker.career_wins = player.career_wins
-        tracker.career_shutouts = player.career_shutouts
-        tracker.longest_point_streak = player.longest_point_streak
-        tracker.longest_goal_streak = player.longest_goal_streak
-        tracker.hat_tricks_season = player.hat_tricks_season
-        tracker.hat_tricks_career = player.hat_tricks_career
-        tracker.current_point_streak = player.current_point_streak
-        tracker.current_goal_streak = player.current_goal_streak
-        
-        # Check for broken records
-        rm._check_for_records(tracker)
-        
-        # Show record breaking notifications
-        recent_records = rm.get_recent_records(1)  # Just the most recent
-        if recent_records and recent_records[-1]['player_id'] == str(player.id):
-            self._show_record_notification(recent_records[-1])
+    def _check_records(self):
+        """Once a day, when the day's games are booked: streaks and hat
+        tricks move on, and a new NHL record is announced."""
+        try:
+            for record in self.record_manager.check_day():
+                self._show_record_notification(record)
+        except Exception:
+            _log.warning("the record check failed", exc_info=True)
 
     def _show_record_notification(self, record_info):
         """Show a notification when a record is broken.
@@ -16475,8 +16528,7 @@ NHL League Office""",
                         "event": "Hat Trick"})
                     if len(_notable) > 200:
                         del _notable[:-200]
-                sync_player_stat_mirrors(_p)   # the record check reads them
-                self._check_player_records(_p)
+                sync_player_stat_mirrors(_p)
             # Condition wear on derived TOI (real rest/travel).
             try:
                 from condition_system import (apply_postgame_wear as _apw,
@@ -16517,7 +16569,6 @@ NHL League Office""",
                     _goalie.stats.shutouts += 1
                 _goalie.stats._update_goalie_stats()
                 _sync(_goalie)
-                self._check_player_records(_goalie)
             try:
                 from game_classes import sync_player_stat_mirrors as _spm
                 for _row in _side.stats.values():

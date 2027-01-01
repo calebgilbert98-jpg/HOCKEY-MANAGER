@@ -381,7 +381,7 @@ def generate_cohort(league, age: int, anchor_year: int,
                                 draft_year=anchor_year)
             p.world_track = track
             p.world_cohort_year = anchor_year + max(0, 18 - age)
-            p.team_name = "Prospect World"
+            p.team_name = "Free Agent"     # unowned, like any draft prospect
             out.append(p)
     _unique_names(out, _unowned_players(league))
     for p in out:

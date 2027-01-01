@@ -25,15 +25,9 @@ Game data used (all real):
   - media_engine: ensure_media_state, reporters_for, Reporter
   - league.media_narratives, league.coach_media_beefs, league.media_fines
 
-Backend quirk this file works around (media_system.py is owned by another
-team and intentionally not touched): MediaSystem.handle_media_response and
-_apply_media_consequences are dict-shaped only (they do
-``event['status'] = ...`` / ``event.get(...)``), but pending_events holds
-MediaEvent dataclasses, so the backend call raises before applying any
-consequences. _resolve_event catches that and applies the identical
-consequence math via the normalized view, so responses genuinely move
-gm_reputation, journalist relationships and morale. Flagged for the
-media_system owner to fix at the source.
+MediaSystem.handle_media_response completes the event and applies its
+consequences; _resolve_event only steps in when that call fails, so an
+answered interview never stays open.
 """
 from PySide6.QtWidgets import (
     QCheckBox, QDialog, QFrame, QGroupBox, QHBoxLayout, QLabel,
@@ -529,12 +523,8 @@ class MediaCenterScreen(BaseScreen):
     def _event_view(self, event):
         """Return a uniform dict-like view of a pending media event.
 
-        media_system.py is inconsistent internally: ``get_pending_media_events``
-        yields ``MediaEvent`` dataclasses (attribute access), while
-        ``handle_media_response`` treats events as dicts (item access), and
-        ``_generate_post_game_media_event``-style events are plain dicts.
-        Normalize here (media_system.py is intentionally not touched) so the
-        UI never crashes on either shape.
+        ``get_pending_media_events`` yields ``MediaEvent`` objects, older
+        saves and post-game events plain dicts: the screen reads one shape.
         """
         if event is None:
             return {"type": "media_event", "journalist": None,
@@ -662,14 +652,13 @@ class MediaCenterScreen(BaseScreen):
         try:
             ms.handle_media_response(event, response_choice)
         except Exception:
-            # Dict-shaped backend raises on MediaEvent dataclasses; the
-            # fallback below completes the event and applies consequences.
-            pass
+            # Finished below, so the event can't hang open.
+            print("[media] the response could not be handled")
+            import traceback
+            traceback.print_exc()
         if not _is_completed(event):
-            # Backend is dict-shaped only and raised on this MediaEvent
-            # dataclass before doing anything. Apply the same consequences
-            # via the normalized view so the response genuinely changes
-            # game state, then force-complete the event.
+            # The backend stopped before completing it: apply the same
+            # consequences here and close the event.
             if response_choice != "skipped" and not disabled:
                 self._apply_media_consequences(view, response_choice, ms)
                 self._run_press_cascade(event, response_choice, ms)

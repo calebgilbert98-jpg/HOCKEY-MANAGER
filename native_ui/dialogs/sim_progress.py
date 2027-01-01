@@ -35,7 +35,8 @@ import time
 import threading
 from datetime import datetime
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import (
+    QCoreApplication, QObject, Qt, QThread, QTimer, Signal, Slot)
 from PySide6.QtWidgets import (
     QDialog, QHBoxLayout, QLabel, QProgressBar, QPushButton, QVBoxLayout,
     QWidget,
@@ -235,6 +236,45 @@ class SimProgressDialog(QDialog):
         except Exception:
             pass
         super().closeEvent(event)
+
+
+class _GuiCaller(QObject):
+    """Lives on the GUI thread; runs what is sent to it there."""
+    call = Signal(object)
+
+    def __init__(self):
+        super().__init__()
+        self.moveToThread(QCoreApplication.instance().thread())
+        self.call.connect(self._run, Qt.QueuedConnection)
+
+    @Slot(object)
+    def _run(self, job):
+        job()
+
+
+def on_gui_thread(fn):
+    """Run ``fn`` on the GUI thread and return its result (or raise what it
+    raised). Called there, or without an app, it just runs."""
+    app = QCoreApplication.instance()
+    if app is None or QThread.currentThread() is app.thread():
+        return fn()
+    done, out = threading.Event(), {}
+
+    def job():
+        try:
+            out["value"] = fn()
+        except BaseException as e:  # noqa: BLE001 -- raised to the caller
+            out["error"] = e
+        finally:
+            done.set()
+    caller = _GuiCaller()
+    caller.call.emit(job)
+    while not done.wait(0.5):
+        if QCoreApplication.closingDown():
+            raise RuntimeError("the game is closing")
+    if "error" in out:
+        raise out["error"]
+    return out["value"]
 
 
 def run_threaded(parent, title, worker, on_done=None,

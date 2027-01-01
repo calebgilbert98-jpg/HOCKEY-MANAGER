@@ -1315,6 +1315,18 @@ def build_playoff_race(game=None, gm=None, team=None, limit=5,
         # the cut is still half the playoff field.
         cut = max(1, playoff_total // 2)
     cut = min(cut, len(conf_rows))
+    # Who is in by the format being played: three a division and two wild
+    # cards, unless the league seeds by conference points.
+    try:
+        import playoff_system
+        ins = {getattr(t, "team_name", "") for side in
+               playoff_system.PlayoffBracket(league)
+               ._get_playoff_qualified_teams() for t in side}
+    except Exception:
+        ins = set()
+    holders = [r for r in conf_rows if r["name"] in ins]
+    if conf and len(holders) == cut:
+        conf_rows = holders + [r for r in conf_rows if r["name"] not in ins]
     my_idx = next((i for i, r in enumerate(conf_rows)
                    if r["name"] == team_name), None)
     start = max(0, cut - 3)
@@ -1330,11 +1342,14 @@ def build_playoff_race(game=None, gm=None, team=None, limit=5,
             cushion = r["pts"] - (conf_rows[cut]["pts"]
                                   if cut < len(conf_rows)
                                   else r["pts"])
-            status = "in a playoff spot" + (
-                " · %d pts clear" % cushion if cushion else
-                " · on the cut line")
+            status = ("in by division place" if cushion < 0 else
+                      "in a playoff spot" + (
+                          " · %d pts clear" % cushion if cushion else
+                          " · on the cut line"))
         else:
-            status = "%d pts back of the cut" % (cut_pts - r["pts"])
+            back = cut_pts - r["pts"]
+            status = ("%d pts back of the cut" % back if back > 0
+                      else "out on division places")
         rows.append(_row(
             "%d. %s" % (i + 1, r["name"]), "%d PTS" % r["pts"],
             sub="%d-%d-%d · %s%s" % (

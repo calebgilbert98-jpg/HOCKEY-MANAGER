@@ -215,8 +215,19 @@ def build_ceremony_data(gui) -> List[Dict[str, Any]]:
                 info = (official.get(disp) or {}) if disp else {}
                 name = (info.get("name") if isinstance(info, dict)
                         else None) or "TBD"
+                club = (info.get("team") if isinstance(info, dict)
+                        else None) or name
+                if key == "adams":
+                    # The coach's own trophy case first, as for the players.
+                    for _club in teams:
+                        _coach = _banked_winner(
+                            getattr(_club, "staff", None), "jack_adams",
+                            season_year)
+                        if _coach is not None:
+                            name = _coach.full_name
+                            club = _club.team_name
                 entry["winner"] = name
-                entry["winner_team"] = name
+                entry["winner_team"] = club
                 entry["winner_stats"] = (
                     "Fewest goals against" if key == "jennings"
                     else "Biggest overachievement")
@@ -668,6 +679,12 @@ class VezinaBallotWindow(tk.Toplevel):
 
 def collect_human_vezina_ballot(parent, candidates):
     """Modal ballot window. Returns ranked top-3 players or model default."""
+    import sys
+    if "native_ui" in sys.modules:
+        from native_ui.dialogs.vezina_ballot import ask
+        picks = ask(candidates)
+        return picks or [r.get("player") for r in (candidates or [])[:3]
+                         if r.get("player") is not None]
     try:
         win = VezinaBallotWindow(parent, candidates)
         win.grab_set()

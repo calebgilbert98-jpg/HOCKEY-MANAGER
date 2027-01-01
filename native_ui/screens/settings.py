@@ -17,6 +17,7 @@ to the same settings.json the desktop reads. No Tk module is
 imported by this screen. settings.json remains the single source of
 truth shared with the desktop game.
 """
+import copy
 import json
 import logging
 import os
@@ -232,8 +233,25 @@ def _loader():
         return _load, path
 
 
+_cache = (None, None)        # (what file, when it changed), its settings
+
+
 def _read_settings():
+    """The settings in use. The file is only read again once it changed;
+    callers get their own copy."""
+    global _cache
     loader, path = _loader()
+    try:
+        st = os.stat(path)
+        seen = (path, st.st_mtime_ns, st.st_size)
+    except OSError:
+        seen = None
+    if seen is None or _cache[0] != seen:
+        _cache = (seen, _read_settings_file(loader, path))
+    return copy.deepcopy(_cache[1])
+
+
+def _read_settings_file(loader, path):
     try:
         settings = loader() or {}
     except Exception:
@@ -330,6 +348,8 @@ def reset_to_defaults():
                 emails[key[len("email_"):]] = coerced
             else:
                 sec[key] = coerced
+    global _cache
+    _cache = (None, None)
     try:
         settings_store.write_settings(settings, path)
     except Exception as e:
@@ -466,6 +486,8 @@ def set_setting(tab, key, value):
         settings[tab]["email_notifications"][key[len("email_"):]] = coerced
     else:
         settings[tab][key] = coerced
+    global _cache
+    _cache = (None, None)
     try:
         settings_store.write_settings(settings, path)
     except Exception as e:
@@ -684,8 +706,6 @@ class SettingsScreen(BaseScreen):
                         "ui_preferences", "ui_scale", settings))),
                     ("Sound", str(_field_value(
                         "notifications", "enable_sounds", settings))),
-                    ("Draft class quality", str(_field_value(
-                        "simulation", "draft_class_quality", settings))),
                     ("GM can be sacked", str(_field_value(
                         "career", "gm_can_be_sacked", settings)))]
         if tab_id == "game_results":
@@ -726,8 +746,6 @@ class SettingsScreen(BaseScreen):
                      ("NHL detail", str(detail.get("NHL", "full"))),
                      ("AHL detail", str(detail.get("AHL", "quick"))),
                      ("Watch mode", get_watch_mode()),
-                     ("Draft class quality", str(_field_value(
-                         tab_id, "draft_class_quality", settings))),
                      ("Scoring rate", str(_field_value(
                          tab_id, "scoring_rate", settings))),
                      ("Auto-continue", "non-game days if on"),
@@ -1005,6 +1023,9 @@ class SettingsScreen(BaseScreen):
                 f"{tab}.{key}: {err}" for tab, key, err in failures[:5])
             self._save_state.setText(f"Reset failed: {details}")
             return
+        scale = getattr(self.main_window, "apply_ui_scale", None)
+        if callable(scale):
+            scale(get_ui_scale())
         self.refresh()
         self._save_state.setText("Reset to defaults ✓")
         self._clear_timer.start(2000)

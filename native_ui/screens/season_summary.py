@@ -83,6 +83,10 @@ def _calc_season_awards_impl(game, league):
     split)."""
     import awards_race as ar
     players = _players(league)
+    # The engine's own award book, which is what goes in the trophy cases.
+    official = getattr(_gm(game), "_calculate_season_awards", None)
+    if callable(official):
+        return official(players)
     teams = safe_call(lambda: list(league.teams), [], context="season_summary/awards_teams") or []
     team_pct = {}
     for t in teams:

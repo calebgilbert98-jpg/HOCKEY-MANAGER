@@ -175,8 +175,9 @@ def _finalize_meeting(team, mandate):
                 # The conversation UI applies each beat's situational trust
                 # delta live (visible consequence), so at seal only the
                 # closing handshake lands -- per_beat_applied=True.
-                fn(team, mandate, per_beat_applied=True)
-                return True
+                if fn(team, mandate, per_beat_applied=True) is not None:
+                    return True
+                continue        # refused: try the next way
             except TypeError:
                 try:
                     fn(team, mandate)
@@ -187,8 +188,6 @@ def _finalize_meeting(team, mandate):
                         return True
                     except Exception:
                         continue
-            except Exception:
-                continue
             except Exception:
                 continue
     # Fallback: write the contract's model shape directly.
@@ -323,9 +322,10 @@ def _is_win_now_ambitious(coach):
 
 
 def _coach_name(coach):
-    try:
-        return coach.full_name()
-    except Exception:
+    name = getattr(coach, "full_name", "") or ""
+    if name and not callable(name):
+        return name
+    else:
         first = getattr(coach, "first_name", "") or ""
         last = getattr(coach, "last_name", "") or ""
         return (first + " " + last).strip() or "Coach"
@@ -932,7 +932,7 @@ def apply_trust_delta(coach, delta):
     """Move gm_trust (read/write the existing field), clamped 0-100."""
     try:
         cur = _num(getattr(coach, "gm_trust", 70), 70.0)
-        setattr(coach, "gm_trust", int(max(0, min(100, cur + delta))))
+        setattr(coach, "gm_trust", max(0.0, min(100.0, cur + delta)))
     except Exception:
         pass
 

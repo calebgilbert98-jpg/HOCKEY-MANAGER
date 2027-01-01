@@ -13,6 +13,8 @@ from dataclasses import dataclass, field
 _logger = logging.getLogger(__name__)
 from typing import (List, Tuple)
 
+from nhl_teams import for_club
+
 try:
     from game_classes import DraftPick
 except Exception:  # pragma: no cover
@@ -296,7 +298,7 @@ def _team_locale(team):
     """(region, country, tax_tier) for a team; ("", "", "mid") unknown."""
     try:
         name = getattr(team, "team_name", "") or ""
-        return _TEAM_LOCALE.get(name, ("", "", "mid"))
+        return for_club(_TEAM_LOCALE, name, ("", "", "mid"))
     except Exception:
         return ("", "", "mid")
 

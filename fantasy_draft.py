@@ -1246,6 +1246,27 @@ class FantasyDraftManager:
         out.sort(key=lambda t: t[0], reverse=True)
         return out[:n]
 
+    def _fit_under_cap(self, team, cap) -> None:
+        """Send dear men down for cheaper ones until the club fits the cap:
+        the draft only leans away from an expensive pick, never refuses it.
+        The swap that fits at the least cost in quality goes first."""
+        roster, farm = team.roster, getattr(team, "ahl_roster", None) or []
+        for _ in range(self.NHL_ROSTER_MAX):
+            over = sum(self._aav(p) for p in roster) - cap
+            swaps = [(self._aav(out) - self._aav(new), out, new)
+                     for out in roster for new in farm
+                     if self._pos_group(out) == self._pos_group(new)
+                     and self._aav(out) > self._aav(new)]
+            if over <= 0 or not swaps:
+                return
+            enough = [s for s in swaps if s[0] >= over]
+            _, out, new = min(
+                enough, key=lambda s: (self._overall(s[1])
+                                       - self._overall(s[2]), s[0])
+            ) if enough else max(swaps, key=lambda s: s[0])
+            roster[roster.index(out)] = new
+            farm[farm.index(new)] = out
+
     def enforce_salary_floor(self, floor=None, cap=None):
         """Post-draft floor guarantee, shared native/headless.
 
@@ -1274,6 +1295,7 @@ class FantasyDraftManager:
                     below += 1
                 continue
             roster = getattr(team, "roster", None) or []
+            self._fit_under_cap(team, cap)
             org = []
             for attr in ("ahl_roster", "prospects"):
                 lst = getattr(team, attr, None)

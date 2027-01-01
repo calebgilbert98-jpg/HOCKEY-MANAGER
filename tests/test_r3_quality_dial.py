@@ -221,7 +221,7 @@ def test_no_development_melt_for_elite():
     from player_development_system import PlayerDevelopmentEngine
     eng = PlayerDevelopmentEngine()
     made = None
-    for _ in range(200):
+    for _ in range(3000):
         p = gen._create_enhanced_player(28, PlayerPosition.CENTER, 1.7)
         if p.overall_rating() >= 92:
             made = p

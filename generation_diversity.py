@@ -112,7 +112,21 @@ def roll_intended_archetype(player) -> str:
 
 
 def shape_archetype(player, intended: str) -> None:
-    """Zero-sum-ish attribute shaping around the intended identity."""
+    """Shape the attributes around the intended identity. His overall
+    stays where it was: an archetype is not a better or a worse player."""
+    before = player.overall_rating()
+    _shape(player, intended)
+    for _ in range(4):
+        gap = before - player.overall_rating()
+        if not gap:
+            break
+        for attr in player._ovr_attributes():
+            v = getattr(player, attr, None)
+            if isinstance(v, (int, float)):
+                setattr(player, attr, max(1, min(97, v + gap)))
+
+
+def _shape(player, intended: str) -> None:
     sig, weak = _PROFILES.get(intended, ([], []))
     # Individual intensity: some snipers are pure, some are balanced --
     # never clones of one template.

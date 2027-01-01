@@ -67,7 +67,7 @@ def colour_vision_mode():
         return _cache["mode"]
     mode = "Standard"
     try:
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             raw = json.load(f)
         v = ((raw or {}).get("ui_preferences") or {}).get("colour_vision")
         if str(v).lower().startswith("colourblind") or \

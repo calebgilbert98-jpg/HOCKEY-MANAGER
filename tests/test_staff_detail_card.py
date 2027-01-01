@@ -124,13 +124,14 @@ def main():
             assert blue not in sheet, (blue, sheet)
     org.close()
 
-    # --- legacy 1-20 values display on the 1-100 scale ---
+    # --- a low value shows as it is: old 1-20 staff are converted when
+    # the save loads, so a 14 here is a real 14 ---
     from native_ui.screens.staff_detail import _staff_tabs
-    gm_staff.media_handling = 14  # legacy EHM-style entry
+    gm_staff.media_handling = 14
     groups = _staff_tabs(gm_staff)["attributes"]
     vals = {it["name"]: it["value"]
             for g in groups for it in g["items"]}
-    assert vals["Media"] == 70, vals
+    assert vals["Media"] == 14, vals
 
     print("test_staff_detail_card: PASS")
 

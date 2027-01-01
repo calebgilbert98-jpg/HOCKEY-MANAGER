@@ -454,8 +454,8 @@ def _goalie_edge(goalie, scenario, sim):
 
 
 def _is_goalie(player):
-    pos = getattr(player, "primary_position", None)
-    return getattr(pos, "name", str(pos)).upper() in ("GOALIE", "G")
+    from position_utils import is_goalie
+    return is_goalie(player)
 
 
 def battle_amplifier(off_rating, def_rating, rails):

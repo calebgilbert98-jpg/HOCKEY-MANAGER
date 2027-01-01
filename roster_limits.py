@@ -581,6 +581,12 @@ def _send_down(app, team, player) -> bool:
     return True
 
 
+def camp_rosters_open(today) -> bool:
+    """September is for camp: clubs carry more than 23 men until the
+    October cuts."""
+    return getattr(today, "month", 0) == 9
+
+
 def roster_limit_blockers(app):
     """Blocker dicts in the get_continue_state shape. Hard pre-game gates
     (Chris's call 2026-10-02): the 23-man active max and the dressed-lineup
@@ -592,6 +598,8 @@ def roster_limit_blockers(app):
         if team is None:
             return blockers
         n = active_roster_count(team)
+        if camp_rosters_open(_current_date(app)):
+            n = min(n, ACTIVE_ROSTER_MAX)
         if n > ACTIVE_ROSTER_MAX:
             # Host ruling exemption (host_rulings.py): stands down
             # only on an explicit unexpired host decision.
@@ -2898,13 +2906,15 @@ def ai_roster_compliance(team, league=None, rng=None, allow_human=False,
         # the org) instead of demoting dressable players to make
         # room -- the v92 rollover shape (IR pileup + short club ->
         # dressable demoted -> fillers summoned for real players).
-        if active_roster_count(team) > ACTIVE_ROSTER_MAX:
+        camp = camp_rosters_open(getattr(league, "current_date", None))
+        if active_roster_count(team) > ACTIVE_ROSTER_MAX and not camp:
             try:
                 apply_ir_quick_fix(team)
             except Exception:
                 pass
         # Over 23: paper down the worst demotable players first.
-        while active_roster_count(team) > ACTIVE_ROSTER_MAX:
+        while (active_roster_count(team) > ACTIVE_ROSTER_MAX
+               and not camp):
             cands = [p for p in roster
                      if has_active_contract(p)
                      and not is_emergency_filler(p)

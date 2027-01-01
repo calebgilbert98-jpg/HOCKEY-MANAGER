@@ -50,6 +50,7 @@ from .depth_common import gm_of, league_of, user_team_of, history_of, \
     nhl_teams, pos_label
 from native_ui.team_colors import colors as team_colors, abbr as tc_abbr
 from native_ui.theme import TOKENS, style_text
+from nhl_schedule_rules import SEASON_END
 
 
 # ----------------------------------------------------------------------
@@ -172,9 +173,19 @@ def _has_leak(text):
     return any(tok in s for tok in _LEAK_TOKENS)
 
 
+def _gm_club(game, year):
+    """The club the GM ran in ``year``: the one on record, else today's."""
+    team = user_team_of(game)
+    mark = (_archived_record(game, year) or {}).get("gm_season") or {}
+    club = mark.get("club")
+    if not club or club == _team_name(team):
+        return team
+    return next((t for t in nhl_teams(game) if _team_name(t) == club), team)
+
+
 def _record_user_row(game, record):
     """User club's archived standings row, or None."""
-    my = _team_name(user_team_of(game))
+    my = _team_name(_gm_club(game, (record or {}).get("year")))
     for r in (record or {}).get("standings") or []:
         if isinstance(r, dict) and r.get("team") == my:
             return r
@@ -247,9 +258,9 @@ def _results(game, year):
     here, so cards built from this say 'regular season'.
     """
     gm = gm_of(game)
-    team = user_team_of(game)
+    team = _gm_club(game, year)
     my = _team_name(team)
-    lo, hi = date(year, 9, 1), date(year + 1, 4, 30)
+    lo, hi = date(year, 9, 1), date(year + 1, *SEASON_END)
     mine, league_rows = [], []
     for r in (getattr(gm, "game_results", None) or []):
         if not isinstance(r, dict) or r.get("preseason"):
@@ -293,7 +304,7 @@ def _player_lines(game, year, record):
     players keep their stint. Returns (lines, source) where a line
     is {name,pos,gp,g,a,pts,w,l,sv,sa,ga,so,prior_pts,prior_gp}.
     """
-    team = user_team_of(game)
+    team = _gm_club(game, year)
     league = league_of(game)
     cur_year = _int(getattr(league, "season_year", 0))
     lines = {}
@@ -311,7 +322,7 @@ def _player_lines(game, year, record):
             if gp <= 0:
                 continue
             prior = _prior_line(p, year)
-            lines[getattr(p, "full_name", "?")] = {
+            lines[id(p)] = {
                 "name": getattr(p, "full_name", "?"),
                 "pos": pos_label(p), "gp": gp, "g": reg("goals"),
                 "a": reg("assists"), "pts": reg("goals") + reg("assists"),
@@ -346,7 +357,7 @@ def _player_lines(game, year, record):
         prior = _prior_line(p, year)
         g = sum(_int(s.get("g")) for s in stints)
         a = sum(_int(s.get("a")) for s in stints)
-        lines[getattr(p, "full_name", "?")] = {
+        lines[id(p)] = {
             "name": getattr(p, "full_name", "?"), "pos": pos_label(p),
             "gp": gp, "g": g, "a": a, "pts": g + a,
             "w": sum(_int(s.get("w")) for s in stints),
@@ -377,7 +388,7 @@ def _trades(game, year):
     labels only -- picks and unresolvable names are unvalued and
     counted, never guessed)."""
     gm = gm_of(game)
-    my = _team_name(user_team_of(game))
+    my = _team_name(_gm_club(game, year))
     lo, hi = date(year, 9, 1), date(year + 1, 5, 31)
     by_name = {}
     league = league_of(game)
@@ -441,7 +452,7 @@ def _draft(game, year):
     (June of `year`); falls back to the latest recap on file at or
     before year+1, labelled by its actual year."""
     league = league_of(game)
-    my = _team_name(user_team_of(game))
+    my = _team_name(_gm_club(game, year))
     hist = getattr(league, "draft_recap_history", None) or {}
     for key in (str(year), str(year + 1)):
         rec = hist.get(key)
@@ -455,7 +466,10 @@ def _draft(game, year):
     return None
 
 
-def _board_fan(game):
+def _board_fan(game, year):
+    mark = (_archived_record(game, year) or {}).get("gm_season")
+    if mark:
+        return mark.get("board"), mark.get("expectation"), mark.get("fans")
     gm = gm_of(game)
     team = user_team_of(game)
     board = getattr(getattr(gm, "career", None), "board", None)
@@ -488,16 +502,16 @@ def build_wrapped(game, year=None):
     -- no live preview, no 0-0-0 card. Pure read of career state
     except history_of() may attach an empty history on a fresh
     career (same as Almanac)."""
-    team = user_team_of(game)
-    if team is None:
+    if user_team_of(game) is None:
         return None
-    my = _team_name(team)
     league = league_of(game)
     completed = completed_wrapped_years(game)
     if year is None:
         year = completed[0] if completed else None
     if not year or year not in completed:
         return None
+    team = _gm_club(game, year)
+    my = _team_name(team)
     record = _archived_record(game, year)
     mode = "archived"
     standings, standings_src = _standings(game, year, record)
@@ -508,7 +522,7 @@ def build_wrapped(game, year=None):
     goalies = [l for l in lines if l["goalie"]]
     trades = _trades(game, year)
     draft = _draft(game, year)
-    conf, expectation, fan = _board_fan(game)
+    conf, expectation, fan = _board_fan(game, year)
     division = getattr(team, "division", "") or ""
     div_teams = {_team_name(t) for t in nhl_teams(game)
                  if division and getattr(t, "division", "") == division}

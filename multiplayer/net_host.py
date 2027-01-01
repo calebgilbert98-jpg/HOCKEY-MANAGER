@@ -666,7 +666,8 @@ class MultiplayerHost:
     def from_handoff(cls, bundle: Optional[Dict[str, Any]],
                      promoted_team_id: str,
                      save_data: Optional[Dict[str, Any]] = None,
-                     allow_belief_sim: bool = False, **kwargs):
+                     allow_belief_sim: bool = False,
+                     known_lineage: str = "", **kwargs):
         """Construct the acting host from a verified handoff bundle.
 
         Epoch advances by one, lineage/game-started/reservations
@@ -678,7 +679,8 @@ class MultiplayerHost:
         the code they joined with."""
         plan = AH.promotion_plan(
             bundle, promoted_team_id, save_data=save_data,
-            allow_belief_sim=allow_belief_sim)
+            allow_belief_sim=allow_belief_sim,
+            known_lineage=known_lineage)
         fog = plan.get("fog_guard") or {}
         if save_data is not None and not fog.get("ok", True):
             # PD-25: never silently promote belief to canonical

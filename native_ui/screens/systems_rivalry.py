@@ -34,8 +34,9 @@ class SystemsRivalryScreen(BaseScreen):
         import logging
         _logger = logging.getLogger(__name__)
         try:
-            import reputation_system as rs
-            return rs._rivalry_store(league)
+            import reputation_system  # noqa: F401 (see below)
+            # Read only: looking at the list must not start one.
+            return getattr(league, "rivalries", None) or []
         except Exception:
             # Import/setup failure here would silently read the raw
             # league.rivalries attribute instead -- log the traceback so a

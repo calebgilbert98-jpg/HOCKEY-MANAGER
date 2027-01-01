@@ -52,6 +52,14 @@ SUBMIT_KINDS = ("lines", "trade", "waiver_claim",
 
 MAX_ID_LEN = 64
 MAX_TRADE_ASSETS = _assets.MAX_ASSETS_PER_SIDE
+
+
+def _sends(payload, side):
+    """The players and picks one side of a trade gives up."""
+    return frozenset(
+        [f"player:{p}" for p in payload.get(side) or []]
+        + [f"pick:{k}" for k in payload.get(f"{side}_picks") or []])
+
 MAX_LINES_NODES = 400
 
 
@@ -416,9 +424,11 @@ class AsyncHostSession:
             if sub is None:
                 continue
             if sub.kind == "trade":
-                key = tuple(sorted(
-                    [sub.team_id, sub.payload.get("partner_team", "")]
-                    + _assets.trade_asset_keys(sub.payload)))
+                # Each side with what it gives, whoever sent it in.
+                key = frozenset({
+                    (sub.team_id, _sends(sub.payload, "give")),
+                    (sub.payload.get("partner_team", ""),
+                     _sends(sub.payload, "get"))})
                 if key in seen_trade_keys:
                     continue  # mirror submission: same deal
                 seen_trade_keys.add(key)

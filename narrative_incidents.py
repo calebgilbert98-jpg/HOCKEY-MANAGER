@@ -198,6 +198,9 @@ def _roll_incidents(home: Any, away: Any, home_score: int, away_score: int,
             _p *= random.random()
         out["fights"] = max(0, _k - 1)
         if out["fights"] > 0:
+            out["incidents"].append("fight")
+            out["incident_details"].append(
+                {"kind": "fight", "count": out["fights"]})
             from reputation_system import feed_grudge as _fg
             record_game_incident(
                 rivalries, home, away, "fight",
@@ -717,14 +720,15 @@ def _prior_suspensions(player: Any) -> int:
         return 0
 
 
-def _scrub_suspended_from_lineup(team: Any) -> int:
+def _scrub_suspended_from_lineup(team: Any, changes=None) -> int:
     """Pull suspended skaters out of a team's dressed lineup.
 
     Replaces each suspended player's nested-line slots with the best
     available skater (not injured, not suspended, not already dressed)
     from the same position group, then refreshes the flat keys via
     flatten_lineup. Returns the number of slots fixed. Never raises --
-    a missing replacement leaves the slot rather than crashing.
+    a missing replacement leaves the slot rather than crashing. Each
+    (out, in) pair is appended to ``changes`` when a list is given.
     """
     fixed = 0
     try:
@@ -770,6 +774,8 @@ def _scrub_suspended_from_lineup(team: Any) -> int:
             if _pool_list:
                 _rep = _pool_list.pop(0)
                 _line[_idx] = _rep
+                if changes is not None:
+                    changes.append((_p, _rep))
                 dressed.add(id(_rep))
                 fixed += 1
 
@@ -877,7 +883,18 @@ def _dops_suspension_review(app: Any, d: dict, hitter_team: Any,
         except Exception:
             pass
         try:
-            _scrub_suspended_from_lineup(hitter_team)
+            changes = []
+            _scrub_suspended_from_lineup(hitter_team, changes)
+            if changes:
+                # Tell the club: its lines are not as its GM left them.
+                import headlines
+                headlines.deliver_spec(app, {
+                    "kind": "suspension_lineup",
+                    "team": _team_name(hitter_team),
+                    "changes": [(getattr(a, "full_name", "?"),
+                                 getattr(b, "full_name", "?"))
+                                for a, b in changes],
+                    "involved": (_team_name(hitter_team),)})
         except Exception:
             pass
         return {"games": games}
@@ -906,9 +923,6 @@ def apply_incident_consequences(app: Any, home: Any, away: Any,
                if isinstance(d, dict)}
 
     def _involved():
-        names = set()
-        if user_team is not None:
-            names.add(getattr(user_team, "team_name", ""))
         return (getattr(home, "team_name", ""), getattr(away, "team_name", ""))
 
     # -- Line brawl ------------------------------------------------------
@@ -960,46 +974,44 @@ def apply_incident_consequences(app: Any, home: Any, away: Any,
     # nothing surfaced them. This branch closes the visibility gap.
     if "fight" in (incidents or []):
         d = details.get("fight", {})
-        # Pick combatants: highest PIM skaters (enforcers fight).
-        def _pick_fighter(team):
+        # The same men who fight in a watched game: temper first, and the
+        # one who answers is willing.
+        from physicality import pick_fight_instigator, pick_willing_combatant
+
+        def _skaters(team):
+            return [p for p in (getattr(team, "roster", None) or [])
+                    if getattr(getattr(p, "primary_position", None),
+                               "value", "") != "G"
+                    and not getattr(p, "is_injured", False)
+                    and not getattr(p, "suspension_games_remaining", 0)]
+        pairs = []
+        for _ in range(max(1, int(d.get("count", 1) or 1))):
+            first, second = random.sample((home, away), 2)
+            starter = pick_fight_instigator(_skaters(first))
+            answer = pick_willing_combatant(_skaters(second))
+            if starter is None or answer is None:
+                break
+            for man in (starter, answer):
+                st = getattr(man, "stats", None)
+                if st is not None:
+                    for key, add in (("penalties_in_minutes", 5),
+                                     ("penalties", 1), ("fights", 1)):
+                        setattr(st, key, int(getattr(st, key, 0) or 0) + add)
+            pairs.append((getattr(starter, "full_name", "?"),
+                          getattr(answer, "full_name", "?")))
+        # A note for the clubs that were there; the league has too many
+        # fights for every one to be news.
+        mine = _team_name(user_team) if user_team is not None else ""
+        if pairs and _hl is not None and mine in (
+                _team_name(home), _team_name(away)):
             try:
-                skaters = [p for p in (getattr(team, "roster", None) or [])
-                           if getattr(getattr(p, "primary_position", None), "value", "") != "G"]
-                if not skaters:
-                    return None
-                # Most PIM first, then highest OVR as tiebreak.
-                skaters.sort(key=lambda p: (
-                    int(getattr(getattr(p, "stats", None), "penalties_in_minutes", 0) or 0),
-                    float(p.overall_rating()) if hasattr(p, "overall_rating") else 0,
-                ), reverse=True)
-                return skaters[0]
-            except Exception:
-                return None
-        _hf = _pick_fighter(home)
-        _af = _pick_fighter(away)
-        for _fp in (_hf, _af):
-            if _fp is not None:
-                try:
-                    _st = getattr(_fp, "stats", None)
-                    if _st is not None:
-                        _st.penalties_in_minutes = int(getattr(_st, "penalties_in_minutes", 0) or 0) + 5
-                        _st.fights = int(getattr(_st, "fights", 0) or 0) + 1
-                except Exception:
-                    pass
-        # News: fights get a game-log entry so they're visible.
-        try:
-            _hfn = f"{getattr(_hf, 'first_name', '')} {getattr(_hf, 'last_name', '')}".strip() if _hf else "Unknown"
-            _afn = f"{getattr(_af, 'first_name', '')} {getattr(_af, 'last_name', '')}".strip() if _af else "Unknown"
-            if _hl is not None:
                 _hl.deliver_spec(app, {
-                    "kind": "fight_quick",
+                    "kind": "fight_quick", "pairs": pairs,
                     "home": _team_name(home), "away": _team_name(away),
                     "home_score": home_score, "away_score": away_score,
-                    "involved": _involved(),
-                    "fighter_home": _hfn, "fighter_away": _afn,
-                })
-        except Exception:
-            pass
+                    "involved": _involved()})
+            except Exception:
+                pass
         drama.append({"kind": "fight", "live": False,
                       "home": _team_name(home), "away": _team_name(away),
                       "home_score": home_score, "away_score": away_score})

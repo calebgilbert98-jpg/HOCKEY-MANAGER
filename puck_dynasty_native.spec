@@ -178,6 +178,7 @@ _ENGINE_ALLOWLIST = [
     "native_ui.dialogs.modal",
     "native_ui.dialogs.recall_picker",
     "native_ui.dialogs.shortcuts",
+    "native_ui.dialogs.vezina_ballot",
     "native_ui.dialogs.sim_progress",
     "native_ui.hub_theme",
     "native_ui.hub_widgets_data",
@@ -481,7 +482,7 @@ a = Analysis(
         'native_ui.dialogs', 'native_ui.dialogs.modal',
         'native_ui.dialogs.sim_progress', 'native_ui.dialogs.daily_results',
         'native_ui.dialogs.boxscore', 'native_ui.dialogs.recall_picker',
-        'native_ui.dialogs.shortcuts',
+        'native_ui.dialogs.shortcuts', 'native_ui.dialogs.vezina_ballot',
     ] + _screen_mods \
       + _first_party,
     hookspath=[],

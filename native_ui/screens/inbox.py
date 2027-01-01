@@ -1598,7 +1598,8 @@ class InboxScreen(BaseScreen):
                 return
 
     def _on_save_view(self):
-        name, ok = QInputDialog.getText(
+        from native_ui.dialogs import modal as _input
+        name, ok = _input.get_text(
             self, "Save inbox view",
             "Name for this view (filter + search + columns):")
         if not ok or not name.strip():

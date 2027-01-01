@@ -1118,17 +1118,20 @@ def _pos_code(player) -> str:
         return ""
 
 
-def meets_profile(player, profile: ScoutingProfile, scouted: bool) -> bool:
-    """True if the player meets every attribute minimum (fog applied)."""
+def meets_profile(player, profile: ScoutingProfile, scouted: bool,
+                  team=None) -> bool:
+    """True if the player meets every attribute minimum, as ``team``'s
+    scouts see him."""
     if profile.positions and _pos_code(player) not in profile.positions:
         return False
     for key, minimum in profile.attributes.items():
-        if fogged_value(player, key, scouted) < minimum:
+        if fogged_value(player, key, scouted, team) < minimum:
             return False
     return True
 
 
-def match_score(player, profile: ScoutingProfile, scouted: bool) -> float:
+def match_score(player, profile: ScoutingProfile, scouted: bool,
+                team=None) -> float:
     """0-100 fit score: average fulfillment of each attribute minimum."""
     if not profile.attributes:
         return 0.0
@@ -1136,20 +1139,21 @@ def match_score(player, profile: ScoutingProfile, scouted: bool) -> float:
     for key, minimum in profile.attributes.items():
         if minimum <= 0:
             continue
-        total += min(1.0, fogged_value(player, key, scouted) / minimum)
+        total += min(1.0, fogged_value(player, key, scouted, team)
+                     / minimum)
     n = sum(1 for m in profile.attributes.values() if m > 0)
     return round(100.0 * total / n, 1) if n else 0.0
 
 
 def filter_by_profile(players, profile: ScoutingProfile,
-                      is_scouted_fn) -> List[tuple]:
+                      is_scouted_fn, team=None) -> List[tuple]:
     """Return [(player, score)] for players meeting the profile, best first."""
     out = []
     for p in players:
         try:
             scouted = bool(is_scouted_fn(p))
-            if meets_profile(p, profile, scouted):
-                out.append((p, match_score(p, profile, scouted)))
+            if meets_profile(p, profile, scouted, team):
+                out.append((p, match_score(p, profile, scouted, team)))
         except Exception:
             continue
     out.sort(key=lambda t: t[1], reverse=True)

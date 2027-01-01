@@ -92,12 +92,12 @@ class CaptainsScreen(BaseScreen):
         btn_row.addWidget(self._status, 1)
         self._layout.addLayout(btn_row)
 
-        # Candidates (ranked by leadership, then overall)
+        # Candidates (by leadership word, then name)
         cand_head = QLabel("CANDIDATES")
         cand_head.setObjectName("section-header")
         self._layout.addWidget(cand_head)
-        note = QLabel("Ranked by leadership, then overall. Click a "
-                      "candidate to fill the first vacant letter. "
+        note = QLabel("Grouped by leadership, then by name. Click "
+                      "a candidate to fill the first vacant letter. "
                       "Goaltenders (NHL Rule 6.1) and injured players "
                       "are excluded.")
         note.setWordWrap(True)
@@ -140,6 +140,13 @@ class CaptainsScreen(BaseScreen):
             return int(getattr(p, "leadership", 0) or 0)
         except Exception:
             return 0
+
+    def _candidate_key(self, p):
+        """By the leadership word on the screen, then by name: a finer
+        order would give the hidden number away."""
+        v = self._leadership(p)
+        return (-sum(v >= cut for cut in (50, 65, 75, 85)),
+                getattr(p, "full_name", "") or "")
 
     @staticmethod
     def _overall(p):
@@ -211,9 +218,7 @@ class CaptainsScreen(BaseScreen):
         ordered = sorted(
             (p for p in roster if not self._is_goalie(p)
              and health_text(p)[1]),
-            key=lambda p: (-self._leadership(p),
-                           -self._overall(p),
-                           getattr(p, "full_name", "") or ""))
+            key=self._candidate_key)
         used = set()
         for slot_id, combo in self._combos.items():
             combo.blockSignals(True)

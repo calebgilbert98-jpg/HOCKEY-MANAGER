@@ -157,6 +157,8 @@ def validate_spec(spec: Dict[str, Any]) -> ValidationReport:
         return rep
     for msg in sheet.validate():
         rep.error("illegal_rule_sheet", "rules", msg)
+    if rep.issues:
+        return rep          # nothing can be measured against a broken sheet
 
     teams = spec.get("teams") or []
     team_ids: List[str] = []
@@ -341,6 +343,29 @@ def _player_spec(player: Any) -> Dict[str, Any]:
             "age": getattr(player, "age", None)}
 
 
+def _draft_rounds(league: Any) -> int:
+    """Rounds in this league's draft, from the picks the clubs hold."""
+    rounds = {int(getattr(p, "round", 0) or 0)
+              for t in getattr(league, "teams", None) or []
+              for p in _picks_of(t)}
+    return max(rounds, default=0) or 7
+
+
+def _picks_of(team: Any):
+    picks = getattr(team, "draft_picks", None) or ()
+    if isinstance(picks, dict):
+        for value in picks.values():
+            yield from value if isinstance(value, (list, tuple)) else (value,)
+    else:
+        yield from picks
+
+
+def _playoff_field(league: Any) -> int:
+    """How many clubs qualify: a universe pack's own number, or 16."""
+    rules = (getattr(league, "universe_pack", None) or {}).get("rules") or {}
+    return int(rules.get("playoff_teams") or 16)
+
+
 def validate_live_league(league: Any, season: Optional[int] = None,
                          rule_book: Any = None,
                          league_code: str = "NHL") -> ValidationReport:
@@ -351,7 +376,15 @@ def validate_live_league(league: Any, season: Optional[int] = None,
     """
     season = int(season or getattr(league, "season_year", 2026) or 2026)
     teams = []
+
+    def _farm(club):
+        """The affiliates play their own league."""
+        return league_code == "NHL" and "American" in str(
+            getattr(club, "league_name", "") or "")
+
     for t in getattr(league, "teams", None) or []:
+        if _farm(t):
+            continue
         teams.append({
             "id": getattr(t, "team_name", str(t)),
             "name": getattr(t, "team_name", str(t)),
@@ -364,13 +397,15 @@ def validate_live_league(league: Any, season: Optional[int] = None,
     for entry in getattr(league, "schedule", None) or []:
         if isinstance(entry, dict):
             home, away = entry.get("home_team"), entry.get("away_team")
+            if _farm(home) or _farm(away):
+                continue
             schedule.append({
                 "date": entry.get("date"),
                 "home": getattr(home, "team_name", home),
                 "away": getattr(away, "team_name", away),
                 "preseason": bool(entry.get("preseason"))})
         elif isinstance(entry, (tuple, list)) and len(entry) >= 3 \
-                and hasattr(entry[1], "team_name"):
+                and hasattr(entry[1], "team_name") and not _farm(entry[1]):
             schedule.append({"date": entry[0],
                              "home": entry[1].team_name,
                              "away": getattr(entry[2], "team_name",
@@ -378,10 +413,10 @@ def validate_live_league(league: Any, season: Optional[int] = None,
     spec: Dict[str, Any] = {
         "league_code": league_code, "season": season, "teams": teams,
         "schedule": schedule if schedule else None,
-        "draft": {"rounds": 7,
+        "draft": {"rounds": _draft_rounds(league),
                   "eligible": len(getattr(league, "draft_prospects",
                                           None) or []) or None},
-        "playoffs": {"teams": 16},
+        "playoffs": {"teams": _playoff_field(league)},
     }
     if rule_book is not None:
         spec["rule_book"] = rule_book

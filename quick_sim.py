@@ -33,6 +33,10 @@ from collections import deque
 _SCORE_NOISE_FLOOR = 0.601856  # floor under per-game scoring noise
 from game_classes import PlayerPosition
 
+_TRAIT_FREQUENCY = {"hit": "hit_frequency_mult",
+                    "block": "block_chance_mult"}
+
+
 def roll_game_injury(team):
     """Roll a single in-game injury for a team (shared by detailed + batch sims).
 
@@ -2786,7 +2790,10 @@ class AdvancedGameSim:
         v = c.get(k)
         if v is None:
             from player_archetypes import get_tendency as _gt
+            from player_traits import get_sim_bonus as _gsb
             v = _gt(p, key)
+            if key in _TRAIT_FREQUENCY:
+                v *= _gsb(p, _TRAIT_FREQUENCY[key])
             c[k] = v
         return v
 
@@ -4554,6 +4561,15 @@ class AdvancedGameSim:
                     shot_chance *= 1.0 / _rush_d
         except Exception:
             pass
+        from player_traits import finish_mult as _trait_finish
+        _behind = (self.score.get(opp_team_name, 0)
+                   - self.score.get(puck_team_name, 0))
+        shot_chance *= _trait_finish(
+            shooter, goalie, shot_type,
+            power_play=getattr(self, "pp_team", None) == puck_team_name,
+            overtime=self.period >= 4,
+            late=self.period == 3 and self.time >= 3300 and abs(_behind) <= 1,
+            playoff=bool(getattr(self, "is_playoff", False)))
         shot_chance = self._apply_chance_grade(
             shot_chance, shooter, goalie, shot_type, puck_team_name,
             opp_team_name, _contest, _screened_now, shooters,

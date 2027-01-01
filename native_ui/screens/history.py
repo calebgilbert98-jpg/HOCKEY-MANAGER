@@ -43,11 +43,14 @@ def _hist(game):
 
 
 def _league_players(game):
-    out = []
+    """Everyone still playing who may have an NHL career on file: a man in
+    the AHL or without a club keeps his place in the book."""
     league = _league(game)
-    for t in (safe_call(lambda: list(league.teams), [], context="history/players_teams") or []):
-        out.extend(safe_call(lambda: list(t.roster), [], context="history/players_roster") or [])
-    return out
+    pools = [getattr(league, "free_agents", None) or []]
+    for t in getattr(league, "teams", None) or []:
+        pools += [getattr(t, "roster", None) or [],
+                  getattr(t, "ahl_roster", None) or []]
+    return list({id(p): p for pool in pools for p in pool}.values())
 
 
 class HistoryScreen(BaseScreen):
