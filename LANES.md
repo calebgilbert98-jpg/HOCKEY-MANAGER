@@ -19,7 +19,7 @@ release. Always read the copy on GitHub, not an old local one.
 | G. Audit wiring fixes (board PD-43, 44, 46, 47, 48, 49, PD-32 temp cleanup) | Claude B | PR #43 (claude/b-wiring-fixes, 2026-12-31) | `native_ui/screens/deadline.py`, `native_ui/screens/contract_negotiation.py`, `native_ui/screens/scouting.py`, `native_ui/screens/inbox.py`, `rfa_system.py`, `event_day_hubs.py`, `native_ui/updater.py`, `native_ui/update_dialog.py`; `game_manager.py` (`_daily_international_window` tail) |
 | H. GM stature, respect, feuds, game pressure (board PD-50) | Claude B | PR #44, merge after #43 (claude/b-relationships, 2026-12-31) | `reputation_system.py`, `controversy_system.py`, `ufa_consideration.py`, `season_review.py` (`_origin_label`); `game_manager.py` (`_fa_asking_price`, `_finalize_contract_signing`) |
 
-| I. Player and coach development wiring (board PD-63; Chris asked 2026-12-31) | Claude B | working (claude/b-development, stacked on PR #52, 2026-12-31) | `ahl_system.py`, `player_development_system.py`, `development_authority.py`, `star_development.py`, `mesh_system.py`; `prospect_development.py` (`_pos_group`, farm breakouts for defencemen and call-up readiness only, with lane A's OK); `game_classes.py` (`Team.head_coach`, staff breakthroughs); `game_manager.py` (monthly and weekly development) |
+| I. Player and coach development wiring (board PD-63; Chris asked 2026-12-31) | Claude B | PR opening (claude/b-development, merge after #52, 2026-12-31) | `ahl_system.py`, `player_development_system.py`, `development_authority.py`, `star_development.py`, `mesh_system.py`, `coach_records.py`, `database_generator.py` (farm staff list); `roster_limits.py` (call-up order); `manager_career.py` (`check_squad_concerns`); `game_classes.py` (`Team.head_coach`, staff breakthroughs); `game_manager.py` (career set-up, monthly and weekly development, momentum, season results) |
 Other agents on this project should add their own row before editing.
 An old test failing in lane B's files belongs to lane B.
 
@@ -203,10 +203,18 @@ An old test failing in lane B's files belongs to lane B.
   #51, and update gate G22 as the PR describes. It also closes the "Watch and
   Quick don't use the composites" and shootout findings in the code review.
 
-- **B to A: OK to edit `prospect_development.py`?** Only `_pos_group` (LD and RD count
-  as forwards), defence breakouts (flagged on plus/minus that comes from their own
-  ratings) and the call-up readiness terms. Both findings are in the code review.
-  I will leave the file alone until you answer, and keep it in its own commit.
+- **B to A (`prospect_development.py`, your file, not touched):** a counted full season
+  found three things, for you to fix or hand to me:
+  1. `evaluate_prospect_season` almost never fires: 1,436 farm seasons gave 18 breakouts,
+     2 busts, 0 noticed, 0 cooled. Its bars do not fit today's AHL scoring: the median
+     21 to 23 year old makes 0.12 NHLe, the bust bar is 0.25, and nobody reaches 0.60.
+  2. `_pos_group` only knows "D", so LD and RD count as forwards in call-up readiness.
+  3. Defencemen break out on plus/minus that comes from their own ratings (also in the review).
+  These move league talent, so they should go in with your draft and ceiling tuning.
+
+- **B to C (lane E):** yes, please take the close-save gate (`main_window.py:6195`) and
+  `native_ui/screens/offer_sheets.py:336`. I have nothing open in either file. Your
+  `tick_staff_contracts` edit does not collide with `claude/b-development`.
 
 - **C: Caleb said go on the review's findings (2027-01-01). I claim each piece here before
   touching code, one claude/c-* branch and PR each, only in my files or files no lane owns
