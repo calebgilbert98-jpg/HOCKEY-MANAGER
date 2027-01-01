@@ -72,7 +72,8 @@ from datetime import date, timedelta
 from functools import lru_cache
 from typing import Any, Dict, List, Optional, Tuple
 
-from world_leagues import MORE_LEAGUES, PAR_OFFSET
+from world_leagues import (CLUBS_2026, MORE_LEAGUES, PAR_OFFSET,
+                           PLAYOFF_CLUBS, rows as _rows)
 
 __all__ = [
     "LEAGUES", "league_codes", "ensure_state", "ensure_season",
@@ -227,9 +228,9 @@ LEAGUES: Dict[str, Dict[str, Any]] = {
 # catalogue stays compact. par mirrors prospect_development
 # LEAGUE_ENVIRONMENTS for the same codes. All default to view-only
 # detail (sim_detail_levels); enhanced is a per-league user upgrade.
-def _gen_clubs(cities, names):
+def _gen_clubs(cities, names, used=()):
     rows = []
-    used = set()
+    used = set(used)
     for i, city in enumerate(cities):
         abbr = "".join(w[0] for w in city.replace("-", " ").split())[:3].upper()
         if len(abbr) < 3:
@@ -401,11 +402,48 @@ for _code, _row in MORE_LEAGUES.items():
         clubs=_gen_clubs(*map(list, zip(*_row["clubs"]))))
 del _LEAGUE_EXTRA
 
+
+def _bring_up_to_date(code: str, renamed: str, joined: str) -> None:
+    clubs = LEAGUES[code]["clubs"]
+    by_id = {c["id"]: c for c in clubs}
+    known = {cid for cid, _city, _name in _rows(renamed)}
+    for cid, city, name in _rows(renamed):
+        by_id[cid].update(city=city, name=name)
+    new = _rows(joined)
+    for club in _gen_clubs([c for _i, c, _n in new],
+                           [n for _i, _c, n in new], by_id) if new else ():
+        clubs.append({**club, "joined": True})
+        known.add(club["id"])
+    abroad = LEAGUES[code]["route"] == "europe"
+    for club in clubs:
+        # "Frolunda HC", not "Gothenburg Frolunda HC"; clubs abroad that
+        # have no row above are still "City Nickname".
+        club["full"] = club["name"] if abroad and club["id"] in known \
+            else f"{club['city']} {club['name']}"
+
+
+for _code, (_old, _new) in CLUBS_2026.items():
+    _bring_up_to_date(_code, _old, _new)
+
+
+def _season_clubs(ls, code: str) -> List[Dict[str, str]]:
+    """The clubs playing this season. One added to the game while a
+    career's season is under way starts in the next one."""
+    return [c for c in LEAGUES[code]["clubs"] if c["id"] in ls["standings"]]
+
+
+def _season_ids(ls, code: str) -> List[str]:
+    return [c["id"] for c in _season_clubs(ls, code)]
+
+
+def playoff_places(code: str) -> int:
+    return PLAYOFF_CLUBS.get(code, 8)
+
 _CHL = ("OHL", "WHL", "QMJHL")
 _CLUB_INDEX = {code: {c["id"]: c for c in spec["clubs"]}
                for code, spec in LEAGUES.items()}
-_SCHEDULE_CACHE: Dict[Tuple[str, int, int], List[Dict[str, Any]]] = {}
-_FIXTURES_BY_DATE: Dict[Tuple[str, int, int],
+_SCHEDULE_CACHE: Dict[Tuple[str, int, int, int], List[Dict[str, Any]]] = {}
+_FIXTURES_BY_DATE: Dict[Tuple[str, int, int, int],
                         Dict[str, List[Dict[str, Any]]]] = {}
 
 
@@ -628,8 +666,12 @@ def ensure_season(league, season: int) -> Dict[str, Any]:
                   "reg_done": False, "awards": [], "playoffs": None,
                   "champion": None, "runner_up": None}
             bucket["leagues"][code] = ls
+        begun = (_last_day(league, state)
+                 >= _window_dates(code, int(season))[0])
         for c in LEAGUES[code]["clubs"]:
             if c["id"] not in ls["standings"]:
+                if c.get("joined") and begun:
+                    continue
                 ls["standings"][c["id"]] = _fresh_record()
             if c["id"] not in ls["strengths"]:
                 ls["strengths"][c["id"]] = _base_strength(
@@ -688,31 +730,40 @@ def _league_state(league, code: str, season: Optional[int] = None):
 # Schedule (deterministic, regenerated, cached -- never persisted)
 # ---------------------------------------------------------------------------
 
-def schedule(code: str, season: int, base_seed: int) -> List[Dict[str, Any]]:
+def schedule(code: str, season: int, base_seed: int,
+             club_ids=None) -> List[Dict[str, Any]]:
     """Full regular-season fixture list for one league/season.
 
     Circle-method round robin repeated (fixtures reversed on alternate
     cycles) until every club has its target game count; rounds are
-    matchdays spread evenly over the league window (NCAA Fri/Sat).
+    matchdays spread evenly over the league window (NCAA Fri/Sat). With
+    an odd number of clubs one sits out each round, and more rounds are
+    played to make up for it. ``club_ids``: this season's clubs, when the
+    league has since grown.
     """
-    key = (code, int(season), int(base_seed))
+    spec = LEAGUES[code]
+    clubs = list(club_ids or (c["id"] for c in spec["clubs"]))
+    key = (code, int(season), int(base_seed), len(clubs))
     cached = _SCHEDULE_CACHE.get(key)
     if cached is not None:
         return cached
-    spec = LEAGUES[code]
-    clubs = [c["id"] for c in spec["clubs"]]
-    n = len(clubs)
     rng = random.Random(f"pipeline-sched-{base_seed}-{season}-{code}")
     order = clubs[:]
     rng.shuffle(order)
     rounds_needed = int(spec["games"])
+    if len(order) % 2:
+        rounds_needed = math.ceil(rounds_needed * len(order)
+                                  / (len(order) - 1))
+        order.append(None)
+    n = len(order)
     # One circle cycle = n-1 rounds, everyone plays everyone once.
     cycle: List[List[Tuple[str, str]]] = []
     ring = order[:]
     for _ in range(n - 1):
         pairs = []
         for i in range(n // 2):
-            pairs.append((ring[i], ring[n - 1 - i]))
+            if None not in (ring[i], ring[n - 1 - i]):
+                pairs.append((ring[i], ring[n - 1 - i]))
         cycle.append(pairs)
         ring = [ring[0], ring[-1]] + ring[1:-1]
     fixtures: List[List[Tuple[str, str]]] = []
@@ -753,7 +804,7 @@ def schedule(code: str, season: int, base_seed: int) -> List[Dict[str, Any]]:
     for f in out:
         by_date.setdefault(f["date"], []).append(f)
     _FIXTURES_BY_DATE[key] = by_date
-    if len(_SCHEDULE_CACHE) > 40:
+    if len(_SCHEDULE_CACHE) > 60:
         old = next(iter(_SCHEDULE_CACHE))
         _SCHEDULE_CACHE.pop(old, None)
         _FIXTURES_BY_DATE.pop(old, None)
@@ -761,10 +812,11 @@ def schedule(code: str, season: int, base_seed: int) -> List[Dict[str, Any]]:
 
 
 def _fixtures_on(code: str, season: int, base_seed: int,
-                 on_date: date) -> List[Dict[str, Any]]:
-    schedule(code, season, base_seed)
-    return _FIXTURES_BY_DATE.get((code, int(season), int(base_seed)),
-                                 {}).get(on_date.isoformat(), [])
+                 on_date: date, club_ids) -> List[Dict[str, Any]]:
+    schedule(code, season, base_seed, club_ids)
+    return _FIXTURES_BY_DATE.get(
+        (code, int(season), int(base_seed), len(club_ids)),
+        {}).get(on_date.isoformat(), [])
 
 
 # ---------------------------------------------------------------------------
@@ -891,7 +943,8 @@ def _tracked_players(league) -> List[Tuple[Any, Any, Dict[str, Any]]]:
 
 
 def _club_loads(league, code: str) -> Dict[str, float]:
-    loads = {c["id"]: 0.0 for c in LEAGUES[code]["clubs"]}
+    loads = {c["id"]: 0.0
+             for c in _season_clubs(_league_state(league, code)[2], code)}
     par = float(LEAGUES[code]["par"])
     for _team, p, st in _tracked_players(league):
         if st.get("league") != code:
@@ -918,10 +971,8 @@ def assign_club(league, player, st: Dict[str, Any]) -> Optional[str]:
     _by = st.get("club_by_league")
     if kept and isinstance(_by, dict) and _by.get(code) == kept \
             and kept in _CLUB_INDEX[code]:
-        if _invented(league, code) is not None:
-            # Careers started before clubs were invented still carry
-            # the real name.
-            st["club_name"] = _club(league, code, kept)["full"]
+        # A career can have been saved under the club's older name.
+        st["club_name"] = _club(league, code, kept)["full"]
         return kept
     by_league = st.get("club_by_league")
     if not isinstance(by_league, dict):
@@ -1018,7 +1069,7 @@ def _refresh_strengths(league, bucket, season: int, epoch: int,
         ls = bucket["leagues"][code]
         if ls.get("strength_epoch") == epoch:
             continue
-        for c in LEAGUES[code]["clubs"]:
+        for c in _season_clubs(ls, code):
             cid = c["id"]
             bonus = max(-1.5, min(2.5, contrib.get((code, cid), 0.0)))
             ls["strengths"][cid] = round(
@@ -1231,7 +1282,7 @@ def _sorted_clubs(ls, code: str) -> List[str]:
         return (-int(r["pts"]), -int(r["rw"]),
                 -(int(r["gf"]) - int(r["ga"])), -int(r["gf"]),
                 -int(r["w"]) - int(r["otw"]), cid)
-    return sorted((c["id"] for c in LEAGUES[code]["clubs"]), key=key)
+    return sorted(ls["standings"], key=key)
 
 
 # ---------------------------------------------------------------------------
@@ -1389,9 +1440,12 @@ def _decide_awards(league, state, bucket, code: str, season: int,
 # ---------------------------------------------------------------------------
 
 def _seed_bracket(ls, code: str, season: int) -> Dict[str, Any]:
-    seeds = _sorted_clubs(ls, code)[:8]
-    pairs = [(seeds[0], seeds[7]), (seeds[3], seeds[4]),
-             (seeds[1], seeds[6]), (seeds[2], seeds[5])]
+    n = playoff_places(code)
+    seeds = _sorted_clubs(ls, code)[:n]
+    order = [0]                 # 1-8, 4-5, 2-7, 3-6 and the same for 16
+    while len(order) < n // 2:
+        order = [x for i in order for x in (i, len(order) * 2 - 1 - i)]
+    pairs = [(seeds[i], seeds[n - 1 - i]) for i in order]
     rounds = [[{"home": h, "away": a, "hw": 0, "aw": 0, "games": [],
                 "winner": None, "round": 0, "slot": i}
                for i, (h, a) in enumerate(pairs)]]
@@ -1401,10 +1455,11 @@ def _seed_bracket(ls, code: str, season: int) -> Dict[str, Any]:
 
 
 def _round_name(code: str, rnd: int, total_rounds: int = 3) -> str:
-    if code == "NCAA":
-        return ("Quarterfinal", "Frozen Four semifinal",
-                "National Championship")[min(rnd, 2)]
-    return ("Quarterfinal", "Semifinal", "Final")[min(rnd, 2)]
+    names = ("Regional semifinal", "Regional final",
+             "Frozen Four semifinal", "National Championship") \
+        if code == "NCAA" else \
+        ("First round", "Quarterfinal", "Semifinal", "Final")
+    return names[max(0, min(3, rnd + 4 - total_rounds))]
 
 
 def _playoff_game_due(code: str, season: int, series, on_date: date) -> bool:
@@ -1713,7 +1768,8 @@ def _advance_one_date(league, state, bucket, season: int,
         start, end = _window_dates(code, season)
         if start <= on_date <= end and not ls.get("reg_done"):
             for fixture in _fixtures_on(code, season,
-                                        state["base_seed"], on_date):
+                                        state["base_seed"], on_date,
+                                        _season_ids(ls, code)):
                 result = _simulate_game(state, code, fixture["id"],
                                         fixture["home"], fixture["away"],
                                         ls)
@@ -1727,7 +1783,8 @@ def _advance_one_date(league, state, bucket, season: int,
             # Safety net: any fixture dated <= end that a restored /
             # jumped save skipped is played now, in schedule order,
             # so the table is always complete before awards/seeding.
-            total = len(schedule(code, season, state["base_seed"]))
+            total = len(schedule(code, season, state["base_seed"],
+                                   _season_ids(ls, code)))
             if int(ls.get("played", 0)) < total:
                 # Results list is capped; the played counter is the
                 # authority. A shortfall means dates were skipped
@@ -1757,11 +1814,11 @@ def _rebuild_table(state, ls, code: str, season: int):
     snapshot. That is an approximation for skipped time only -- the
     normal day-by-day/catch-up path never rebuilds.
     """
-    ls["standings"] = {c["id"]: _fresh_record()
-                       for c in LEAGUES[code]["clubs"]}
+    ls["standings"] = {c: _fresh_record() for c in ls["standings"]}
     ls["results"] = []
     ls["played"] = 0
-    for fixture in schedule(code, season, state["base_seed"]):
+    for fixture in schedule(code, season, state["base_seed"],
+                                   _season_ids(ls, code)):
         result = _simulate_game(state, code, fixture["id"],
                                 fixture["home"], fixture["away"], ls)
         _apply_result(ls, code, fixture, result)
@@ -1966,16 +2023,17 @@ def _view_only_rows(league, code: str, season: int,
     epoch = min(as_of, end).toordinal() // 7
     par = float(spec["par"])
     three_pt = spec["points"] == "3pt"
+    clubs = _season_clubs(ls, code)
     strengths = {
         club["id"]: float((ls.get("strengths") or {}).get(
             club["id"],
             _base_strength(state, code, season, club["id"])))
-        for club in spec["clubs"]}
+        for club in clubs}
     # Clubs play each other, so each is measured against this league's
     # own average: wins and losses, goals for and against, then balance.
     average = sum(strengths.values()) / max(1, len(strengths))
     rows = []
-    for club in spec["clubs"]:
+    for club in clubs:
         cid = club["id"]
         club = _club(league, code, cid)
         strength = strengths[cid]
@@ -2028,7 +2086,7 @@ def _view_only_rows(league, code: str, season: int,
         champion = rng.choices(top, weights=weights, k=1)[0]["club"]
     for rank, r in enumerate(rows, start=1):
         r["rank"] = rank
-        r["playoff_cut"] = rank <= 8
+        r["playoff_cut"] = rank <= playoff_places(code)
         r["champion"] = champion is not None and r["club"] == champion
     return rows
 
@@ -2072,7 +2130,7 @@ def standings_table(league, code: str,
             "streak": r.get("streak", ""),
             "strength": float((ls.get("strengths") or {}).get(
                 cid, LEAGUES[code]["par"])),
-            "playoff_cut": rank <= 8,
+            "playoff_cut": rank <= playoff_places(code),
             "champion": ls.get("champion") == cid,
         })
     return rows
@@ -2110,7 +2168,8 @@ def upcoming_fixtures(league, code: str, on_date: Optional[date] = None,
     season = int(season or state.get("season") or _season_of(on_date))
     played = {r["id"] for r in ls.get("results") or []}
     out = []
-    for f in schedule(code, season, state["base_seed"]):
+    for f in schedule(code, season, state["base_seed"],
+                                   _season_ids(ls, code)):
         if f["date"] < on_date.isoformat() or f["id"] in played:
             continue
         out.append({"date": f["date"], "league": code,
@@ -2136,7 +2195,8 @@ def playoff_bracket(league, code: str,
     rounds = []
     for rnd, series_list in enumerate(po.get("rounds") or []):
         rounds.append({
-            "round": rnd, "name": _round_name(code, rnd),
+            "round": rnd, "name": _round_name(
+                code, rnd, max(1, len(po.get("seeds") or ())).bit_length() - 1),
             "series": [{
                 "home": s["home"], "away": s["away"],
                 "home_name": _club(league, code, s["home"])["full"],
