@@ -492,9 +492,8 @@ class ManagerScreen(BaseScreen):
         board = self._board()
         if board is None:
             return
-        cd = safe_call(lambda: getattr(
-            getattr(self.game, "game_manager", None) or self.game,
-            "current_date", None), context='manager/_on_request_patience')
+        cd = getattr(getattr(self.game, "game_manager", None) or self.game,
+                     "current_date", None)
         today = cd.isoformat() if cd is not None and hasattr(
             cd, "isoformat") else ""
         try:

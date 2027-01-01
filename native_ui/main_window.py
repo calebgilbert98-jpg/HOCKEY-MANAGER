@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import (
     Qt, QTimer, Signal, Slot, QSettings, QCoreApplication,
-    QEventLoop, QEvent)
+    QEvent)
 from PySide6.QtGui import QAction, QColor, QFont, QShortcut, QKeySequence
 
 from .theme import THEME_QSS, theme_qss, TOKENS, style_text
@@ -405,7 +405,7 @@ def _inbox_unread_count(game, gm, team=None):
 def _delegate_auto_lines(team):
     """Set-lines delegate: Auto Best all lines/units, saved to
     team.lineup (same builder the Lines screen uses)."""
-    from native_ui.screens.lines import build_auto_lineup
+    from auto_lineup import build_auto_lineup
     players = list(getattr(team, "roster", None) or [])
     fresh = build_auto_lineup(players)
     if not fresh:
@@ -1988,6 +1988,7 @@ class HubPage(QWidget):
         labels = dict(HUB_WIDGET_GROUPS[group])
         dlg = QDialog(self)
         dlg.setObjectName("hub-paint-dialog")
+        dlg.setAttribute(Qt.WA_DeleteOnClose)
         dlg.setWindowTitle("Paint — %s" % labels.get(key, key))
         dlg.setMinimumWidth(360)
         roles, extras = self._roles(), self._extras()
@@ -2089,6 +2090,11 @@ class HubPage(QWidget):
         dlg._hex_edit = hex_edit
         dlg._paint_state = state
         self._paint_dialog = dlg
+
+        def _gone(*_):
+            if self._paint_dialog is dlg:
+                self._paint_dialog = None
+        dlg.finished.connect(_gone)
         dlg.show()
         return dlg
 
@@ -2601,6 +2607,7 @@ class HubPage(QWidget):
             "snapshot_preset": self._hub_theme_preset,
             "snapshot_visible": copy.deepcopy(self._hub_visible),
             "snapshot_order": copy.deepcopy(self._hub_order),
+            "snapshot_widgets": copy.deepcopy(self._hub_widget_config),
             "snapshot_sizes": copy.deepcopy(self._hub_sizes),
             "snapshot_paint": copy.deepcopy(self._hub_paint),
         }
@@ -2998,6 +3005,11 @@ class HubPage(QWidget):
             self._hub_order = copy.deepcopy(state["snapshot_order"])
             self._hub_sizes = copy.deepcopy(state["snapshot_sizes"])
             self._hub_paint = copy.deepcopy(state["snapshot_paint"])
+            if self._hub_widget_config != state["snapshot_widgets"]:
+                self._hub_widget_config = state["snapshot_widgets"]
+                self._save_widget_config()
+                if self._hub_ctx:
+                    self._fill_extra_panels(*self._hub_ctx)
             self._apply_widget_prefs()
             self._apply_hub_theme(state["snapshot_theme"],
                                   preset=state["snapshot_preset"])
@@ -3042,8 +3054,14 @@ class HubPage(QWidget):
         # widgets -- minimums measured head-only and rows were
         # squeezed to 33px.  Flush layout requests first.
         try:
-            QCoreApplication.processEvents(
-                QEventLoop.ExcludeUserInputEvents)
+            # By hand: running the whole event loop here let timers fire
+            # in the middle of a refresh.
+            for panel in self.findChildren(QFrame):
+                for row in panel.findChildren(
+                        QWidget, options=Qt.FindDirectChildrenOnly):
+                    if not row.testAttribute(Qt.WA_WState_ExplicitShowHide):
+                        row.show()
+            QCoreApplication.sendPostedEvents(None, QEvent.LayoutRequest)
         except Exception:
             _log.debug("suppressed exception", exc_info=True)
         visible = []
@@ -3376,10 +3394,9 @@ class HubPage(QWidget):
     def _match_result(self, g, game=None, gm=None):
         """Authoritative result record for a schedule entry.
 
-        Canonical join: the sim engine never sets a 'played' flag (or
-        scores) on raw league.schedule entries, so completion and scores
-        come from joining gm.game_results by date + matchup -- the same
-        join _game_played_state uses in native_ui/screens/schedule.py.
+        Scores are not on the raw league.schedule entries: they come from
+        joining gm.game_results by date + matchup, the same join
+        _game_played_state uses in native_ui/screens/schedule.py.
         Returns the result dict, or None when the game is unplayed.
         """
         try:
@@ -3397,11 +3414,9 @@ class HubPage(QWidget):
     def _sched_played(self, g, game=None, gm=None):
         """Check if a schedule entry is completed.
 
-        Canonical check: join against the result record by date + matchup
-        (_match_result). The raw entry's 'played' flag is never set by the
-        sim engine, so reading the flag alone leaves completed games in
-        "upcoming". Watched games count as complete too: watch.py marks
-        the entry 'watched' and records its result in game_results.
+        The engine stamps finished entries 'played' and watch.py marks its
+        own 'watched'. Entries from before the stamp existed are found by
+        joining the result record by date + matchup (_match_result).
         """
         if bool(self._game_val(g, "played", default=False)):
             return True
@@ -3958,10 +3973,9 @@ class HubPage(QWidget):
     def _refresh_show_loading(self, stage=""):
         """First-paint loading overlay with the real stage name.
 
-        Shown only before the hub has ever painted; the event-loop
-        yield between stages lets the label actually paint/update
-        (a single processEvents at the start froze it for the
-        whole refresh).  No percentage: stages are named, never
+        Shown only before the hub has ever painted; repainted at each
+        stage without running the event loop (a timer firing mid-refresh
+        could start another one).  No percentage: stages are named, never
         quantified with a made-up fraction."""
         try:
             self._loading.setText(
@@ -3971,7 +3985,7 @@ class HubPage(QWidget):
             self._loading.move(0, 0)
             self._loading.show()
             self._loading.raise_()
-            QApplication.processEvents()
+            self._loading.repaint()
         except Exception:
             _log.debug("suppressed in _refresh_show_loading", exc_info=True)
 
@@ -4103,11 +4117,12 @@ class HubPage(QWidget):
                 # the preseason opener Sep 22 (engine schedule:
                 # exhibitions Sep 22-Oct 5, opener Oct 8).
                 if wins + losses + otl == 0 and hasattr(date, "month"):
+                    from training_camp import CAMP_END
                     if date.month == 9 and date.day < 22:
                         self.record_label.setText("TRAINING CAMP")
                         self._phase_pill = (
-                            "Training camp \u2014 preseason "
-                            "opener Sep 22")
+                            "Training camp to Sep %d \u2014 preseason "
+                            "opener Sep 22" % CAMP_END[1])
                     elif (date.month == 9
                           or (date.month == 10 and date.day < 8)):
                         self.record_label.setText("PRESEASON")
@@ -5589,21 +5604,8 @@ class HubPage(QWidget):
 
     @staticmethod
     def _morale_label(m):
-        try:
-            from career import morale_label as _ml
-            return _ml(int(m))
-        except Exception:
-            _log.debug("suppressed in _morale_label", exc_info=True)
-        m = int(m)
-        if m >= 85:
-            return "Superb"
-        if m >= 65:
-            return "Good"
-        if m >= 45:
-            return "Okay"
-        if m >= 25:
-            return "Poor"
-        return "Abysmal"
+        from manager_career import morale_label
+        return morale_label(int(m))
 
     @staticmethod
     def _select_prospects(scored, count=5):
@@ -5920,9 +5922,8 @@ class HubPage(QWidget):
                             continue
                         # date-driven: a game dated after today isn't played; a
                         # game on/before today is played iff it has a recorded
-                        # result. The raw entry's 'played' flag is dead (the
-                        # sim never sets it), so the canonical results join
-                        # decides -- unplayed past games show no fake FINAL.
+                        # result (_sched_played), so an unplayed past game
+                        # shows no fake FINAL.
                         if today is not None and gd > today:
                             continue
                         if not self._sched_played(g, game, gm):
@@ -6169,6 +6170,13 @@ class MainWindow(QMainWindow):
             _log.debug("suppressed main_menu launch", exc_info=True)
 
     def closeEvent(self, event):
+        if getattr(self, "_continue_worker_in_flight", False):
+            # Saving (or leaving) halfway through a day would lose it.
+            event.ignore()
+            self._notify_info("Simulation in progress",
+                              "The day is still being played. Close the game "
+                              "once it finishes.")
+            return
         try:
             from native_ui.screens.settings import get_setting
             if get_setting("ui_preferences",
@@ -7132,8 +7140,6 @@ class MainWindow(QMainWindow):
                         + "\n\nYour career is still on the date "
                         "shown; nothing was advanced.")
                     self._pending_daily_results = False
-                elif cancelled:
-                    self._pending_daily_results = False
                 else:
                     self._refresh_after_continue()
 
@@ -7143,7 +7149,8 @@ class MainWindow(QMainWindow):
             try:
                 _continue_dlg = run_threaded(
                     self, "Simulating day...", _do_sim,
-                    on_done=_on_done, status="Simulating day...")
+                    on_done=_on_done, status="Simulating day...",
+                    cancelable=False)    # a day is played whole
             except Exception:
                 # Never leave the latch set on a synchronous start failure
                 # (the outer except swallows it) -- that would brick Continue.
@@ -7225,20 +7232,7 @@ class MainWindow(QMainWindow):
     def _user_game_today(self):
         try:
             gm = getattr(self.game, "game_manager", None) or self.game
-            team = getattr(gm, "user_team", None)
-            tname = getattr(team, "team_name", "") or ""
-            today = getattr(gm, "current_date", None)
-            league = getattr(gm, "league", None)
-            for g in getattr(league, "schedule", None) or []:
-                if isinstance(g, (tuple, list)) and len(g) >= 3:
-                    gd, home, away = g[0], g[1], g[2]
-                    hn = home if isinstance(home, str) else getattr(
-                        home, "team_name", "")
-                    an = away if isinstance(away, str) else getattr(
-                        away, "team_name", "")
-                    if gd == today and tname in (hn, an):
-                        return True
-            return False
+            return gm._career_user_game_today() is not None
         except Exception:
             return True  # unknown: don't chain
 
@@ -7512,10 +7506,13 @@ class MainWindow(QMainWindow):
         """Update continue-button state: wait cursor + status on the hub."""
         try:
             from PySide6.QtWidgets import QApplication
+            # The engine reports several steps per day and "done" once.
             if busy:
-                QApplication.setOverrideCursor(Qt.WaitCursor)
+                if QApplication.overrideCursor() is None:
+                    QApplication.setOverrideCursor(Qt.WaitCursor)
             else:
-                QApplication.restoreOverrideCursor()
+                while QApplication.overrideCursor() is not None:
+                    QApplication.restoreOverrideCursor()
             if status:
                 print(f"[native] continue: {status}")
         except Exception:
@@ -7807,7 +7804,8 @@ class MainWindow(QMainWindow):
         dlg.setWindowTitle("Can't advance yet")
         dlg.setMinimumWidth(600)
         layout = QVBoxLayout(dlg)
-        title = QLabel(f"{len(blockers)} things need your attention")
+        title = QLabel("1 thing needs your attention" if len(blockers) == 1
+                       else f"{len(blockers)} things need your attention")
         title.setObjectName("dialog-title")
         layout.addWidget(title)
         return dlg, layout
@@ -8591,15 +8589,16 @@ class MainWindow(QMainWindow):
 
 
 def _nav_error(msg):
-    """Surface navigation/registration failures visibly.
+    """Record a navigation/registration failure.
 
     The Windows build runs with console=False, so print() goes nowhere.
-    Write to a log file next to the executable AND pop a message box for
-    the critical setup path.
+    Writes to logs/puck_dynasty_errors.log in the player's data folder;
+    callers show the dialog where one is needed.
     """
     try:
-        import os
-        log_path = os.path.join(os.path.dirname(os.path.abspath(sys.argv[0])),
+        import user_paths
+        os.makedirs(user_paths.logs_dir(), exist_ok=True)
+        log_path = os.path.join(user_paths.logs_dir(),
                                 "puck_dynasty_errors.log")
         with open(log_path, "a", encoding="utf-8") as f:
             import datetime

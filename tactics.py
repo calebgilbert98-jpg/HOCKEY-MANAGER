@@ -1084,6 +1084,19 @@ def ensure_team_tactics(team: Any) -> Dict[str, str]:
     return team_tactics(team)
 
 
+def forecheck_shape(team: Any) -> str:
+    """'2-1-2', '1-2-2' or '1-4'. A person's club uses the forecheck pill on
+    the Tactics screen; every other club's follows from its systems."""
+    from game_classes import is_human_managed
+    if is_human_managed(team):
+        return getattr(team, "tactic_forecheck", "2-1-2") or "2-1-2"
+    systems = getattr(team, "tactics", None) or {}
+    if systems.get("neutral_zone") == "nz_trap_131":
+        return "1-4"
+    return ("1-2-2" if systems.get("forecheck") == "forecheck_122"
+            else "2-1-2")
+
+
 def _bust_tactics_cache(team: Any) -> None:
     try:
         team._tactics_cache = None
@@ -1121,10 +1134,15 @@ def set_team_system(team: Any, category: str, system_key: str,
 
 
 def get_tactics_control(team: Any) -> str:
-    """Who owns the whiteboard: 'coach' (default) or 'gm'."""
+    """Who owns the whiteboard: 'coach' or 'gm'. Until someone decides, a
+    person runs their own club's systems and a coach runs everyone else's."""
     try:
         c = getattr(team, "tactics_control", None)
-        return c if c in ("coach", "gm") else "coach"
+        if c in ("coach", "gm"):
+            return c
+        person = (getattr(team, "is_user_team", False)
+                  or getattr(team, "is_human_managed", False))
+        return "gm" if person is True else "coach"
     except Exception:
         return "coach"
 

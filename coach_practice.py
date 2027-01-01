@@ -139,15 +139,11 @@ def _role_of(staff: Any) -> str:
 def head_coach_of(team: Any) -> Optional[Any]:
     """The team's head coach, or None.
 
-    Prefers NHL-assignment staff: team.staff now also carries the club's
-    AHL coaches, who must never be picked as the NHL bench boss.
+    The one lookup everybody uses; the club's AHL coaches are never picked
+    as the NHL bench boss.
     """
-    cands = [stf for stf in _staff_list(team)
-             if "Head Coach" in _role_of(stf)]
-    for stf in cands:
-        if (getattr(stf, "assignment", "nhl") or "nhl") == "nhl":
-            return stf
-    return cands[0] if cands else None
+    from reputation_system import _head_coach_of
+    return _head_coach_of(team)
 
 
 def assistants_of(team: Any) -> List[Any]:

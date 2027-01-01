@@ -557,7 +557,7 @@ def resolve_game_lineup(team, context=None):
     cause. Absent == regular-season game.
 
     Precedence:
-      1. suspension scrub (mutates the stored team.lineup in place);
+      1. suspension scrub;
       2. GM lines: user_controlled_lines() (line_control == 'gm' with a
          stored user-set lineup -- the GM's set lines are the law);
       3. the team's stored lineup (e.g. user team arranged in the editor);
@@ -570,6 +570,28 @@ def resolve_game_lineup(team, context=None):
     helpers already; the suspension scrub is lazy-imported, preserving the
     no-module-level-cross-import convention.
     """
+    # All of it happens on a copy: tonight's covers, scratches and
+    # play-hurt calls never rewrite the lines the club has stored.
+    own = getattr(team, 'lineup', None)
+    if not isinstance(own, dict) or not own:
+        return _resolve_game_lineup(team, context)
+    team.lineup = _copy_lineup(own)
+    try:
+        return _resolve_game_lineup(team, context)
+    finally:
+        team.lineup = own
+
+
+def _copy_lineup(value):
+    """A lineup dict with its own lists; the players are shared."""
+    if isinstance(value, dict):
+        return {k: _copy_lineup(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_copy_lineup(v) for v in value]
+    return value
+
+
+def _resolve_game_lineup(team, context):
     # Suspended players can't dress: scrub them from a stored
     # lineup before the sim reads it (fresh builds already filter
     # via best_lines' _healthy).

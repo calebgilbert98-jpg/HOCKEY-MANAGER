@@ -108,6 +108,7 @@ _ENGINE_ALLOWLIST = [
     # Item 10 (2026-12-29): closure modules Items 1-9 + earlier work
     # added without updating this allowlist (r18 was failing); plus
     # game_manager_mp, the Item 10 GameManager extract.
+    "auto_lineup",
     "bulk_event_model",
     "coach_role_requests",
     "decision_journal",

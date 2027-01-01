@@ -340,16 +340,6 @@ class AnalyticsModel(Enum):
     CLUTCH_FACTOR = "clutch_factor"
 
 
-class PerformanceMetric(Enum):
-    GOALS_ABOVE_EXPECTED = "goals_above_expected"
-    SAVES_ABOVE_EXPECTED = "saves_above_expected"
-    POINTS_ABOVE_REPLACEMENT = "points_above_replacement"
-    WAR = "wins_above_replacement"
-    CLUTCH_RATING = "clutch_rating"
-    DEFENSIVE_IMPACT = "defensive_impact"
-    OFFENSIVE_ZONE_IMPACT = "offensive_zone_impact"
-    SPECIAL_TEAMS_VALUE = "special_teams_value"
-
 class TrendDirection(Enum):
     IMPROVING = "improving"
     DECLINING = "declining"
@@ -483,8 +473,9 @@ _GAMESIM_XG_BASE_MULT = 2.15
 # 2026-12-29 retarget: 1.25 -> 0.65. At ~3.0 GPG the ^1.25
 # double-channel (entry + shot) over-manufactured ties:
 # season-form OT 31.8% vs NHL 20.7% (bulk ^0.38 single channel
-# measured 22.5%).
-GAMESIM_SS_EXP = 0.35  # iter2: OT still 30.5% at 0.65
+# measured 22.5%). OT was still 30.5% at 0.65, so the live value is 0.35;
+# the exponents above are history.
+GAMESIM_SS_EXP = 0.35
 # Shot-volume/PP lane 2026-12-24 (qa_event_season paired 2x164g):
 # anchor 0.76 baseline GPG 2.708 SOG 33.7 SV .926 PP 17.7. Iter1
 # (OZ gate .60->.525, xG base 1.90->2.15, PP contest .35->.18,
@@ -628,6 +619,11 @@ def _micro_summary(sim):
         return _cme.ledger_summary(getattr(sim, "micro_event_ledger", None))
     except Exception:
         return {"counts": {}, "teams": {}, "players": {}, "log_tail": []}
+
+
+def _forecheck_shape(team):
+    import tactics
+    return tactics.forecheck_shape(team)
 
 
 def st_destack_excluded_ids(lineup, special_unit):
@@ -1116,6 +1112,7 @@ class GameSim:
         self._punishment_orders = {}   # team_name -> order_punishment() dict
         self._home_coach = None
         self._away_coach = None
+        self._bench_systems = []    # (team, systems, familiarity) pre-tweak
         self._tactics_tweaks = set()  # team names that already adjusted tonight
         try:
             from reputation_system import game_tension_breakdown
@@ -1206,6 +1203,9 @@ class GameSim:
         # sits; the team dresses a substitute at full strength (no manpower
         # change), mirroring NHL Rule 22.
         self._misconduct_bench = []
+        # Where men and puck drift to has its own random stream, so a
+        # change in presentation never shifts the decisions.
+        self._pos_rng = random.Random(random.getrandbits(64))
         # Beta-telemetry counters (see telemetry.py)
         self.penalties_called = 0
         self.home_penalties_called = 0
@@ -1234,10 +1234,14 @@ class GameSim:
         # season (injured/traded/duplicated slots included). Resolve --
         # and scrub stale slots -- for both clubs every game, exactly
         # like AdvancedGameSim. Fall back to default lines on failure.
+        self._club_lineups = []
         for _tm in (self.home_team, self.away_team):
             try:
                 from quick_sim import resolve_game_lineup as _rgl
+                _own = getattr(_tm, "lineup", None)
                 _tm.lineup = _rgl(_tm, {"playoffs": bool(self.is_playoff)})
+                if _own:    # tonight's lines only; run() hands his back
+                    self._club_lineups.append((_tm, _own))
             except Exception:
                 self._ensure_default_lineup(_tm)
 
@@ -2269,9 +2273,6 @@ class GameSim:
             'special_teams_adjustments': [],
             'analytics_driven_decisions': []
         }
-        
-        # Initialize Stage 9 systems
-        self._initialize_stage9_systems()
 
     def _initialize_stage9_systems(self):
         """
@@ -2796,6 +2797,20 @@ class GameSim:
         return momentum_factors / len(team.roster)
 
     def run(self):
+        """Play the game, then give each club back its own lines and systems:
+        what changed for tonight ends with the night."""
+        try:
+            return self._run_game()
+        finally:
+            for team, lineup in self._club_lineups:
+                team.lineup = lineup
+            for team, systems, familiarity in self._bench_systems:
+                team.tactics = systems
+                team.tactics_familiarity = familiarity
+                team._tactics_cache = None
+            self._club_lineups, self._bench_systems = [], []
+
+    def _run_game(self):
         """Runs the entire game simulation from period 1 through OT/shootout if necessary."""
         # Exact perf: prime deployment direction cache for this game
         # (see shift_engine.prime_team_directions); removed before
@@ -2922,7 +2937,7 @@ class GameSim:
         # non-hit mechanism share (0.22/team-game); the hit path above
         # is scaled to its ~0.09 share, total ~0.31 like every engine.
         try:
-            if True:
+            if self.record_stats:   # exhibitions sideline nobody
                 import injury_data as _inj_gs
                 for _team in (self.home_team, self.away_team):
                     _victim, _spec = _inj_gs.roll_general_injury(_team)
@@ -3156,7 +3171,8 @@ class GameSim:
         try:
             from mesh_system import record_performance as _rec
             _is_po = bool(getattr(self, "is_playoff", False))
-            for _stats in self.game_stats.values():
+            for _stats in (self.game_stats.values()
+                           if self.record_stats else ()):
                 _pl = _stats.get('player')
                 if _pl is None:
                     continue
@@ -3178,11 +3194,12 @@ class GameSim:
         # drives target-on-back / trap-game compression. Additive; never
         # touches stat flow.
         try:
-            import parity_engine as _pe2
-            _pe2.record_result(
-                self.home_team, self.away_team,
-                self.home_score > self.away_score,
-                went_ot=self.period > 3)
+            if self.record_stats and not self.preseason:
+                import parity_engine as _pe2
+                _pe2.record_result(
+                    self.home_team, self.away_team,
+                    self.home_score > self.away_score,
+                    went_ot=self.period > 3)
         except Exception:
             pass
 
@@ -3345,6 +3362,9 @@ class GameSim:
                 if not tw:
                     continue
                 self._tactics_tweaks.add(tname)
+                self._bench_systems.append(
+                    (team, dict(team.tactics),
+                     getattr(team, "tactics_familiarity", 85)))
                 _tx.set_team_system(team, tw["category"], tw["new_key"],
                                     mid_game=True)
                 line = tw.get("line", "")
@@ -3458,7 +3478,10 @@ class GameSim:
                 self._analyze_situational_context()
             
             # Stage 10: Update ML predictions and learning
-            if self.clock % 300 == 0:  # Update every 5 minutes of game time
+            # Every 5 minutes of game time, whatever the tick length.
+            _ml_mark = (self.period, int(self.clock // 300))
+            if _ml_mark != getattr(self, "_ml_mark", None):
+                self._ml_mark = _ml_mark
                 self._update_ml_predictions()
 
             # Determine what happens based on current zone and possession.
@@ -4545,7 +4568,7 @@ class GameSim:
                 pressure *= (sum(self._energy_mult(p)
                                  for p in top_fc)
                              / max(1, len(top_fc)))
-                fc = getattr(other, "tactic_forecheck", "2-1-2")
+                fc = _forecheck_shape(other)
                 pressure *= {"2-1-2": 1.05, "1-2-2": 1.0,
                              "1-4": 0.85}.get(fc, 1.0)
                 skill = (float(getattr(clearer, "passing", 70))
@@ -4959,7 +4982,7 @@ class GameSim:
             # Forecheckers tire too: a gassed forecheck leans on nothing.
             pressure *= self._energy_mult(best_forechecker)
             # Coach's forecheck sets the commitment on the clear attempt too.
-            fc = getattr(attacking_team, "tactic_forecheck", "2-1-2")
+            fc = _forecheck_shape(attacking_team)
             pressure *= {"2-1-2": 1.05, "1-2-2": 1.0, "1-4": 0.85}.get(fc, 1.0)
 
         # Clear attempt (per-attribute average of the 3 clear attributes)
@@ -5021,7 +5044,7 @@ class GameSim:
                          / max(1, len(top_fc)))
             # Coach's forecheck sets the commitment: 2-1-2 leans on the
             # breakout hard, 1-4 concedes the zone and barely pressures.
-            fc = getattr(defending_team, "tactic_forecheck", "2-1-2")
+            fc = _forecheck_shape(defending_team)
             pressure *= {"2-1-2": 1.05, "1-2-2": 1.0, "1-4": 0.85}.get(fc, 1.0)
         
         # Forecheck pressure is physical: finish the check on the breakout passer
@@ -5383,8 +5406,8 @@ class GameSim:
         return [x, y]
 
     def _ppos_place(self, p, x, y, jitter=2.5):
-        x += random.uniform(-jitter, jitter)
-        y += random.uniform(-jitter, jitter)
+        x += self._pos_rng.uniform(-jitter, jitter)
+        y += self._pos_rng.uniform(-jitter, jitter)
         self.player_positions[p.id] = self._clamp_boards(x, y)
 
     def _on_ice_skaters(self, team):
@@ -5574,7 +5597,7 @@ class GameSim:
                 strong_y = 24.0 if py < 42.5 else 61.0
                 weak_y = 61.0 if py < 42.5 else 24.0
                 mid_side = -1.0 if py < 42.5 else 1.0  # angle from the middle
-                fc = getattr(team, "tactic_forecheck", "2-1-2")
+                fc = _forecheck_shape(team)
                 if fc == "1-4":
                     # one checker contains from the middle, everyone else
                     # holds the neutral-zone wall (base spots above)
@@ -5712,7 +5735,7 @@ class GameSim:
             # two hunters deep, 1-2-2 keeps F2/F3 staggered, 1-4 drops
             # four back and concedes the zone. F1/F2/F3 roles are
             # assigned below by proximity.
-            fc = getattr(team, "tactic_forecheck", "2-1-2")
+            fc = _forecheck_shape(team)
             if fc == "1-4":
                 spots = {"C": [(px - 26 * adir, 42.5)],
                          "W": [(px - 24 * adir, 28.0), (px - 24 * adir, 57.0)],
@@ -6056,17 +6079,17 @@ class GameSim:
     def _emit_skate(self, force=False):
         """Send position snapshot to visual listeners if anyone moved."""
         self._ppos_ensure()
-        if not self.pbp_listeners:
+        # A listener only watches: nothing below may move a player, draw a
+        # random number or otherwise change the game.
+        if not self.pbp_listeners or getattr(self, "_suppress_skate", False):
             return
         snap, changed = {}, force
         for team in (self.home_team, self.away_team):
             for p in self._get_on_ice(team):
-                if p.id not in self.player_positions:
-                    # No stale center-ice fallback: a skater with no
-                    # formation spot yet (e.g. just hopped over the boards)
-                    # waits by the bench until the next shape places him.
-                    self._ppos_place(p, 100.0, 8.0, jitter=4.0)
-                x, y = self.player_positions[p.id]
+                # No stale center-ice fallback: a skater with no
+                # formation spot yet (e.g. just hopped over the boards)
+                # waits by the bench until the next shape places him.
+                x, y = self.player_positions.get(p.id, (100.0, 8.0))
                 snap[p.id] = (round(x, 1), round(y, 1))
                 old = self._last_skate_sent.get(p.id)
                 if old is None or abs(old[0] - x) > 1 or abs(old[1] - y) > 1:
@@ -6383,10 +6406,8 @@ class GameSim:
         team = self.home_team if player in self.home_on_ice else self.away_team
         opposing_team = self.away_team if team is self.home_team else self.home_team
         
-        team_penalties = self.home_penalties if team is self.home_team else self.away_penalties
-        opposing_penalties = self.away_penalties if team is self.home_team else self.home_penalties
-        
-        return len(team_penalties) > len(opposing_penalties)  # shorthanded = own box fuller
+        return (len(self._manpower_penalties(team))
+                > len(self._manpower_penalties(opposing_team)))
 
     def _is_on_power_play(self, player):
         """Check if player is on power play."""
@@ -7170,7 +7191,9 @@ class GameSim:
                 return
             _st = self.game_stats[_pid]
             _sk = f'grade_{_g.lower()}_shots'
-            _st[_sk] = _st.get(_sk, 0) + 1
+            # A goal's shot is booked when it is taken.
+            _shots = 0 if scored else 1
+            _st[_sk] = _st.get(_sk, 0) + _shots
             if scored:
                 _gk = f'grade_{_g.lower()}_goals'
                 _st[_gk] = _st.get(_gk, 0) + 1
@@ -7181,7 +7204,7 @@ class GameSim:
                 if _team is not None and shooter in (
                         getattr(_team, "roster", None) or []):
                     _ts = self.team_stats[_team.team_name]
-                    _ts[_sk] = _ts.get(_sk, 0) + 1
+                    _ts[_sk] = _ts.get(_sk, 0) + _shots
                     if scored:
                         _ts[_gk] = _ts.get(_gk, 0) + 1
                     break
@@ -7350,8 +7373,9 @@ class GameSim:
         if _mout in ("loose", "defense"):
             self._ppos_ensure()
             nx = 189.0 if attacking_team is self.home_team else 11.0
-            self.puck_pos = self._clamp_boards(nx + random.uniform(-8, 8),
-                                               42.5 + random.uniform(-14, 14))
+            self.puck_pos = self._clamp_boards(
+                nx + self._pos_rng.uniform(-8, 8),
+                42.5 + self._pos_rng.uniform(-14, 14))
         self._apply_shot_outcome(_mout, attacking_team, _defending)
 
     # (Parity 2026-09-28: _apply_archetype_matchup removed -- it was dead
@@ -7612,7 +7636,12 @@ class GameSim:
         # (Upgrades the GRADE to A -- the shared hard gate says a rebound
         # is grade A -- BEFORE xG is computed so the chance is real.)
         try:
-            if self.goalie_turnovers_left.get(goalie.id, 0) > 0:
+            _left = self.goalie_turnovers_left.get(goalie.id, 0)
+            # Spread over the ~28 shots of a night, not the first ones.
+            _remaining = 28.0 * max(0.0, (3 - self.period) * 1200.0
+                                    + self.clock) / 3600.0
+            if _left > 0 and self._pos_rng.random() < _left / max(
+                    _left, _remaining):
                 self.goalie_turnovers_left[goalie.id] -= 1
                 quality = "high"
                 grade = "A"
@@ -7777,6 +7806,21 @@ class GameSim:
         # Determine save type
         save_type = self._get_save_type(location, shot_type, goalie_position, goalie_style)
         
+        if empty_net:
+            # On net with nobody in it is in. (A look that misses was
+            # already booked, once, as a miss by the shot-fate roll.)
+            self.expected_goals[attacking_team.team_name] -= expected_goal
+            self._analytics_record_shot(
+                shooter, attacking_team, defending_team, location, distance,
+                shot_type, 1.0, grade=grade)
+            self._analytics_tag_shot("goal")
+            self._record_chance_grade(shooter, grade, False)
+            self._record_chance_grade(shooter, grade, True)
+            self._score_empty_net(
+                attacking_team, defending_team, shooter,
+                self._award_assists(shooter, attacking_team, passer),
+                shot_type, location, distance)
+            return
         # Update shot statistics regardless of outcome
         self._update_shot_stats(shooter, attacking_team, defending_team, quality, distance, shot_type)
         # Module 04: log the shot for the Analytics Hub (outcome tagged below).
@@ -8090,14 +8134,6 @@ class GameSim:
                     }
                 })
         else:
-            if empty_net:
-                # Flubbed the gimme: off the post or wide of the empty net.
-                # No save is credited -- the goalie is on the bench.
-                self._log_event(
-                    f"{shooter.full_name} misses the empty net!", "MISSED_SHOT")
-                self._handle_missed_shot(shooter, attacking_team, location,
-                                         shot_type)
-                return
             # Save made
             shot_power = random.randint(1, 10)  # Shot power factor
             rebound_control = self._determine_rebound_control(goalie, save_type, shot_type, shot_power)
@@ -9613,6 +9649,9 @@ class GameSim:
         if name != "Fighting" and penalty_length == 2 and random.random() < 0.04:
             player.stats.penalties_in_minutes += 10
             misconduct = " plus a 10-minute misconduct"
+            # Served after the minor; the club keeps its manpower.
+            self._misconduct_bench.append(
+                {'player': player, 'time': (penalty_length + 10) * 60})
             self.misconducts_called += 1
             if team is self.home_team:
                 self.home_pim_called += 10
@@ -9657,23 +9696,16 @@ class GameSim:
                         "PENALTY")
         self._emit_pbp("penalty_shot", player=shooter, team=attacking_team.team_name,
                        fouler=fouler)
-        # Simplified shootout-style resolution using shooter skill vs goalie
-        goalie = self._lineup_player(defending_team, "G1")
-        if goalie is None:
-            on_ice_g = [p for p in self._get_on_ice(defending_team)
-                        if p.primary_position == PlayerPosition.GOALIE]
-            goalie = on_ice_g[0] if on_ice_g else None
-        shooter_skill = (getattr(shooter, 'shooting', 70) + getattr(shooter, 'deking', 70)
-                         + getattr(shooter, 'offensive_awareness', 15))
-        goalie_skill = 0
-        if goalie is not None:
-            goalie_skill = (getattr(goalie, 'reflexes', 70) + getattr(goalie, 'positioning', 70))
-        # ~1-in-3 NHL penalty shots score
-        score_prob = 0.33 * (shooter_skill / max(goalie_skill, 1)) ** 0.5
-        score_prob = max(0.15, min(0.55, score_prob))
+        # The same decision as a shootout attempt.
+        goalie = self._selected_goalie(defending_team)
+        from player_traits import resolve_shootout_attempt
+        scored = resolve_shootout_attempt(
+            shooter, goalie, edge=_ce.shootout_factor(
+                self, shooter, goalie, attacking_team, defending_team) - 1.0)
+        score_prob = 0.33    # ~1 in 3 NHL penalty shots score
         self._update_shot_stats(shooter, attacking_team, defending_team,
                                 'high', 12.0, ShotType.PENALTY_SHOT)
-        if random.random() < score_prob:
+        if scored:
             self._log_event(f"{shooter.full_name} SCORES on the penalty shot!", "GOAL")
             if goalie is not None:
                 self._record_goaltender_stats(goalie, 'goal', SaveType.DESPERATION_SAVE,
@@ -9724,7 +9756,8 @@ class GameSim:
         # (frozen) until the team is back above the floor.
         for penalty_list in [self.home_penalties, self.away_penalties]:
             mp = [p for p in penalty_list if p.get('manpower_loss', True)]
-            frozen = set(id(p) for p in sorted(mp, key=lambda p: p['time'])[2:])
+            # The box list is in the order the calls were made.
+            frozen = {id(p) for p in mp[2:]}
             for penalty in penalty_list[:]:
                 if id(penalty) in frozen:
                     continue
@@ -9758,9 +9791,9 @@ class GameSim:
         """
         Stage 3 Enhancement: Enhanced goal handling with special teams tracking.
 
-        empty_net: scored into an empty net -- charged to the pulled
-        goalie's GAA per NHL rule (but no shot recorded against him), and
-        both goalies return (the trailing coach may re-pull after).
+        empty_net: scored into an empty net. It is not charged to the
+        pulled goalie (NHL rule), and both goalies return (the trailing
+        coach may re-pull after).
         """
         self._touch_clear()  # pass6: goal ends the touch chain
         # Rule 26: a goal during a delayed call washes out a minor. A double
@@ -10250,6 +10283,7 @@ class GameSim:
                           + abs(self._ppos_get(d)[1] - py)
                           - (self._tendency(d, "pinch") - 1.0) * 16.0)
         except Exception:
+            px = self.puck_pos[0]
             pincher = _r.choice(dmen)
         skill = (pincher.defensive_awareness + pincher.puck_handling
                  + pincher.composure) / 3.0
@@ -10265,7 +10299,7 @@ class GameSim:
         # and re-set instead of chasing clears. PP volume lever.
         try:
             if self._is_team_on_power_play(attacking_team):
-                # Slice C: +0.08 -> +0.14 (cap 0.94). PP SOG/opp
+                # Slice C: +0.08 -> +0.18 (cap 0.96). PP SOG/opp
                 # was 1.25 vs NHL ~1.8; sustained OZ time is the
                 # volume half of PP% within the envelope.
                 keep_prob = min(0.96, keep_prob + 0.18)
@@ -10882,8 +10916,7 @@ class GameSim:
         """Resolve a marathon playoff OT (10+ scoreless periods) with a
         strength-weighted golden goal. Playoffs never use shootouts."""
         def ot_strength(team):
-            skaters = [p for p in team.roster
-                       if p.primary_position != PlayerPosition.GOALIE][:18]
+            skaters = self._dressed_skaters(team)
             if not skaters:
                 return 75.0
             return sum((p.shooting_accuracy + p.offensive_awareness + p.skating) / 3
@@ -10914,6 +10947,16 @@ class GameSim:
             "GOAL",
         )
 
+    def _dressed_skaters(self, team):
+        """Tonight's dressed, healthy skaters (the roster's if no lineup)."""
+        slots = [f"{pos}{n}" for pos in ("LW", "C", "RW")
+                 for n in range(1, 5)] + [f"D{n}" for n in range(1, 7)]
+        dressed = {p.id: p for p in (
+            self._lineup_player(team, slot) for slot in slots) if p}
+        return list(dressed.values()) or [
+            p for p in team.roster
+            if p.primary_position != PlayerPosition.GOALIE]
+
     def _handle_shootout(self):
         """Simulates a 3-round shootout if the game is still tied.
 
@@ -10928,14 +10971,8 @@ class GameSim:
         def make_pool(team):
             """Tonight's dressed skaters, best finishers first. A coach
             goes with his shooters, and with a hunch now and then."""
-            slots = [f"{pos}{n}" for pos in ("LW", "C", "RW")
-                     for n in range(1, 5)] + [f"D{n}" for n in range(1, 7)]
-            dressed = {p.id: p for p in (
-                self._lineup_player(team, slot) for slot in slots) if p}
-            pool = list(dressed.values()) or [
-                p for p in team.roster
-                if p.primary_position != PlayerPosition.GOALIE]
-            return sorted(pool, key=lambda p: -_ce.game_rating(
+            return sorted(self._dressed_skaters(team),
+                          key=lambda p: -_ce.game_rating(
                 p, "finishing", self) - random.gauss(0, 4))
 
         home_pool = make_pool(self.home_team)
@@ -11282,7 +11319,8 @@ class GameSim:
         if _hit is not None:
             return list(_hit)
         all_penalties = self.home_penalties if is_home else self.away_penalties
-        penalized_players = [p['player'] for p in all_penalties]
+        penalized_players = [p['player'] for p in all_penalties] + [
+            e['player'] for e in self._misconduct_bench]
         penalized_ids = {p.id for p in penalized_players}
         # Only manpower-loss penalties reduce strength: 5v5 -> 5v4 -> 5v3
         # (never below 3). Coincidental majors/minors and misconducts keep
@@ -11409,8 +11447,11 @@ class GameSim:
 
         # Get forwards from the current line (only tops up when the special
         # unit left gaps, or for even strength / 3v3 OT)
-        for pos in ['LW', 'C', 'RW']:
-            if len(on_ice) >= num_skaters:
+        # 3-on-3 is two forwards and a defenceman, 4-on-4 two and two.
+        _ot_open = self.period == 4 and not self.is_playoff
+        for pos in (['C', 'LW', 'RW'] if _ot_open else ['LW', 'C', 'RW']):
+            if len(on_ice) >= (2 if _ot_open and num_skaters < 5
+                               else num_skaters):
                 break
             player = self._lineup_player(team, f"F{current_line}_{pos}")
             if player and player.id not in penalized_ids and player.id not in on_ice_ids \
@@ -11443,6 +11484,7 @@ class GameSim:
                     and not getattr(pl, 'is_injured', False)
                     and not (getattr(pl, 'suspension_games_remaining', 0) or 0)
                     and not getattr(pl, 'season_ineligible', False)
+                    and not getattr(pl, 'on_waivers', False)
                     and str(getattr(pl, 'ir_status', 'None') or 'None')
                     not in ('IR', 'LTIR')]
             best_available = sorted(pool, key=lambda pl: pl.overall_rating(),
@@ -11481,6 +11523,9 @@ class GameSim:
             _st0 = _states.get(getattr(team, 'team_name', None))
             _unit_key = ((_st0.f_line, _st0.d_pair, _st0.pp_unit,
                           _st0.pk_unit) if _st0 is not None else None)
+            if self._misconduct_bench:
+                _unit_key = (_unit_key, tuple(
+                    e['player'].id for e in self._misconduct_bench))
             if (not self.home_penalties and not self.away_penalties
                     and not _gp and _nlc is None):
                 # Common case (even strength, goalies in, no icing
@@ -11832,11 +11877,24 @@ class GameSim:
             sx, sy = self._ppos_get(scorer)
             self.puck_pos = self._clamp_boards(sx, sy)
             self._emit_skate(force=True)
+        self._score_empty_net(
+            team_with_puck, other, scorer, [], ShotType.WRIST_SHOT,
+            ShotLocation.CREASE,
+            10.0 if not deep_off else self._calculate_shot_distance(
+                ShotLocation.HIGH_SLOT))
+
+    def _score_empty_net(self, team, other, scorer, assists, shot_type,
+                         location, distance):
+        """An on-net shot at an empty net: one shot, one EN goal, nothing
+        on the pulled goalie's line."""
+        self._update_shot_stats(scorer, team, other, 'high', distance,
+                                shot_type)
+        self.expected_goals[team.team_name] = \
+            self.expected_goals.get(team.team_name, 0.0) + 1.0
         self._log_event(
             f"{scorer.full_name} scores into the EMPTY NET!", "GOAL")
-        self._handle_goal(team_with_puck, scorer, [],
-                          shot_type=ShotType.WRIST_SHOT,
-                          location=ShotLocation.CREASE, empty_net=True)
+        self._handle_goal(team, scorer, assists, shot_type=shot_type,
+                          location=location, empty_net=True)
         _en_elapsed = max(0.0, self._period_length - self.clock)
         self.event_log.append({
             'timestamp': _en_elapsed,
@@ -11844,7 +11902,7 @@ class GameSim:
             'type': 'GOAL_ADVANCED',
             'details': {
                 'scorer_id': scorer.id,
-                'assist_ids': [],
+                'assist_ids': [p.id for p in assists],
                 'goaltender_id': None,
                 'goal_type': 'empty_net',
                 'expected_goal': 1.0,
@@ -12197,9 +12255,9 @@ class GameSim:
 
     def _get_team_goals(self, team_name):
         """Helper to get total goals for a team."""
-        if team_name is self.home_team.team_name:
+        if team_name == self.home_team.team_name:
             return self.home_score
-        elif team_name is self.away_team.team_name:
+        elif team_name == self.away_team.team_name:
             return self.away_score
         return 0
 
@@ -12298,32 +12356,7 @@ class GameSim:
             return self._resolve_turnover(puck_carrier, potential_hitter, TurnoverType.FORCED_ERROR)
         elif hit_result == HitResult.PENALTY_DRAWN:
             self._resolve_penalty(potential_hitter, hitting_team)
-        elif hit_result == HitResult.INJURY_CAUSED:
-            self._apply_game_injury(puck_carrier, potential_hitter)
         return None
-
-    def _apply_game_injury(self, injured_player, hitting_player=None):
-        """Apply an in-game injury from a hit. Player leaves the game."""
-        try:
-            injury_types = [
-                ('upper body', 3, 14),   # name, min days, max days
-                ('lower body', 5, 21),
-                ('head', 7, 30),
-                ('shoulder', 4, 18),
-            ]
-            inj_type, min_d, max_d = random.choice(injury_types)
-            days = random.randint(min_d, max_d)
-            injured_player.injury_status = f"{inj_type} ({days} days)"
-            injured_player.injury_days = days
-            if injured_player.id in self.game_stats:
-                self.game_stats[injured_player.id]['injured'] = True
-                self.game_stats[injured_player.id]['injury_type'] = inj_type
-            hitter = getattr(hitting_player, 'name', 'opponent') if hitting_player else 'opponent'
-            self._log_event(
-                f"INJURY: {getattr(injured_player, 'name', 'player')} "
-                f"hurt on a hit from {hitter} ({inj_type}).")
-        except Exception:
-            pass
 
     def _attempt_hit(self, hitting_player, target_player, hit_type=HitType.BODY_CHECK):
         """
@@ -12433,32 +12466,25 @@ class GameSim:
         weights on top of the hit-type logic below -- big hits force more
         turnovers and carry more injury risk, tired ones less.
         """
-        # Base result probabilities
-        results = [
-            (HitResult.SUCCESSFUL, 0.635),
-            (HitResult.TURNOVER_CAUSED, 0.25),
-            (HitResult.PENALTY_DRAWN, 0.06),
-            (HitResult.INJURY_CAUSED, 0.015)  # ~0.5/game at NHL hit rates
-        ]
-
         # Installed systems: the hitting side's forecheck pressure turns
         # more hits into turnovers; its discipline decides how often the
-        # big hit draws a penalty instead.
+        # big hit draws a penalty instead. HIT_INJURY_PROB_SCALE below
+        # brings the injury weight down to the NHL rate.
+        _hpress = _hdisc = 1.0
         try:
-            import tactics as _txh
             _htx = self._tactics(
                 self._get_player_team(hitting_player))
             _hpress = _htx.get("pressure", 1.0)
             _hdisc = max(0.5, min(1.5,
                                   2.0 - _htx.get("discipline", 1.0)))
-            results = [
-                (HitResult.SUCCESSFUL, 0.6),
-                (HitResult.TURNOVER_CAUSED, 0.25 * _hpress),
-                (HitResult.PENALTY_DRAWN, 0.1 * _hdisc),
-                (HitResult.INJURY_CAUSED, 0.05)
-            ]
         except Exception:
             pass
+        results = [
+            (HitResult.SUCCESSFUL, 0.6),
+            (HitResult.TURNOVER_CAUSED, 0.25 * _hpress),
+            (HitResult.PENALTY_DRAWN, 0.1 * _hdisc),
+            (HitResult.INJURY_CAUSED, 0.05)
+        ]
 
         # Trait: Iron Man recipients are harder to injure (0.75x chance).
         try:
@@ -12660,6 +12686,7 @@ class GameSim:
             victim.games_remaining_injured = games_missed
             victim.last_injury = injury_type
             victim.injured_today = True
+            self._on_ice_cache = {}    # he is off the ice now
             try:
                 self._log_event(
                     f"{victim.full_name} injured ({injury_type}, "

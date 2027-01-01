@@ -135,6 +135,13 @@ def _accepts(s, lane, poacher_rep: int) -> bool:
         return False
 
 
+def _nhl_teams(league) -> list:
+    """Without the AHL affiliates: their benches are the parent club's."""
+    return [t for t in (getattr(league, "teams", None) or [])
+            if t is not None and "American" not in str(
+                getattr(t, "league_name", "") or "")]
+
+
 def offseason_staff_poach(league, user_team=None, rng=None) -> list:
     """Run one bounded offseason poach pass. Returns news lines for the
     inbox; never raises."""
@@ -145,7 +152,7 @@ def offseason_staff_poach(league, user_team=None, rng=None) -> list:
     except Exception:
         return news
     try:
-        teams = [t for t in (getattr(league, "teams", None) or [])
+        teams = [t for t in _nhl_teams(league)
                  if t is not None and t is not user_team
                  and not _human(t)]
         _rng.shuffle(teams)
@@ -160,7 +167,7 @@ def offseason_staff_poach(league, user_team=None, rng=None) -> list:
             # exclude the user's club, and the victim pool matches
             # (one mechanic for everyone; the fuller fix -- a user
             # poach action -- is a feature decision for Chris/Caleb).
-            rivals = [t for t in (getattr(league, "teams", None) or [])
+            rivals = [t for t in _nhl_teams(league)
                       if t is not None and t is not poacher
                       and t is not user_team
                       and not _human(t)]

@@ -153,14 +153,16 @@ def ensure_reputation_fields(entity: Any) -> None:
         entity.controversy_history = []
     if not hasattr(entity, "reputation_history"):
         entity.reputation_history = []
-    # Staff-only: leadership (1-20 EHM scale) and team tenure feed the
+    # Staff-only: leadership (1-100) and team tenure feed the
     # room-status model. Seeded here for old saves; new Staff get real
     # dataclass defaults (see the game_classes patch).
     if hasattr(entity, "role") and not hasattr(entity, "primary_position"):
+        # His own stream: loading an old save must not shift the league's.
+        rng = random.Random(f"staff-backfill-{getattr(entity, 'id', '')}")
         if not hasattr(entity, "leadership"):
-            entity.leadership = random.randint(8, 18)
+            entity.leadership = rng.randint(40, 85)
         if not hasattr(entity, "years_with_team"):
-            entity.years_with_team = random.randint(0, 4)
+            entity.years_with_team = rng.randint(0, 4)
         if not hasattr(entity, "gm_trust"):
             entity.gm_trust = 70
         if not hasattr(entity, "ambition"):
@@ -774,7 +776,10 @@ def contract_loyalty(player: Any) -> float:
         happiness = getattr(player, "happiness", 70) or 70
         loyalty = (0.55 + leadership * 0.003 - (player.controversy or 0) * 0.005
                    + (happiness - 70) * 0.003)
-        return round(max(0.05, min(0.98, loyalty)), 3)
+        loyalty = round(max(0.05, min(0.98, loyalty)), 3)
+        # Fan favourites take discounts to stay.
+        return min(0.98, loyalty + 0.08) if is_fan_favourite(player) \
+            else loyalty
     except Exception:
         return 0.5
 
@@ -994,8 +999,10 @@ def _is_staff(entity: Any) -> bool:
 
 
 def _is_staff_entity(entity: Any) -> bool:
-    """Duck-typed staff check for contexts without a real Staff object."""
-    return not hasattr(entity, "primary_position")
+    """Duck-typed staff check for contexts without a real Staff object.
+    A club or a league is not a person."""
+    return not (hasattr(entity, "primary_position")
+                or hasattr(entity, "roster") or hasattr(entity, "teams"))
 
 
 def _role_name(entity: Any) -> str:
@@ -1381,15 +1388,7 @@ def room_implications_monthly_tick(app) -> int:
 
 
 def _tick_head_coach(team):
-    """Head coach from team.staff (same lookup as the Morale window)."""
-    try:
-        for s in getattr(team, "staff", []) or []:
-            if "Head Coach" in str(getattr(getattr(s, "role", None),
-                                           "value", "")):
-                return s
-    except Exception:
-        pass
-    return None
+    return _head_coach_of(team)
 
 
 def _tick_team_context(team, roster):
@@ -1398,7 +1397,7 @@ def _tick_team_context(team, roster):
     try:
         w = getattr(team, "wins", 0) or 0
         l = getattr(team, "losses", 0) or 0
-        otl = getattr(team, "otl", 0) or 0
+        otl = getattr(team, "ot_losses", 0) or 0
         gp = w + l + otl
         ctx["win_pct"] = (w / gp) if gp else 0.5
         try:
@@ -2550,13 +2549,7 @@ _TACTICS_CAT_LABEL = {"forecheck": "Forecheck",
 
 
 def _tactics_coach(team: Any) -> Any:
-    try:
-        for stf in getattr(team, "staff", []) or []:
-            if "Head Coach" in str(getattr(getattr(stf, "role", None), "value", "")):
-                return stf
-    except Exception:
-        pass
-    return None
+    return _head_coach_of(team)
 
 
 def _changes_summary(changes: Dict[str, str]) -> str:
@@ -3347,10 +3340,32 @@ def rivalry_between(rivalries: list, a: Any, b: Any,
     ka, kb = _ekey(a), _ekey(b)
     if ka > kb:
         ka, kb = kb, ka
-    for r in rivalries:
-        if r["a"] == ka and r["b"] == kb and (kind is None or r["kind"] == kind):
+    for r in _pairs(rivalries).get((ka, kb), ()):
+        if kind is None or r["kind"] == kind:
             return r
     return None
+
+
+_PAIR_INDEX: Dict[int, tuple] = {}
+
+
+def _pairs(rivalries: list) -> dict:
+    """{(a, b): records} for a rivalry list, rebuilt when the list changes.
+    Records never change their pair, and lists grow at the end, so length
+    and the two ends identify the contents."""
+    if not rivalries:
+        return {}
+    mark = (len(rivalries), id(rivalries[0]), id(rivalries[-1]))
+    held = _PAIR_INDEX.get(id(rivalries))
+    if held is not None and held[0] == mark and held[2] is rivalries:
+        return held[1]
+    index: Dict[tuple, list] = {}
+    for r in rivalries:
+        index.setdefault((r["a"], r["b"]), []).append(r)
+    if len(_PAIR_INDEX) >= 4:
+        _PAIR_INDEX.clear()
+    _PAIR_INDEX[id(rivalries)] = (mark, index, rivalries)
+    return index
 
 
 def decay_rivalries(rivalries: list, years: int = 1) -> int:
@@ -4441,20 +4456,6 @@ def coach_news_reaction(team: Any, coach: Any, kind: str,
             "text": " ".join(texts)}
 
 
-# Fan favourites take discounts to stay: loyalty nudge inside contract_loyalty.
-_orig_contract_loyalty = contract_loyalty
-
-
-def contract_loyalty(player: Any) -> float:  # noqa: F811
-    base = _orig_contract_loyalty(player)
-    try:
-        if is_fan_favourite(player):
-            base = min(0.98, base + 0.08)
-    except Exception:
-        pass
-    return base
-
-
 # ---------------------------------------------------------------------------
 # Rivalry reviews: solidification every few years
 # ---------------------------------------------------------------------------
@@ -4886,9 +4887,7 @@ def order_punishment(coach: Any, team: Any, game_state: Dict[str, Any],
             try:
                 opp = game_state.get("opponent")
                 if opp is not None:
-                    opp_coach = getattr(opp, "head_coach", None)
-                    if opp_coach is None:
-                        opp_coach = opp_head_coach_of(rivalries, opp)
+                    opp_coach = opp_head_coach_of(rivalries, opp)
                     record_brawl_game(rivalries, team, opp, coach, opp_coach,
                                       aggressor="a", fights=4)
             except Exception:
@@ -4904,13 +4903,10 @@ def order_punishment(coach: Any, team: Any, game_state: Dict[str, Any],
 
 
 def opp_head_coach_of(rivalries: list, team: Any) -> Any:
-    """Best-effort lookup of a team's head coach for rivalry records."""
-    try:
-        hc = getattr(team, "head_coach", None)
-        if hc is not None:
-            return hc
-    except Exception:
-        pass
+    """The club's head coach for a rivalry record, or a stand-in."""
+    coach = _head_coach_of(team)
+    if coach is not None:
+        return coach
     # Fallback: a lightweight stand-in keyed by team so the record still lands.
     class _StandIn:
         pass
@@ -5865,7 +5861,10 @@ def _player_volatility_offset(p: Any, team: Any = None, coach: Any = None,
         except Exception:
             pass
         salary = getattr(p, "salary", 0) or 0
-        expected = max(750_000, (ovr - 38) * 750_000)
+        # What his agent would ask for today, the curve every talk uses.
+        from salary_cap_system import (base_ask_dollars,
+                                       market_pricing_overall)
+        expected = base_ask_dollars(market_pricing_overall(p), age)
         if salary >= expected * 1.2:
             off -= 2
             reasons.append("paid and secure (-2)")
@@ -6057,7 +6056,8 @@ def coach_development_factor(player: Any, coach: Any) -> float:
             pass
         # 4. Generational talent develops regardless -- damp toward 1.0.
         pot = (getattr(player, "potential_grade", "") or "").upper()
-        if pot == "A" and age <= 23:
+        from grade_ladder import grade_rank
+        if grade_rank(pot) >= grade_rank("A") and age <= 23:
             factor = 0.65 + 0.35 * factor
         return round(max(0.6, min(1.4, factor)), 3)
     except Exception:
@@ -6131,13 +6131,7 @@ def situations_factor(team: Any, ctx: Optional[Dict[str, Any]] = None) -> Dict[s
             drivers.append((label, round(value, 2)))
 
     roster = list(getattr(team, "roster", None) or [])
-    coach = None
-    try:
-        from game_classes import StaffRole
-        staff = team.get_staff_by_role(StaffRole.HEAD_COACH)
-        coach = staff[0] if staff else None
-    except Exception:
-        coach = getattr(team, "head_coach", None)
+    coach = _head_coach_of(team) or getattr(team, "head_coach", None)
 
     # ---- ROOM -----------------------------------------------------------
     try:
@@ -6458,7 +6452,7 @@ def evaluate_contract_decision(player: Any, aav: float, expected_aav: float,
                  f"${aav:,.0f} AAV deal -- every agent with a comparable "
                  f"client just raised their ask.")
         heated = 0
-        for other in _league_teams(league):
+        for other in _nhl_teams(league):
             if other is team:
                 continue
             try:
@@ -6615,6 +6609,12 @@ def _league_teams(league: Any) -> list:
         return list(teams.values()) if isinstance(teams, dict) else list(teams)
     except Exception:
         return []
+
+
+def _nhl_teams(league: Any) -> list:
+    """Without the AHL affiliates, which share their parent club's GM."""
+    return [t for t in _league_teams(league)
+            if "American" not in str(getattr(t, "league_name", "") or "")]
 
 
 def _bump_gm_respect(league: Any, team_a: Any, team_b: Any, delta: int) -> int:
@@ -6872,15 +6872,21 @@ def _notify_respect_tier_change(league: Any, team_a: Any, team_b: Any,
     """Inbox note when a respect tier changes and the user is one side."""
     try:
         from game_classes import EmailMessage, is_human_managed
-        teams = _league_teams(league)
-        user_team = next((x for x in teams if is_human_managed(x)), None)
-        if user_team is None:
-            return
-        uname = getattr(user_team, "team_name", "")
         aname = getattr(team_a, "team_name", "") or str(team_a)
         bname = getattr(team_b, "team_name", "") or str(team_b)
-        if uname not in (aname, bname):
-            return
+        sides = [t for t in _league_teams(league) if is_human_managed(t)
+                 and getattr(t, "team_name", "") in (aname, bname)]
+    except Exception:
+        return
+    for user_team in sides:    # both GMs may be people
+        _mail_respect_change(user_team, team_a, team_b, aname, bname,
+                             old, new)
+
+
+def _mail_respect_change(user_team, team_a, team_b, aname, bname, old, new):
+    try:
+        from game_classes import EmailMessage
+        uname = user_team.team_name
         other = bname if uname == aname else aname
         try:
             ogm = getattr(team_b if uname == aname else team_a,
@@ -7479,8 +7485,10 @@ def check_steal_watch(team: Any, league: Any = None,
             return events
         today = str(date_str or _date.today().isoformat())
         tname = getattr(team, "team_name", "?")
-        roster = list(getattr(team, "roster", []) or [])
-        by_id = {getattr(p, "id", id(p)): p for p in roster}
+        # Sent down is not gone: the watch follows him to the farm.
+        by_id = {getattr(p, "id", id(p)): p for p in
+                 list(getattr(team, "roster", None) or [])
+                 + list(getattr(team, "ahl_roster", None) or [])}
         for pid in list(watch.keys()):
             entry = watch[pid]
             player = by_id.get(pid)
@@ -7567,10 +7575,7 @@ def check_steal_watch(team: Any, league: Any = None,
                         morale_delta=-1, tone="down")
                 except Exception:
                     pass
-                try:
-                    _bump_gm_respect(league, team, team, -2)
-                except Exception:
-                    pass
+                _nudge_gm_rep(team, -2, "analytics_flop")
                 events.append({"kind": "steal_failed",
                                "player": player, "team": team,
                                "scout": scout_name, "post_gp": post_gp})
@@ -7748,11 +7753,8 @@ def note_tip_payoff(kind: str, player: Any, team: Any,
                 pass
             # Acquiring GM: eye for talent. Seller: market criticism.
             if league is not None and counterparty_team is not None:
-                try:
-                    _bump_gm_respect(league, team, counterparty_team, +6)
-                    _bump_gm_respect(league, counterparty_team, team, -6)
-                except Exception:
-                    pass
+                _credit_trade_read(league, team, counterparty_team,
+                                   "sold_low")
             if counterparty_name:
                 try:
                     record_team_event(
@@ -7777,11 +7779,8 @@ def note_tip_payoff(kind: str, player: Any, team: Any,
             except Exception:
                 pass
             if league is not None and counterparty_team is not None:
-                try:
-                    _bump_gm_respect(league, team, counterparty_team, +6)
-                    _bump_gm_respect(league, counterparty_team, team, -6)
-                except Exception:
-                    pass
+                _credit_trade_read(league, team, counterparty_team,
+                                   "bought_high")
                 try:
                     record_team_event(
                         counterparty_team, "bought_high",
@@ -7795,6 +7794,14 @@ def note_tip_payoff(kind: str, player: Any, team: Any,
                 pass  # buyer unknown; credit stands without criticism
     except Exception:
         pass
+
+
+def _credit_trade_read(league, winner, loser, loser_reason):
+    """A deal proved right. Respect is one number shared by the pair, so it
+    moves once; who was right is each GM's own reputation."""
+    _bump_gm_respect(league, winner, loser, 3)
+    _nudge_gm_rep(winner, 3, "sharp_trade_read")
+    _nudge_gm_rep(loser, -3, loser_reason)
 
 
 def note_analytics_steal(player: Any, team: Any, value_score: float,

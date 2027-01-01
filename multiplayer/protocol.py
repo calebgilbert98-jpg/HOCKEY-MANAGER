@@ -267,7 +267,7 @@ SUPPORTED_ACTIONS = {
                        #          {option, message_id, opt_index} bundle
     "press_conference", # params: {team_id, stance, topic?} or
                        #          {answers, message_id, q_index, ans_index}
-    "draft_pick",       # params: {team_id, player_id} (entry draft, on the clock)
+    "draft_pick",       # params: {team_id, clock_id, player_id} (entry draft)
     "return_to_junior", # params: {team_id, player_id}
     "fantasy_draft_pick",  # params: {team_id, clock_id, player_id}
     "answer_ai_offer",  # params: {team_id, negotiation_id,

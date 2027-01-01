@@ -236,8 +236,8 @@ _AUTOSAVE_FREQS = [
 _AUTOSAVE_WIRED = True
 _AUTOSAVE_OFF_TEXT = (
     "Autosave is not available in this build yet — no automatic "
-    "saves are written. Use Save / quick-save; day-advance "
-    "checkpoints still protect against crashes.")
+    "saves are written. Use Save / quick-save; the last few days' "
+    "fallback saves still protect against crashes.")
 
 
 class SaveScreen(BaseScreen):
@@ -485,7 +485,7 @@ class SaveScreen(BaseScreen):
         if not _AUTOSAVE_WIRED:
             self._auto_line.setText(
                 "Autosave: Off — not available in this build yet "
-                "(manual/quick-save + checkpoints only)")
+                "(manual, quick and fallback saves only)")
         else:
             self._auto_line.setText(
                 ("Autosave: On (every %s game days)%s" % (

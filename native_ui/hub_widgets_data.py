@@ -1064,17 +1064,7 @@ def build_line_performance(game=None, gm=None, team=None, limit=5,
                    "No lines set — set them in Lines.", note=note)
 
 
-def _morale_label(m):
-    # Hub Injuries & Morale bands (career.morale_label precedent).
-    if m >= 85:
-        return "Superb"
-    if m >= 65:
-        return "Good"
-    if m >= 45:
-        return "Okay"
-    if m >= 25:
-        return "Poor"
-    return "Abysmal"
+from manager_career import morale_label as _morale_label  # noqa: E402
 
 
 @_safe("Morale & Chemistry", "No morale data.")

@@ -67,6 +67,9 @@ def is_emergency_filler(p) -> bool:
         return False
 
 
+_SKATER_CODES = frozenset(("C", "LW", "RW", "LD", "RD"))
+
+
 def _is_goalie(p) -> bool:
     from position_utils import is_goalie as _shared_is_goalie
     return _shared_is_goalie(p)
@@ -307,9 +310,8 @@ def _dressable_counts(team, cap=False):
         except Exception:
             continue
         try:
-            pos = getattr(p, "primary_position", None)
-            v = getattr(pos, "value", pos)
-            goalie = v == "G" or str(v) == "G"
+            v = getattr(getattr(p, "primary_position", None), "value", None)
+            goalie = v not in _SKATER_CODES and _is_goalie(p)
         except Exception:
             goalie = False
         if goalie:
@@ -377,7 +379,7 @@ def would_break_dress_minimum(team, outgoing, incoming=None) -> bool:
                 sk += 1
         return sk < DRESSED_SKATERS_MIN or go < DRESSED_GOALIES_MIN
     except Exception:
-        return False
+        return True  # a lineup nobody can count is not safe to cut
 
 
 def emergency_filler_charge(team) -> int:
@@ -484,6 +486,13 @@ def contains_player_identity(lst, player) -> bool:
 
 
 # --- Day gates (user) ----------------------------------------------------------
+def _mail(app, team, msg):
+    """Into the club's inbox (the user's club when none is named)."""
+    gm = app if hasattr(app, "send_email_to_team") else getattr(
+        app, "game_manager", None)
+    gm.send_email_to_team(team or getattr(app, "user_team", None), msg)
+
+
 def _warn_spc_over_limit(app, team, s):
     """Soft FYI when over the 50-contract NHL limit (Chris's call 2026-10-02:
     the only HARD pre-game gates are cap compliance + the 23-man active
@@ -519,9 +528,7 @@ def _warn_spc_over_limit(app, team, s):
                 requires_response=False,
                 action_type="spc_over_limit_notice",
             )
-            inbox = getattr(app, "inbox_messages", None)
-            if isinstance(inbox, list):
-                inbox.append(msg)
+            _mail(app, team, msg)
         except Exception:
             pass
     except Exception:
@@ -555,6 +562,23 @@ def auto_recall_enabled(app) -> bool:
             "auto_recall_on_shortage", True))
     except Exception:
         return True
+
+
+def _send_down(app, team, player) -> bool:
+    """The GM sends a man to the farm. True when he went straight down,
+    False when he needs waivers and is on the wire now."""
+    from waiver_logic import _place_on_wire, _wire, is_waiver_eligible
+    league = getattr(app, "league", None)
+    if is_waiver_eligible(player):
+        _place_on_wire(league, app, _wire(league, app), team, player,
+                       "assignment to the AHL")
+        return False
+    remove_player_identity(team.roster, player)
+    if not contains_player_identity(team.ahl_roster, player):
+        team.ahl_roster.append(player)
+    import ahl_system
+    ahl_system.stamp_ahl_assignment(player)
+    return True
 
 
 def roster_limit_blockers(app):
@@ -610,35 +634,20 @@ def roster_limit_blockers(app):
                     over_by = _n - ACTIVE_ROSTER_MAX
                     demoted, err = auto_fix_roster_limit(_t, over_by)
                     # S1-1: apply the partial demotion even when err is
-                    # set (fewer safe demotions than needed) -- discarding
-                    # it left the blocker untouched. Report the remainder.
-                    for p in demoted:
-                        try:
-                            # Move to minors: remove from NHL roster, add to
-                            # AHL affiliate. The 23-man count reads
-                            # team.roster directly, so removal is what clears
-                            # the blocker.
-                            if p in _t.roster:
-                                if p in _t.roster: _t.roster.remove(p)
-                            # The farm list is team.ahl_roster (there is
-                            # no farm_team.roster in the live model);
-                            # appending anywhere else orphaned the player.
-                            _ahl = getattr(_t, 'ahl_roster', None)
-                            if _ahl is not None and p not in _ahl:
-                                _ahl.append(p)
-                            try:
-                                import ahl_system as _ahl_stamp
-                                _ahl_stamp.stamp_ahl_assignment(p)
-                            except Exception:
-                                pass
-                        except Exception:
-                            pass
+                    # set -- discarding it left the blocker untouched.
+                    _waived = [p for p in demoted
+                               if not _send_down(_app, _t, p)]
                     _names = ", ".join(
                         getattr(p, 'full_name', '?') for p in demoted)
                     if demoted:
                         _app.add_news(
                             f"Auto-demoted {len(demoted)} player(s) to AHL "
-                            f"({_names}). All were waiver-exempt or low-risk.")
+                            f"({_names})."
+                            + (f" {len(_waived)} of them had to go on "
+                               f"waivers first: "
+                               + ", ".join(getattr(p, 'full_name', '?')
+                                           for p in _waived) + "."
+                               if _waived else ""))
                     if err:
                         _app.add_news(
                             f"Auto-demote partial: {err}")
@@ -668,25 +677,11 @@ def roster_limit_blockers(app):
         _recall_blocker_added = False
         if not can_dress_lineup(team):
             sk_need, go_need = lineup_shortfall(team)
-            # Recurrence fix: only hard-block for a human recall choice
-            # when normal recalls can FULLY and legally cover the hole
-            # (position + cap + 23-man). Any-candidate-exists used to
-            # suppress fillers even when the farm could not finish the
-            # job, so the picker dead-ended and this blocker re-fired
-            # daily (24x in the Dec 23 playtest, still short 1 skater
-            # after recalls at the stop). When recalls cannot finish,
-            # the emergency cascade covers the remainder now -- IR,
-            # recalls, paper-rule emergency recalls, waiver claims, FA
-            # signing, loan, fillers -- with an FYI, never a blocker.
+            # Read only: this runs on every look at the Continue button.
+            # user_roster_compliance covers the hole in the daily pass;
+            # what is left here is the GM's call, one click away.
             _coverable, cands = recall_coverage(team, sk_need, go_need)
-            if _coverable and cands and auto_recall_enabled(app):
-                # Default UX: recall now, FYI after -- no modal blocker
-                # for the obvious move. If the cascade somehow leaves
-                # the lineup short, the still-short blocker below fires.
-                _rep = ensure_legal_lineup(
-                    team, league=getattr(app, "league", None), app=app)
-                _notify_emergency_cover(app, team, _rep)
-            elif _coverable and cands:
+            if _coverable and cands:
                 _recall_blocker_added = True
                 _need_bits = []
                 if sk_need:
@@ -727,10 +722,6 @@ def roster_limit_blockers(app):
                     'auto_action': ('Auto-recall best available',
                                     _auto_recall),
                 })
-            else:
-                _rep = ensure_legal_lineup(
-                    team, league=getattr(app, "league", None), app=app)
-                _notify_emergency_cover(app, team, _rep)
         def _auto_cascade_retry(_t=team, _app=app):
             """Delegate: re-run the emergency cascade; report honestly."""
             try:
@@ -756,9 +747,9 @@ def roster_limit_blockers(app):
                 'title': "Can't dress a legal lineup",
                 'detail': (f"Only {dressable_skaters(team)} skaters and "
                            f"{dressable_goalies(team)} goalies available "
-                           f"(18+2 needed) -- even emergency fill-ins "
-                           f"couldn't be summoned ({', '.join(need)} still "
-                           f"short). Sign players before advancing."),
+                           f"(18+2 needed), {', '.join(need)} short, and "
+                           f"your AHL club can't cover it. Sign players, or "
+                           f"let the staff find emergency help."),
                 # Action route (2026-12-24): this still-short card used
                 # to render with NO button at all. Signing is the fix,
                 # so route to Free Agents (native maps free_agency).
@@ -949,11 +940,7 @@ def make_emergency_filler(position, rng=None, team=None):
     except Exception:
         pass
     try:
-        from rfa_system import LEAGUE_MIN_SALARY
-    except Exception:
-        LEAGUE_MIN_SALARY = 775_000
-    try:
-        p.contract = Contract(salary=int(LEAGUE_MIN_SALARY),
+        p.contract = Contract(salary=_league_min_salary(),
                               years_remaining=1)
     except Exception:
         pass
@@ -1030,11 +1017,22 @@ def _player_nhl_salary(p) -> int:
             return 0
 
 
+def _career_date():
+    """The running career's date, or None when no career is loaded."""
+    try:
+        import reputation_system as _rep
+        return _rep._now() if _rep._now_provider is not None else None
+    except Exception:
+        return None
+
+
 def _cap_headroom(team, current_date=None):
     """Dollars of cap room at the day gate, or None when the cap
-    infrastructure can't answer (callers then allow the move -- the
-    day-gate cap check is the backstop). Honors LTIR relief."""
+    infrastructure can't answer (callers then refuse the move). Honors
+    LTIR relief and the summer allowance on the game date."""
     try:
+        if current_date is None:
+            current_date = _career_date()
         from salary_cap_system import compliance_charge
         current = int(compliance_charge(team) or 0)
         # Emergency fillers are cap-exempt at the gate; don't let their
@@ -1070,8 +1068,7 @@ def _recall_fits_cap(team, player, extra_salary=0) -> bool:
     """Best-effort: would recalling this player keep the club cap-compliant?
     Honors LTIR relief (ir_system.effective_cap_ceiling). Fillers are
     cap-exempt, so a recall that breaks the cap is skipped and the
-    shortfall falls through to fillers. If the cap infrastructure is
-    unavailable, allow the recall -- the day-gate cap check is the backstop.
+    shortfall falls through to fillers. An unknown cap refuses the recall.
     `extra_salary` accounts for recalls already queued in the same move."""
     try:
         headroom = _cap_headroom(team)
@@ -1247,8 +1244,8 @@ def _surplus_demotion_candidates(team, need_skaters=0, need_goalies=0):
     """Dressed surplus occupying 23-man slots/cap while the other
     position is short (e.g. 3 goalies dressed, 16 skaters: the 3rd
     goalie blocks the skater recall slot). Real clubs paper-demote
-    the surplus body. Waiver-exempt/two-way first, then cheapest;
-    NMC and emergency fillers never. Returns demotion-order list."""
+    the surplus body. Only men who need no waivers, two-way first, then
+    cheapest; NMC and emergency fillers never. Returns demotion-order list."""
     try:
         roster = _unique_players(getattr(team, "roster", None) or [])
         sk = [p for p in roster if is_available(p) and not _is_goalie(p)]
@@ -1269,8 +1266,10 @@ def _surplus_demotion_candidates(team, need_skaters=0, need_goalies=0):
                     0 if bool(getattr(getattr(p, "contract", None),
                                       "two_way", False)) else 1,
                     _player_nhl_salary(p)))[:excess])
+        from waiver_logic import is_waiver_eligible
         return [p for p in surplus
                 if not is_emergency_filler(p)
+                and not is_waiver_eligible(p)
                 and not bool(getattr(getattr(p, "contract", None),
                                      "no_movement_clause", False))]
     except Exception:
@@ -1360,8 +1359,8 @@ def _move_to_nhl(team, player, source_list=None):
 
 def _league_min_salary() -> int:
     try:
-        from rfa_system import LEAGUE_MIN_SALARY
-        return int(LEAGUE_MIN_SALARY)
+        from salary_cap_system import league_minimum_salary
+        return int(league_minimum_salary())
     except Exception:
         return 775_000
 
@@ -1379,7 +1378,7 @@ def ensure_legal_lineup(team, league=None, app=None, rng=None,
          paper rule (assigned, no AHL game yet) -- the real NHL
          emergency-recall exemption. Marked, auto-returned when the
          lineup heals.
-      4. Waiver claims off the wire (app/league waiver_list).
+      4. (No waiver claims: the wire runs on its own clock and priority.)
       5. Emergency free-agent signing: best available FA who fits
          cap + slots + 50-SPC, at his asking/existing salary (never
          below league minimum -- no star-for-minimum exploit).
@@ -1398,7 +1397,7 @@ def ensure_legal_lineup(team, league=None, app=None, rng=None,
     Returns a report dict of counts + names per step. Identical rule
     for user and AI. Never raises."""
     report = {"ir": 0, "recalled": [], "emergency_recalled": [],
-              "waiver_claims": [], "signings": [], "loans": [],
+              "signings": [], "loans": [],
               "summoned": []}
     # Shortfall cache: _want() is asked once per candidate in the
     # waiver/FA/loan scans (~1,200 FAs x every short club at rollover)
@@ -1566,55 +1565,6 @@ def ensure_legal_lineup(team, league=None, app=None, rng=None,
                 except Exception:
                     continue
 
-        # 4. Waiver claims.
-        if not _dressable():
-            wire = []
-            for src in (app, league):
-                try:
-                    wire.extend(list(getattr(src, "waiver_list", None)
-                                     or []))
-                except Exception:
-                    pass
-            seen = set()
-            claims = []
-            for p in wire:
-                if id(p) in seen:
-                    continue
-                seen.add(id(p))
-                try:
-                    if (is_available(p) and not is_emergency_filler(p)
-                            and not contains_player_identity(
-                                getattr(team, "roster", None) or [], p)):
-                        claims.append(p)
-                except Exception:
-                    continue
-            claims.sort(key=lambda p: perceived_overall(p, team),
-                        reverse=True)
-            for p in claims:
-                if _dressable():
-                    break
-                try:
-                    if not _want(p) or not _fits(p):
-                        continue
-                    # Off his old club (roster or farm) and off the wire.
-                    for t in (getattr(league, "teams", None) or []):
-                        for lst_name in ("roster", "ahl_roster"):
-                            lst = getattr(t, lst_name, None)
-                            if lst is not None:
-                                remove_player_identity(lst, p)
-                    for src in (app, league):
-                        wl = getattr(src, "waiver_list", None)
-                        if wl is not None:
-                            remove_player_identity(wl, p)
-                    p.on_waivers = False
-                    p.waiver_days = 0
-                    if _move_to_nhl(team, p):
-                        _invalidate()
-                        report["waiver_claims"].append(
-                            getattr(p, "full_name", "?"))
-                except Exception:
-                    continue
-
         # 5. Emergency FA signing (cheapest fitting, real asking price).
         # Cap/slot-stuck clubs cannot fit ANY signing or loan (_fits
         # False for every candidate): skip the 1,200-FA pool sort and
@@ -1764,7 +1714,6 @@ def ensure_legal_lineup(team, league=None, app=None, rng=None,
                         _invalidate()
                         p.emergency_loan_from = getattr(
                             donor, "team_name", "?")
-                        p.emergency_loan_home_team = donor
                         p.emergency_loan_home_name = home_name
                         report["loans"].append(
                             getattr(p, "full_name", "?"))
@@ -1792,7 +1741,6 @@ def _notify_emergency_cover(app, team, report):
             bits.append(f"{report['ir']} injured player(s) to IR/LTIR")
         for key, label in (("recalled", "recalled"),
                            ("emergency_recalled", "emergency-recalled"),
-                           ("waiver_claims", "claimed off waivers"),
                            ("signings", "signed as emergency free agent"),
                            ("loans", "loaned in"),
                            ("summoned", "Emergency fill-ins summoned")):
@@ -1820,16 +1768,14 @@ def _notify_emergency_cover(app, team, report):
                          else "Lineup emergency covered"),
                 content=(story + "\n\nEmergency recalls, loans and "
                          "fill-ins return/release automatically once "
-                         "your lineup is healthy. Waiver claims and "
-                         "signings are yours to keep or move."),
+                         "your lineup is healthy. Signings are "
+                         "yours to keep or move."),
                 category="Roster",
                 is_important=False,
                 requires_response=False,
                 action_type="emergency_lineup_covered",
             )
-            inbox = getattr(app, "inbox_messages", None)
-            if isinstance(inbox, list):
-                inbox.append(msg)
+            _mail(app, team, msg)
         except Exception:
             pass
     except Exception:
@@ -1892,9 +1838,7 @@ def _notify_filler_summon(app, team, summoned):
                 requires_response=False,
                 action_type="emergency_fillers_summoned",
             )
-            inbox = getattr(app, "inbox_messages", None)
-            if isinstance(inbox, list):
-                inbox.append(msg)
+            _mail(app, None, msg)
         except Exception:
             pass
     except Exception:
@@ -1944,24 +1888,27 @@ def release_unneeded_fillers(team, league=None):
             released += 1
             try:
                 if getattr(p, "emergency_loan_from", None):
-                    home = getattr(p, "emergency_loan_home_team", None)
-                    if home is None and league is not None:
+                    home = None
+                    if league is not None:
                         for t in (getattr(league, "teams", None) or []):
                             if getattr(t, "team_name", None) == \
                                     p.emergency_loan_from:
                                 home = t
                                 break
-                    farm = getattr(home, "ahl_roster", None) \
-                        if home is not None else None
+                    farm = getattr(home, "ahl_roster", None)
                     if farm is None:
-                        farm = getattr(team, "ahl_roster", None)
-                    if farm is not None and p not in farm:
+                        # His club cannot be found right now: he stays on
+                        # loan instead of becoming the borrower's.
+                        roster.append(p)
+                        released -= 1
+                        continue
+                    if p not in farm:
                         farm.append(p)
                     p.team_name = getattr(
                         p, "emergency_loan_home_name", None) or getattr(
                         home, "team_name", None)
                     p.emergency_loan_from = None
-                    p.emergency_loan_home_team = None
+                    p.__dict__.pop("emergency_loan_home_team", None)
                     p.emergency_loan_home_name = None
                     p.nhl_audition = None
                 elif getattr(p, "emergency_recall", False):
@@ -2090,7 +2037,9 @@ def july_release_unsigned_ufas(league, app=None):
             # §4; run the sweep for every club so stragglers (and the user)
             # are covered identically.
             walked = []
-            for p in list(getattr(team, "roster", None) or []):
+            org = [p for name in ("roster", "ahl_roster", "prospects")
+                   for p in (getattr(team, name, None) or [])]
+            for p in _unique_players(org):
                 try:
                     if not _rfa.contract_expired(p):
                         continue
@@ -2145,9 +2094,7 @@ def _notify_user_ufa_release(app, names):
             requires_response=False,
             action_type="ufa_release_notice",
         )
-        inbox = getattr(app, "inbox_messages", None)
-        if isinstance(inbox, list):
-            inbox.append(msg)
+        _mail(app, None, msg)
     except Exception:
         pass
 
@@ -2592,7 +2539,7 @@ def ensure_team_lines_populated(team, injured_fill=True):
         if not (isinstance(lineup, dict)
                 and any(v is not None for v in lineup.values())):
             try:
-                from native_ui.screens.lines import auto_populate_team_lines
+                from auto_lineup import auto_populate_team_lines
                 populated = bool(auto_populate_team_lines(team))
             except Exception:
                 populated = False
@@ -3025,7 +2972,6 @@ def ai_roster_compliance(team, league=None, rng=None, allow_human=False,
             done["recalled"] = len(_rep.get("recalled") or [])
             done["emergency_recalled"] = len(
                 _rep.get("emergency_recalled") or [])
-            done["waiver_claims"] = len(_rep.get("waiver_claims") or [])
             done["signings"] = len(_rep.get("signings") or [])
             done["loans"] = len(_rep.get("loans") or [])
             done["summoned"] = len(_rep.get("summoned") or [])
@@ -3046,11 +2992,9 @@ def ai_roster_compliance(team, league=None, rng=None, allow_human=False,
 def user_roster_compliance(team, league=None, app=None):
     """Daily user backstop, same rules as the AI: release emergency help
     no longer needed to dress a lineup, then cover any shortfall.
-    Recalls stay a human decision ONLY when normal recalls can fully
-    and legally cover the hole (recall_coverage) -- then the shortfall
-    is left for the recall picker via the dress_minimum blocker. When
-    the farm cannot finish the job (thin farm, wrong positions, cap or
-    23-man squeeze), the emergency cascade covers it immediately so
+    With auto-recall on (the default) the recalls happen here. With it
+    off, a hole the farm can legally fill is left for the recall picker
+    via the dress_minimum blocker; one it cannot fill is covered here so
     the blocker cannot re-fire daily with no legal move. NO paper-down
     step -- demotions stay a human decision. Never raises."""
     done = {"summoned": 0, "released": 0, "lineup_fixed": 0}
@@ -3061,14 +3005,13 @@ def user_roster_compliance(team, league=None, app=None):
         if not can_dress_lineup(team):
             sk_need, go_need = lineup_shortfall(team)
             coverable, _cands = recall_coverage(team, sk_need, go_need)
-            if not coverable:
+            if not coverable or auto_recall_enabled(app):
                 _rep = ensure_legal_lineup(team, league=league, app=app)
                 if app is not None:
                     _notify_emergency_cover(app, team, _rep)
                 done["recalled"] = len(_rep.get("recalled") or [])
                 done["emergency_recalled"] = len(
                     _rep.get("emergency_recalled") or [])
-                done["waiver_claims"] = len(_rep.get("waiver_claims") or [])
                 done["signings"] = len(_rep.get("signings") or [])
                 done["loans"] = len(_rep.get("loans") or [])
                 done["summoned"] = len(_rep.get("summoned") or [])
@@ -3178,14 +3121,17 @@ def ai_crease_maintenance(team, league=None):
 
     If the NHL roster has fewer than 2 real (non-filler) goalies:
       1. Recall the best available goalie from the AHL.
-      2. Else sign the best UFA goalie to a 1-year league-minimum deal.
-    Never raises; returns the number of real goalies added.
+      2. Else sign the best UFA goalie for one year at his asking price.
+    Not called today; ensure_legal_lineup covers the crease. Never raises; returns the number of real goalies added.
     """
     added = 0
     try:
         roster = getattr(team, "roster", None)
-        if roster is None:
+        if roster is None or _human_managed(team):
             return 0
+        from buyout_window import buyout_re_sign_banned
+        from draft_generator import player_locked_by_draft
+        club = getattr(team, "team_name", "")
         def _real_goalies():
             return [p for p in list(roster)
                     if _is_goalie(p) and not is_emergency_filler(p)
@@ -3211,7 +3157,9 @@ def ai_crease_maintenance(team, league=None):
                       and not bool(getattr(p, "is_injured", False))
                       and not bool(getattr(p, "retired", False))
                       and getattr(p, "id", None) not in _live_bids
-                      and can_sign_player(p)[0]]
+                      and can_sign_player(p)[0]
+                      and not buyout_re_sign_banned(p, club, _career_date())
+                      and not player_locked_by_draft(p)]
             if not _cands:
                 break
             _cands.sort(key=lambda p: perceived_overall(p, team),

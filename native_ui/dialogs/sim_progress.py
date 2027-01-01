@@ -72,6 +72,7 @@ class SimProgressDialog(QDialog):
                  cancelable=False):
         super().__init__(parent)
         self._closed = False
+        self._threaded = False      # run_threaded: stays until the work ends
         self._cancel_event = threading.Event()
         self._cancelable = bool(cancelable)
 
@@ -210,8 +211,24 @@ class SimProgressDialog(QDialog):
         except Exception:
             pass
 
+    def _hold_open(self):
+        """X or Esc while the worker runs: ask it to stop, keep the window.
+        The league is half a step along, so nothing else may be touched."""
+        if not self._threaded or self._closed:
+            return False
+        if self._cancelable:
+            self._on_cancel()
+        return True
+
+    def reject(self):
+        if not self._hold_open():
+            super().reject()
+
     # QDialog.closeEvent -> mark closed so update() becomes a no-op.
     def closeEvent(self, event):
+        if self._hold_open():
+            event.ignore()
+            return
         self._closed = True
         try:
             self._elapsed_timer.stop()
@@ -221,8 +238,11 @@ class SimProgressDialog(QDialog):
 
 
 def run_threaded(parent, title, worker, on_done=None,
-                 status="Starting..."):
-    """Run a heavy sim in a worker thread with a cancelable progress dialog.
+                 status="Starting...", cancelable=True):
+    """Run a heavy sim in a worker thread with a progress dialog.
+
+    The dialog stays up until the worker ends. Pass cancelable=False when
+    the worker is a single step that cannot stop halfway.
 
     worker(cancel_event, progress) runs OFF the UI thread and must not touch
     widgets -- only sim objects. progress(fraction, status) is thread-safe
@@ -233,9 +253,9 @@ def run_threaded(parent, title, worker, on_done=None,
     finishes, so it can safely refresh widgets. Returns the dialog.
     """
     dlg = SimProgressDialog(
-        parent, title=title, status=status, cancelable=True,
-        warning=("Running in the background -- the app stays responsive. "
-                 "You can cancel anytime; the current step finishes first."))
+        parent, title=title, status=status, cancelable=cancelable,
+        warning=("You can cancel anytime; the current step finishes first."
+                 if cancelable else "This closes by itself when it's done."))
 
     # Under automation, skip the dialog entirely and run synchronously.
     if modal.automation_bypass():
@@ -290,6 +310,7 @@ def run_threaded(parent, title, worker, on_done=None,
             pass
         QTimer.singleShot(100, _poll)
 
+    dlg._threaded = True
     threading.Thread(target=_worker, daemon=True).start()
     # The dialog must be visible or the user never sees progress and can
     # never press Cancel -- a QDialog is hidden until show()/open()/exec().

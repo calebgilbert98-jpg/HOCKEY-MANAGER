@@ -160,6 +160,11 @@ def plan_for(game, blocker):
     description, whether to confirm first, and whether undo exists."""
     bid = _bid(blocker)
     reason = _unavailable_reason(blocker)
+    gm = getattr(game, "game_manager", None) or game
+    client = getattr(gm, "_mp_client_mode", None)
+    if callable(client) and client() is True:
+        reason = ("In multiplayer the host runs the league, so the Assistant "
+                  "GM can't act for you here -- use the action above.")
     if reason:
         return {"available": False, "reason": reason, "label": "Delegate to Assistant GM",
                 "plan": reason, "confirm": False, "undoable": False}
