@@ -61,6 +61,16 @@ DEFAULT_GAMES_PER_TEAM = 84  # live 2026-27 CBA slate (game_classes)
 # League shape helpers
 # ---------------------------------------------------------------------------
 
+def _human_club(team):
+    """A club a person runs (the user or a multiplayer client). The AI
+    never trades a player onto one."""
+    try:
+        from game_classes import is_human_managed
+        return bool(is_human_managed(team))
+    except Exception:
+        return bool(getattr(team, "is_user_team", False))
+
+
 def nhl_teams(league):
     return [t for t in (getattr(league, "teams", None) or [])
             if getattr(t, "league_name", NHL) == NHL]
@@ -781,7 +791,7 @@ def _flip_surplus_for_cap(league, team, cap):
             charge = minor_league_cap_charge(player)
             buyers = []
             for club in nhl_teams(league):
-                if club is team:
+                if club is team or _human_club(club):
                     continue
                 room = int(getattr(club, "salary_cap", cap) or cap) \
                     - total_cap_charge(club)
@@ -832,7 +842,8 @@ def _flip_surplus_for_cap(league, team, cap):
         for club in sorted(nhl_teams(league),
                            key=lambda c: -(int(getattr(c, "salary_cap", cap) or cap)
                                            - total_cap_charge(c))):
-            if club is team or not getattr(club, "ahl_roster", None):
+            if (club is team or _human_club(club)
+                    or not getattr(club, "ahl_roster", None)):
                 continue
             cheap = min(club.ahl_roster,
                         key=lambda p: float(getattr(p.contract, "salary", 0) or 0))
