@@ -1701,7 +1701,10 @@ def ensure_legal_lineup(team, league=None, app=None, rng=None,
             donors = []
             for t in (getattr(league, "teams", None) or []):
                 try:
-                    if t is team:
+                    # Never from a human club's farm (the user's or a
+                    # multiplayer client's): that is an AI move on a
+                    # roster a person runs.
+                    if t is team or _human_managed(t):
                         continue
                     farm = list(getattr(t, "ahl_roster", None) or [])
                     if len(farm) <= 18:
