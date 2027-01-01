@@ -1287,8 +1287,18 @@ def _cover_game_inner(league, home_team, away_team, winner, loser,
                 and rng.random()
                 < _gm_backing_likelihood(_gm_of(home_team), narr)
                 * ctx["key_boost"]):
-            _mark_moment(home_team, "backing")
-            _gm_backing(league, home_team, game_date, rng, events)
+            # Only an AI front office speaks on its own. A club a person
+            # runs (the user or a multiplayer client) is never quoted in
+            # its GM's name; the roll above still happens, so the random
+            # sequence of every other event is unchanged.
+            try:
+                from game_classes import is_human_managed as _hm
+                _human_home = bool(_hm(home_team))
+            except Exception:
+                _human_home = False
+            if not _human_home:
+                _mark_moment(home_team, "backing")
+                _gm_backing(league, home_team, game_date, rng, events)
 
     return events
 

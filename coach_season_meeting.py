@@ -255,8 +255,17 @@ def _league_season_year(game_manager: Any) -> int:
 
 
 def _is_user_team(team: Any, game_manager: Any = None) -> bool:
+    """True for a club a person runs (the local user or a multiplayer
+    client): its meeting is armed for the GM, never resolved by the AI.
+    The AI resolution overwrites line and tactics control."""
     try:
         if bool(getattr(team, "is_user_team", False)):
+            return True
+    except Exception:
+        pass
+    try:
+        from game_classes import is_human_managed
+        if is_human_managed(team):
             return True
     except Exception:
         pass
