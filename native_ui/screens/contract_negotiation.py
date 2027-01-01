@@ -19,7 +19,7 @@ Game methods used (all real):
 from PySide6.QtWidgets import (
     QButtonGroup, QComboBox, QDoubleSpinBox, QFormLayout, QFrame,
     QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton,
-    QScrollArea, QSlider, QSpinBox, QVBoxLayout, QWidget,
+    QScrollArea, QSlider, QVBoxLayout, QWidget,
 )
 from PySide6.QtCore import Qt
 
@@ -39,6 +39,13 @@ _FALLBACK_MIN_YEARS = 1
 _FALLBACK_MAX_YEARS = 7
 _FALLBACK_MIN_AAV_M = 0.75
 _FALLBACK_MAX_AAV_M = 20.8  # 20% of the 2026-27 $104M cap
+
+
+def _expiring(player):
+    """In the last year of his deal, or already past it."""
+    years = getattr(getattr(player, "contract", None), "years_remaining",
+                    None)
+    return years is not None and int(years) <= 1
 
 
 def _resolve_game(game):
@@ -267,8 +274,12 @@ class ContractNegotiationScreen(BaseScreen):
 
         # Clause picker
         self._clause_combo = QComboBox()
-        self._clause_combo.addItems(
-            ["None", "No-Trade Clause (NTC)", "No-Movement Clause (NMC)"])
+        # The engine's own kinds, as it spells them.
+        import trade_engine
+        for kind in trade_engine.CLAUSE_KINDS:
+            self._clause_combo.addItem(
+                "None" if kind == "none"
+                else str(trade_engine.clause_offer_label(kind, 10)), kind)
         form.addRow("Clause:", self._clause_combo)
 
         # Signing bonus -- engine: capped at 10% of base salary
@@ -347,8 +358,7 @@ class ContractNegotiationScreen(BaseScreen):
         roster = list(getattr(team, "roster", []) or []) if team else []
         if self._picker_cat == "expiring":
             exp = [p for p in roster
-                   if int(getattr(getattr(p, "contract", None),
-                                  "years_remaining", 99) or 99) <= 1]
+                   if _expiring(p)]
             rest = [p for p in roster if p not in exp]
             # Expiring first, then the rest of the roster (also
             # extensions) so the picker is a full list, not 5 rows
@@ -386,8 +396,7 @@ class ContractNegotiationScreen(BaseScreen):
                     if q in str(getattr(p, "full_name", "")).lower()]
         if self._picker_cat == "expiring" and not q:
             exp = [p for p in pool
-                   if int(getattr(getattr(p, "contract", None),
-                                  "years_remaining", 99) or 99) <= 1]
+                   if _expiring(p)]
             rest = [p for p in pool if p not in exp]
             pool = (sorted(exp, key=self._ovr, reverse=True)
                     + sorted(rest, key=self._ovr, reverse=True))
@@ -452,16 +461,16 @@ class ContractNegotiationScreen(BaseScreen):
         try:
             from salary_cap_system import cap_breakdown
             bd = cap_breakdown(team) if team else {}
-            for k in ("cap", "charge", "space"):
+            for k, label in (("cap", "Cap"), ("total", "Charge"),
+                             ("space", "Space")):
                 if bd.get(k) is not None:
-                    cap_rows.append((k.title(),
+                    cap_rows.append((label,
                                      f"${float(bd[k]) / 1e6:.2f}M"))
         except Exception:
             pass
         roster = list(getattr(team, "roster", []) or []) if team else []
         exp = sum(1 for p in roster
-                  if int(getattr(getattr(p, "contract", None),
-                                 "years_remaining", 99) or 99) <= 1)
+                  if _expiring(p))
         cap_rows += [("Roster", f"{len(roster)} players"),
                      ("Expiring ≤1 yr", str(exp)),
                      ("Prospects unsigned",
@@ -484,9 +493,14 @@ class ContractNegotiationScreen(BaseScreen):
         ELC vs standard). Called on refresh so the UI can never be
         stricter than the engine's own validation."""
         min_y, max_y = _engine_term_bounds(self._is_extension)
+        if self._is_elc and self._player is not None:
+            # An entry-level term is fixed by his age at signing.
+            from .contracts import _elc_band_info
+            band = _elc_band_info(self.game, self._player)
+            if band.get("years"):
+                min_y = max_y = band["years"]
         self._years_slider.setRange(min_y, max_y)
-        self._years_slider.setValue(
-            max(min_y, min(max_y, self._years_slider.value())))
+        self._years_slider.setEnabled(min_y < max_y)
         min_sal, max_sal = _engine_salary_bounds(self.game, self._is_elc)
         min_m, max_m = min_sal / 1_000_000, max_sal / 1_000_000
         if min_m > max_m:
@@ -512,101 +526,106 @@ class ContractNegotiationScreen(BaseScreen):
             self._preview_label.setText(
                 "Pick a player to price an offer against the cap.")
             return
-        # Cap fit check
-        try:
-            from salary_cap_system import cap_breakdown
-            team = safe_call(
-                lambda: (getattr(self.game, "game_manager", None)
-                         or self.game).user_team)
-            if team is not None:
-                bd = cap_breakdown(team)
-                space = bd.get("space", 0) / 1e6
-                fits = aav <= space
-                color = TOKENS["good"] if fits else TOKENS["danger"]
-                self._preview_label.setText(
-                    f"Total: ${total:.2f}M over {years} years. "
-                    f"Cap space: ${space:.2f}M. "
-                    f"<span style='color:{color}'>"
-                    f"{'Fits under cap' if fits else 'OVER CAP'}</span>")
-                self._counter_btn.setEnabled(
-                    bool(fits and self._player is not None))
-                return
-        except Exception:
-            pass
-        self._preview_label.setText(f"Total: ${total:.2f}M over {years} years.")
+        from .contracts import _cap_state, _contract_salary
+        cap = _cap_state(
+            self.game, offer_salary=int(round(aav * 1_000_000)),
+            extension=self._is_extension,
+            current_hit=_contract_salary(self._player)
+            if self._is_extension else 0)
+        # An entry-level deal has its own limits and the engine checks them.
+        fits = cap["fits"] or self._is_elc
+        color = TOKENS["good"] if fits else TOKENS["danger"]
+        self._preview_label.setText(
+            f"Total: ${total:.2f}M over {years} year"
+            f"{'s' if years != 1 else ''}. "
+            f"Cap space after: ${cap['space_after'] / 1e6:.2f}M. "
+            f"<span style='color:{color}'>"
+            f"{'Fits under cap' if fits else 'OVER CAP'}</span>")
+        self._counter_btn.setEnabled(bool(fits))
 
     def _get_offer(self):
-        clause_map = {0: None, 1: "NTC", 2: "NMC"}
         return {
             "years": self._years_slider.value(),
-            "aav": int(self._aav_spin.value() * 1_000_000),
-            "clause": clause_map[self._clause_combo.currentIndex()],
-            "signing_bonus": int(self._sb_spin.value() * 1_000_000),
-            "performance_bonus": int(self._pb_spin.value() * 1_000_000),
+            "aav": int(round(self._aav_spin.value() * 1_000_000)),
+            "clause": self._clause_combo.currentData() or "none",
+            "signing_bonus": int(round(self._sb_spin.value() * 1_000_000)),
+            "performance_bonus": int(round(
+                self._pb_spin.value() * 1_000_000)),
         }
 
     def _on_counter(self):
-        if not self._player:
+        """Send our terms. The Contracts screen owns the rules: staging,
+        multiplayer routing and reading the agent's answer live there."""
+        p = self._player
+        if p is None:
             return
+        from . import contracts as _c
         offer = self._get_offer()
-        try:
-            game = getattr(self.game, "game_manager", None) or self.game
-            if self._is_elc:
-                # ELC path: the engine's handle_elc_offer takes salary and
-                # both bonus types as params (band validation, prospect
-                # handshake inside). No player-attribute staging needed.
-                result = safe_call(
-                    lambda: game.handle_elc_offer(
-                        self._player, offer["aav"],
-                        offer["signing_bonus"],
-                        offer["performance_bonus"]))
-                self._handle_agent_response(result, offer)
-                return
-            # Validate through the game's own gate
-            ok, reason = safe_call(
-                lambda: game._validate_contract_terms(
-                    self._player, offer["aav"], offer["years"],
-                    extension=self._is_extension),
-                (True, ""))
+        if self._is_elc:
+            self._show_elc_answer(_c.submit_elc(
+                self.game, p, offer["aav"], offer["signing_bonus"],
+                offer["performance_bonus"]))
+            return
+        gm = _resolve_game(self.game)
+        ok, reason = safe_call(
+            lambda: gm._validate_contract_terms(
+                p, offer["aav"], offer["years"],
+                extension=self._is_extension),
+            (False, "Could not check these terms."),
+            context="contract_negotiation/validate")
+        if ok and self._is_extension:
+            ok, reason = _c._extension_window(self.game, p)
+        if not ok:
+            modal.warning(self, "Invalid Terms",
+                          str(reason or "Invalid terms."))
+            return
+        extras = {"clause": offer["clause"], "clause_list_size": 10}
+        kind = "extend" if self._is_extension else "sign"
+        state = _c._negotiations(self.game).get(_c._pid(p)) or {}
+        if state.get("status") == "countered":
+            ok, reason = _c.negotiate_counter(
+                self.game, _c._pid(p), offer["years"], offer["aav"], extras)
             if not ok:
-                modal.warning(
-                    self, "Invalid Terms", str(reason or "Invalid terms."))
+                modal.warning(self, "Offer", str(reason))
                 return
-            # The engine reads offer terms from person.salary and
-            # person.contract_years — the caller MUST set these on the
-            # player BEFORE calling. Passing dollars positionally would
-            # land them in the extension/notify params (real signature:
-            # handle_contract_offer(person, extension=False, notify="popup")).
-            # It also reads person.offered_clause_kind /
-            # person.offered_clause_list_size for trade protection, so the
-            # clause picker is staged there too. Snapshot first: if the
-            # deal isn't accepted, the offered terms must not leak into
-            # the player's attributes.
-            staged = ("salary", "contract_years", "offered_clause_kind",
-                      "offered_clause_list_size")
-            orig = {a: getattr(self._player, a, None) for a in staged}
-            self._player.salary = offer["aav"]
-            self._player.contract_years = offer["years"]
-            self._player.offered_clause_kind = offer["clause"] or "none"
-            self._player.offered_clause_list_size = 10
-            # Submit the offer — the agent responds via the game's
-            # negotiation logic (may accept, counter, or reject)
-            accepted = False
-            try:
-                result = safe_call(
-                    lambda: game.handle_contract_offer(
-                        self._player, extension=self._is_extension,
-                        notify="popup"))
-                accepted = self._handle_agent_response(result, offer)
-            finally:
-                if not accepted:
-                    for a in staged:
-                        try:
-                            setattr(self._player, a, orig[a])
-                        except Exception:
-                            pass
-        except Exception as e:
-            modal.warning(self, "Offer", f"Failed: {e}")
+        else:
+            _c.submit_offer(self.game, p, kind, offer["years"],
+                            offer["aav"], extras)
+        self._show_answer()
+
+    def _show_answer(self):
+        """What the agent said, from the shared negotiation record."""
+        from . import contracts as _c
+        state = _c._negotiations(self.game).get(_c._pid(self._player)) or {}
+        status = state.get("status")
+        if status == "accepted":
+            modal.information(self, "Deal!", offer_outcome_text("accepted"))
+            self.navigate_to("contracts")
+        elif status == "countered":
+            self._show_counter(state.get("counter_terms") or {})
+        elif status == "awaiting_agent":
+            modal.information(
+                self, "Offer sent",
+                state.get("note") or offer_outcome_text("awaiting_agent"))
+        else:
+            modal.information(
+                self, "Offer Not Accepted",
+                (state.get("note") or offer_outcome_text("rejected"))
+                + " You can make another offer.")
+
+    def _show_elc_answer(self, res):
+        verdict = str((res or {}).get("verdict") or "").lower()
+        note = str((res or {}).get("note") or "")
+        if verdict == "accepted":
+            modal.information(self, "Deal!", offer_outcome_text("accepted"))
+            self.navigate_to("contracts")
+        elif verdict == "counter":
+            self._show_counter((res or {}).get("counter") or {})
+        elif verdict == "sent":
+            modal.information(self, "Offer sent", note)
+        else:
+            modal.information(self, "Offer Not Accepted",
+                              note or offer_outcome_text("rejected"))
 
     def _set_bonus_rows_visible(self, visible):
         """Signing/performance bonuses only exist on ELCs (the engine's
@@ -637,157 +656,43 @@ class ContractNegotiationScreen(BaseScreen):
         except Exception:
             pass
 
-    def _offer_accepted(self, result):
-        """True iff the engine actually signed the deal.
-
-        Real engine shapes: True = signed (standard path),
-        dict verdict "accept" = signed (standard path),
-        dict verdict "accepted" = signed (ELC path via
-        handle_elc_offer). False/None = refused or blocked (buyout ban,
-        Dec-1 RFA ineligibility, already-signed player, failed
-        validation), "consideration" = UFA bid period, still no deal.
-        Everything else — counter, invalid, missing verdict,
-        unrecognized — is not an acceptance.
-        """
-        if result is True:
-            return True
-        if isinstance(result, dict):
-            return str(result.get("verdict", "")).lower() in ("accept",
-                                                              "accepted")
-        return False
-
-    def _handle_agent_response(self, result, offer, signed_title="Deal!",
-                               signed_text=None):
-        """Process the agent's verdict on our offer.
-
-        Returns True iff the deal was actually accepted (the only case
-        where staged terms may stay on the player and we navigate away).
-        signed_title/signed_text let the accept flow keep its "Signed!"
-        wording while sharing the exact same verdict logic.
-        """
-        name = getattr(self._player, "full_name", "Player")
-        if self._offer_accepted(result):
-            modal.information(
-                self, signed_title,
-                signed_text if signed_text is not None
-                else offer_outcome_text("accepted"))
-            self.navigate_to("contracts")
-            return True
-        if result == "consideration":
-            modal.information(
-                self, "Under Consideration",
-                offer_outcome_text("consideration"))
-            return False
-        if isinstance(result, dict):
-            verdict = str(result.get("verdict", "")).lower()
-            if verdict == "counter":
-                counter = result.get("counter", {}) or {}
-                self._show_counter(counter)
-                return False
-            note = result.get("note") or offer_outcome_text("rejected")
-            modal.information(self, "Rejected", str(note))
-            return False
-        # Falsy or unrecognized: the engine refused or blocked the offer.
-        modal.information(
-            self, "Offer Not Accepted",
-            offer_outcome_text("rejected") +
-            " Your negotiation is still open.")
-        return False
-
     def _show_counter(self, counter):
-        """Display the agent's counter-offer."""
-        try:
-            aav = counter.get("aav", 0) / 1_000_000
-            years = counter.get("years", 0)
-            self._agent_ask = counter
-            self._demand_label.setText(
-                f"${aav:.2f}M × {years} years")
-            # Pre-fill our form near their ask for one-click accept --
-            # clamp to the engine-sourced widget bounds.
-            min_y, max_y = _engine_term_bounds(self._is_extension)
-            min_sal, max_sal = _engine_salary_bounds(self.game, self._is_elc)
-            self._aav_spin.setValue(
-                max(min_sal / 1_000_000,
-                    min(max_sal / 1_000_000, aav)))
-            self._years_slider.setValue(
-                max(min_y, min(max_y, years)))
-            modal.information(
-                self, "Counter-Offer",
-                offer_outcome_text("countered") +
-                f"\n${aav:.2f}M × {years} years.\n"
-                "Your offer form has been updated — adjust or accept.")
-        except Exception:
-            pass
+        """The agent's number, put into our form for a one-click yes."""
+        aav = int(counter.get("salary") or counter.get("aav") or 0)
+        years = int(counter.get("years") or self._years_slider.value())
+        self._agent_ask = counter
+        self._accept_btn.setEnabled(True)
+        self._demand_label.setText(f"${aav / 1e6:.2f}M × {years} years")
+        self._aav_spin.setValue(aav / 1_000_000)     # clamps to its range
+        self._years_slider.setValue(years)
+        self._sb_spin.setValue((counter.get("signing_bonus") or 0) / 1e6)
+        self._pb_spin.setValue((counter.get("performance_bonus") or 0) / 1e6)
+        modal.information(
+            self, "Counter-Offer",
+            offer_outcome_text("countered")
+            + f"\n${aav / 1e6:.2f}M × {years} years.\n"
+            "Your offer form has been updated. Adjust it or accept.")
 
     def _on_accept(self):
-        if not self._player or not self._agent_ask:
+        if self._player is None or not self._agent_ask:
             modal.information(
                 self, "Accept",
                 "No agent offer to accept yet. Make an offer first.")
             return
-        try:
-            game = getattr(self.game, "game_manager", None) or self.game
-            if self._is_elc:
-                # ELC accept: the agent's counter carries salary and both
-                # bonus types; handle_elc_offer takes them as params.
-                ask = self._agent_ask
-                salary = ask.get("salary", ask.get("aav", 0))
-                sb = ask.get("signing_bonus", 0)
-                pb = ask.get("performance_bonus", 0)
-                result = safe_call(
-                    lambda: game.handle_elc_offer(
-                        self._player, salary, sb, pb))
-                self._handle_agent_response(
-                    result, {"aav": salary, "years": 3,
-                             "signing_bonus": sb,
-                             "performance_bonus": pb},
-                    signed_title="Signed!",
-                    signed_text="Contract signed.")
-                return
-            aav = self._agent_ask.get("aav", 0)
-            years = self._agent_ask.get("years", 0)
-            # Validate the agent's terms through the same gate as our own
-            # offers — a stale or illegal ask must not slip through.
-            ok, reason = safe_call(
-                lambda: game._validate_contract_terms(
-                    self._player, aav, years,
-                    extension=self._is_extension),
-                (True, ""))
-            if not ok:
-                modal.warning(
-                    self, "Invalid Terms", str(reason or "Invalid terms."))
-                return
-            # Same contract as _on_counter: the engine reads the terms from
-            # person.salary / person.contract_years, so set them first —
-            # plus the clause the agent asked for — but snapshot them so a
-            # non-acceptance can't leak the ask into the player's
-            # attributes.
-            staged = ("salary", "contract_years", "offered_clause_kind",
-                      "offered_clause_list_size")
-            orig = {a: getattr(self._player, a, None) for a in staged}
-            self._player.salary = aav
-            self._player.contract_years = years
-            ask_clause = self._agent_ask.get("clause")
-            self._player.offered_clause_kind = ask_clause or "none"
-            self._player.offered_clause_list_size = 10
-            accepted = False
-            try:
-                result = safe_call(
-                    lambda: game.handle_contract_offer(
-                        self._player, extension=self._is_extension,
-                        notify="popup"))
-                accepted = self._handle_agent_response(
-                    result, {"aav": aav, "years": years},
-                    signed_title="Signed!", signed_text="Contract signed.")
-            finally:
-                if not accepted:
-                    for a in staged:
-                        try:
-                            setattr(self._player, a, orig[a])
-                        except Exception:
-                            pass
-        except Exception as e:
-            modal.warning(self, "Accept", f"Failed: {e}")
+        from . import contracts as _c
+        ask = self._agent_ask
+        if self._is_elc:
+            self._show_elc_answer(_c.submit_elc(
+                self.game, self._player,
+                ask.get("salary") or ask.get("aav") or 0,
+                ask.get("signing_bonus") or 0,
+                ask.get("performance_bonus") or 0))
+            return
+        ok, reason = _c.negotiate_accept(self.game, _c._pid(self._player))
+        if not ok:
+            modal.warning(self, "Accept", str(reason))
+            return
+        self._show_answer()
 
     def _on_walk(self):
         reply = modal.question(
@@ -795,14 +700,10 @@ class ContractNegotiationScreen(BaseScreen):
             "Walk away from this negotiation?",
             QMessageBox.Yes | QMessageBox.No)
         if reply == QMessageBox.Yes:
-            # Clear negotiation state
-            try:
-                game = getattr(self.game, "game_manager", None) or self.game
-                negs = getattr(game, "_web_negotiations", None)
-                if negs is not None and self._player is not None:
-                    negs.pop(str(getattr(self._player, "id", "")), None)
-            except Exception:
-                pass
+            if self._player is not None:
+                from . import contracts as _c
+                _c.negotiate_walk(self.game, _c._pid(self._player))
+            self._agent_ask = None
             self.navigate_to("contracts")
 
     def refresh(self):
@@ -824,7 +725,6 @@ class ContractNegotiationScreen(BaseScreen):
             self._update_preview()
             return
         self._counter_btn.setEnabled(True)
-        self._accept_btn.setEnabled(True)
         name = getattr(p, "full_name", "?")
         self._player_label.setText(name)
         if self._is_elc:
@@ -849,22 +749,35 @@ class ContractNegotiationScreen(BaseScreen):
         # Re-derive widget ranges from the engine for this mode
         # (extension vs external term, ELC vs standard salary bounds).
         self._apply_engine_limits()
-        # Seed the agent demand from the player's ask if available
-        try:
-            ask = getattr(p, "contract_ask", None) or getattr(p, "ask", None)
-            if ask:
-                aav = (ask.get("aav", 0) / 1_000_000) if isinstance(ask, dict) else 0
-                years = ask.get("years", 0) if isinstance(ask, dict) else 0
-                if aav and years:
-                    self._demand_label.setText(f"${aav:.2f}M × {years} years")
-                    min_y, max_y = _engine_term_bounds(self._is_extension)
-                    min_sal, max_sal = _engine_salary_bounds(
-                        self.game, self._is_elc)
-                    self._aav_spin.setValue(
-                        max(min_sal / 1_000_000,
-                            min(max_sal / 1_000_000, aav)))
-                    self._years_slider.setValue(
-                        max(min_y, min(max_y, years)))
-        except Exception:
-            pass
+        self._seed_ask()
         self._update_preview()
+
+    def _seed_ask(self):
+        """Open on the agent's number: his counter if talks are open, else
+        what the Contracts screen estimates he will ask."""
+        from . import contracts as _c
+        p, state = self._player, {}
+        if not self._is_elc:
+            state = _c._negotiations(self.game).get(_c._pid(p)) or {}
+        if state.get("status") == "countered" and state.get("counter_terms"):
+            ask = self._agent_ask = dict(state["counter_terms"])
+            aav, years = ask.get("aav") or 0, ask.get("years") or 1
+            self._demand_label.setText(f"${aav / 1e6:.2f}M × {years} years")
+        else:
+            years = self._years_slider.value()
+            if self._is_elc:
+                ask = _c._elc_band_info(self.game, p).get("agent_ask") or {}
+                aav = ask.get("salary") or 0
+                self._sb_spin.setValue((ask.get("signing_bonus") or 0) / 1e6)
+                self._pb_spin.setValue(
+                    (ask.get("performance_bonus") or 0) / 1e6)
+            else:
+                aav = _c._extension_estimate(
+                    p, _c._live_cap(self.game), _c._user_team(self.game),
+                    years=years)["aav_estimate"]
+            self._demand_label.setText(
+                f"about ${aav / 1e6:.2f}M a year" if aav else "—")
+        self._accept_btn.setEnabled(bool(self._agent_ask))
+        if aav:
+            self._aav_spin.setValue(aav / 1_000_000)
+        self._years_slider.setValue(int(years))

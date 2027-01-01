@@ -763,6 +763,21 @@ def encode_snapshot(save_data: Dict[str, Any], secret=None,
         + header_bytes + payload
 
 
+def unpacked_size(blob: bytes) -> int:
+    """Bytes of text inside an envelope. Raises when it is more than any
+    reader accepts: a file nobody can open must not replace a good one."""
+    (header_len,) = struct.unpack_from(">I", blob, len(MAGIC))
+    decomp = zlib.decompressobj()
+    data, size = blob[len(MAGIC) + 4 + header_len:], 0
+    while data:
+        size += len(decomp.decompress(data, 1 << 22))
+        if size > MAX_DECOMPRESSED:
+            raise SnapshotError("the save is larger than the game can read "
+                                f"back ({MAX_DECOMPRESSED >> 20} MB)")
+        data = decomp.unconsumed_tail
+    return size
+
+
 def _decode_envelope(blob: bytes, secret=None,
                      _local: bool = False) -> Dict[str, Any]:
     # _local is ONLY for decode_snapshot_local (the host decoding its

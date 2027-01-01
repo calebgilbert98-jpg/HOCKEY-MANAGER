@@ -82,7 +82,7 @@ BG = "#0e0e11"
 SAVE_UI_AVAILABLE = bool(_CTK_AVAILABLE and tk is not None)
 
 
-from save_load_system import GameSaveManager
+from save_load_system import GameSaveManager, delete_save, rename_save
 
 
 class SaveLoadView(ctk.CTkFrame):
@@ -1056,7 +1056,7 @@ class SaveLoadView(ctk.CTkFrame):
     def _do_delete_save(self, filepath, filename):
         """Delete the save file (after confirmation)."""
         try:
-            os.remove(filepath)
+            delete_save(filepath)
             self._show_banner(f"Save file '{filename}' has been deleted", "ok")
             self._refresh_file_list()
         except Exception as e:
@@ -1155,12 +1155,9 @@ class SaveLoadView(ctk.CTkFrame):
         def _do_rename(new_name):
             if not new_name or not str(new_name).strip():
                 return
-            new_name = str(new_name).strip()
-            if not new_name.endswith('.hm'):
-                new_name += '.hm'
-            new_path = os.path.join(os.path.dirname(current_path), new_name)
             try:
-                os.rename(current_path, new_path)
+                new_name = os.path.basename(
+                    rename_save(current_path, new_name))
                 self._show_banner(f"File renamed to '{new_name}'", "ok")
                 self._refresh_file_list()
             except Exception as e:

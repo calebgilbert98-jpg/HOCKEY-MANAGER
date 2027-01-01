@@ -45,31 +45,46 @@ def _plain_copy(obj):
 
 from save_references import SaveReferencesMixin
 
-try:
-    from popup_system import messagebox
-except Exception:  # pragma: no cover - popup_system in closure
-    class _HeadlessMessagebox:
-        """Visible fallback: errors print/log instead of vanishing."""
-        @staticmethod
-        def _show(kind, title, text):
-            msg = f"{title}: {text}"
-            print(msg)
-            (logger.error if kind == "error" else logger.warning)(msg)
-        @classmethod
-        def showerror(cls, title, text, **kw):
-            cls._show("error", title, text)
-        @classmethod
-        def showwarning(cls, title, text, **kw):
-            cls._show("warning", title, text)
-        @classmethod
-        def showinfo(cls, title, text, **kw):
-            print(f"{title}: {text}")
-        @staticmethod
-        def askyesno(title, text, **kw):
-            print(f"{title}: {text} (headless: answering No)")
-            return False
 
-    messagebox = _HeadlessMessagebox
+class messagebox:
+    """Load messages: always logged, and a dialog when the Qt app runs.
+    (The Tk popups this name used to mean are not in the built game.)"""
+
+    @staticmethod
+    def _show(kind, title, text):
+        print(f"{title}: {text}")
+        (logger.error if kind == "critical" else logger.warning)(
+            "%s: %s", title, text)
+        if threading.current_thread() is not threading.main_thread():
+            return
+        try:
+            from PySide6.QtCore import Qt
+            from PySide6.QtWidgets import QApplication, QMessageBox
+            if QApplication.instance() is None:
+                return
+            box = QMessageBox(QApplication.activeWindow())
+            box.setIcon(QMessageBox.Critical if kind == "critical"
+                        else QMessageBox.Warning)
+            box.setWindowTitle(title)
+            box.setText(text)
+            box.setAttribute(Qt.WA_DeleteOnClose)
+            # open(), not exec(): the load or save goes on underneath.
+            box.open()
+            messagebox._open_box = box
+        except Exception:
+            logger.exception("could not show %r", title)
+
+    @classmethod
+    def showerror(cls, title, text):
+        cls._show("critical", title, text)
+
+    @classmethod
+    def showwarning(cls, title, text):
+        cls._show("warning", title, text)
+
+    @staticmethod
+    def showinfo(title, text):
+        print(f"{title}: {text}")
 
 
 class SaveSerializationError(RuntimeError):
@@ -78,6 +93,32 @@ class SaveSerializationError(RuntimeError):
     Raised instead of silently writing a save with a pool/team/player
     missing: a loud failed save beats a quietly truncated career.
     """
+
+
+def rename_save(filepath, new_name):
+    """Rename a save and the small details file beside it. Returns the new
+    path; raises ValueError for a name that is a path, FileExistsError for
+    one that is taken."""
+    name = str(new_name or "").strip()
+    if name.lower().endswith(".hm"):
+        name = name[:-3].strip()
+    if not name or ".." in name or any(c in name for c in '/\\:*?"<>|'):
+        raise ValueError(f"{new_name!r} is not a usable save name")
+    target = os.path.join(os.path.dirname(filepath), name + ".hm")
+    if os.path.exists(target) and not os.path.samefile(filepath, target):
+        raise FileExistsError(f"{name}.hm already exists")
+    os.rename(filepath, target)
+    if os.path.exists(save_metadata_sidecar_path(filepath)):
+        os.replace(save_metadata_sidecar_path(filepath),
+                   save_metadata_sidecar_path(target))
+    return target
+
+
+def delete_save(filepath):
+    """Delete a save and the small details file beside it."""
+    os.remove(filepath)
+    if os.path.exists(save_metadata_sidecar_path(filepath)):
+        os.remove(save_metadata_sidecar_path(filepath))
 
 
 # -- Gating T2-Phase 3: rename-file prompt resolver (module level so a
@@ -89,11 +130,7 @@ def _rename_file_answer(session_id, dialog_id, value, **kwargs):
         _fp = kwargs.get("filepath", "")
         if not value or not str(value).strip() or not _fp:
             return False
-        _nn = str(value).strip()
-        if not _nn.endswith('.hm'):
-            _nn += '.hm'
-        _np = os.path.join(os.path.dirname(_fp), _nn)
-        os.rename(_fp, _np)
+        rename_save(_fp, value)
         return True
     except Exception:
         return False
@@ -165,8 +202,13 @@ def encode_save_bytes(data) -> bytes:
         # level-1 speed tradeoff): measured -37% bytes for ~+1.4s on
         # a season-3 save, paid on the checkpoint/save path only.
         # Signing/envelope format unchanged; decoder is level-agnostic.
-        return _snap.encode_snapshot(_plain_data_graph(data),
+        blob = _snap.encode_snapshot(_plain_data_graph(data),
                                      zlib_level=6)
+        size = _snap.unpacked_size(blob)
+        if size > 0.8 * _snap.MAX_DECOMPRESSED:
+            logger.warning("save is %d MB unpacked; the limit is %d MB",
+                           size >> 20, _snap.MAX_DECOMPRESSED >> 20)
+        return blob
     except Exception as e:
         raise SaveSerializationError(
             f"save data is not data-only encodable: {e}") from e
@@ -201,8 +243,9 @@ def _plain_data_graph(data):
         ty = type(obj)
         if obj is None or ty in (str, int, float, bool):
             return obj
-        if depth > 40:
-            return None
+        if depth > 120:
+            raise SaveSerializationError(
+                f"save data is nested too deep at a {ty.__name__}")
         oid = id(obj)
         hit = memo.get(oid)
         if hit is not None:
@@ -218,8 +261,7 @@ def _plain_data_graph(data):
             # never mutates its input, and shared refs stay shared.
             out = None
             for k, v in obj.items():
-                nk = k if type(k) in (str, int) or isinstance(k, (str, int)) \
-                    else conv(k, depth + 1)
+                nk = k if type(k) in (str, int) else conv(k, depth + 1)
                 nv = v if v is None or type(v) in (str, int, float, bool) \
                     else conv(v, depth + 1)
                 if nk is not k or nv is not v:
@@ -252,8 +294,7 @@ def _plain_data_graph(data):
                 return obj
             return obj.name
         if isinstance(obj, dict):
-            items = [(k if isinstance(k, (str, int))
-                      else conv(k, depth + 1), conv(v, depth + 1))
+            items = [(conv(k, depth + 1), conv(v, depth + 1))
                      for k, v in obj.items()]
             out = dict(items)
             memo[oid] = out
@@ -269,7 +310,10 @@ def _plain_data_graph(data):
                     return dd
             return out
         if isinstance(obj, (tuple, set, frozenset)):
-            out = ty([conv(v, depth + 1) for v in obj])
+            vals = [conv(v, depth + 1) for v in obj]
+            plain = next(t for t in (tuple, set, frozenset)
+                         if isinstance(obj, t))
+            out = plain(vals)   # a namedtuple is saved as its values
             memo[oid] = out
             return out
         if callable(obj):
@@ -600,29 +644,9 @@ _SAVE_SERIALIZE_LOCK = threading.RLock()
 
 
 def _show_save_error(title, text):
-    """messagebox.showerror, main thread only.
-
-    save_game() is called from the autosave background thread, where
-    touching Tk can hang or crash the interpreter; off the main thread
-    the failure is logged/printed instead of dialogued.
-    """
-    logger.error("%s: %s", title, text)
-    print(f"{title}: {text}")
-    if threading.current_thread() is not threading.main_thread():
-        return
-    # Native (Qt) first: Tk popup_system crashes headless/no-display and
-    # must never take the save-error path down with it.
-    try:
-        from PySide6.QtWidgets import QApplication, QMessageBox
-        if QApplication.instance() is not None:
-            QMessageBox.critical(None, title, text)
-            return
-    except Exception:
-        pass
-    try:
-        messagebox.showerror(title, text)
-    except Exception:
-        pass  # already printed/logged above — visible, not silent
+    """An error dialog from the main thread; a log line from the autosave
+    thread, where a dialog can hang the app."""
+    messagebox.showerror(title, text)
 
 
 # Lineup slots hold live Player objects in heterogeneous shapes: nested
@@ -2072,6 +2096,9 @@ class GameSaveManager(SaveReferencesMixin):
                 getattr(league, 'previous_season_standings', None) or {}),
             'media_recent_faces': list(
                 getattr(league, 'media_recent_faces', None) or []),
+            'preseason_stories': _plain_copy(list(
+                getattr(league, 'preseason_stories', None) or [])),
+            'rights_news': list(getattr(league, 'rights_news', None) or []),
             # Draft class + staff pools. These were never serialized: every
             # save/load wiped the draft class (scouting wasted; the draft
             # regenerated a different class), all team coaches/scouts, and
@@ -2900,8 +2927,11 @@ class GameSaveManager(SaveReferencesMixin):
                 "wait for it to finish, then save again.")
             print(self._last_save_error)
             return False
+        return self._locked_save(self._save_game_impl, filename, compress)
+
+    def _locked_save(self, write, *args) -> bool:
         with _SAVE_SERIALIZE_LOCK:
-            _ok = self._save_game_impl(filename, compress=compress)
+            _ok = write(*args)
         if _ok:
             self._last_save_error = ""
         # Lane B RSS: create_save_data builds a full graph copy;
@@ -2939,22 +2969,24 @@ class GameSaveManager(SaveReferencesMixin):
             return True
             
         except Exception as e:
-            # Log the full traceback to a file: on the built Windows exe,
-            # stdout is invisible, so a save crash otherwise leaves no
-            # signature. This file is what we ask for in a crash report.
-            try:
-                import traceback as _tb
-                _log = os.path.join(self.save_directory, "save_crash_log.txt")
-                with open(_log, "a", encoding="utf-8") as _f:
-                    _f.write(f"\n=== {datetime.now().isoformat()} "
-                             f"save failed: {e!r} ===\n")
-                    _tb.print_exc(file=_f)
-            except Exception:
-                pass
-            self._last_save_error = f"Failed to save game: {e}"
-            print(f"Error saving game: {e}")
-            _show_save_error("Save Error", f"Failed to save game: {str(e)}")
-            return False
+            return self._save_failed(e)
+
+    def _save_failed(self, e) -> bool:
+        """Log the full traceback to a file: on the built Windows exe,
+        stdout is invisible, so a save crash otherwise leaves no
+        signature. This file is what we ask for in a crash report."""
+        try:
+            import traceback as _tb
+            _log = os.path.join(self.save_directory, "save_crash_log.txt")
+            with open(_log, "a", encoding="utf-8") as _f:
+                _f.write(f"\n=== {datetime.now().isoformat()} "
+                         f"save failed: {e!r} ===\n")
+                _tb.print_exc(file=_f)
+        except Exception:
+            logger.exception("could not write the save crash log")
+        self._last_save_error = f"Failed to save game: {e}"
+        _show_save_error("Save Error", self._last_save_error)
+        return False
     
     def save_enhanced_game(self, filename: str, compress: bool = True, enhanced_data: dict = None, custom_filepath: str = None) -> bool:
         """Save with enhanced metadata (atomic, serialized; see save_game)."""
@@ -2964,14 +2996,9 @@ class GameSaveManager(SaveReferencesMixin):
                 "wait for it to finish, then save again.")
             print(self._last_save_error)
             return False
-        with _SAVE_SERIALIZE_LOCK:
-            _ok = self._save_enhanced_game_impl(
-                filename, compress=compress,
-                enhanced_data=enhanced_data,
-                custom_filepath=custom_filepath)
-        if _ok:
-            self._last_save_error = ""
-        return _ok
+        return self._locked_save(
+            self._save_enhanced_game_impl, filename, compress,
+            enhanced_data, custom_filepath)
 
     def _save_enhanced_game_impl(self, filename: str, compress: bool = True, enhanced_data: dict = None, custom_filepath: str = None) -> bool:
         try:
@@ -3002,10 +3029,7 @@ class GameSaveManager(SaveReferencesMixin):
             return True
             
         except Exception as e:
-            self._last_save_error = f"Failed to save game: {e}"
-            print(f"Error saving enhanced game: {e}")
-            _show_save_error("Save Error", f"Failed to save game: {str(e)}")
-            return False
+            return self._save_failed(e)
     
     def _capture_screenshot(self):
         """Capture a screenshot of the main window for save preview"""
@@ -3189,9 +3213,9 @@ class GameSaveManager(SaveReferencesMixin):
             try:
                 _lg = getattr(self.game_manager, 'league', None)
                 if _lg is not None and getattr(_lg, 'teams', None):
-                    _pre_load = self.create_save_data()
+                    _pre_load = self._hold_world()
             except Exception as _pe:
-                _pre_load_note = (f"pre-load snapshot failed ({_pe}); "
+                _pre_load_note = (f"could not hold the open game ({_pe}); "
                                   "rollback unavailable for this load")
                 print(f"WARNING: {_pre_load_note}")
                 logger.error(_pre_load_note)
@@ -3206,7 +3230,7 @@ class GameSaveManager(SaveReferencesMixin):
                 print("Load failed partway; rolling back to the "
                       "pre-load state...")
                 try:
-                    _rolled = self._restore_game_state(_pre_load)
+                    _rolled = self._put_world_back(_pre_load)
                 except Exception as _re:
                     _rolled = False
                     print(f"Rollback raised: {_re}")
@@ -3377,6 +3401,10 @@ class GameSaveManager(SaveReferencesMixin):
         # perturb the trajectory: save -> load -> advance equals
         # advance without saving, in any process.
         self._pending_rng_state = None
+        if isinstance(save_data, dict):
+            save_data = {**{k: new() for k, new in
+                            self._MISSING_MEANS.items()
+                            if k not in save_data}, **save_data}
         try:
             import rng_state as _rng_state
             _seed = save_data.get('rng_seed') \
@@ -3635,14 +3663,6 @@ class GameSaveManager(SaveReferencesMixin):
                        'training_programs', '_fantasy_draft_captaincy_deferred',
                        'recently_viewed_players', 'media_storylines']:
                 if key not in save_data:
-                    # Pending-offer state must not leak from the
-                    # previously loaded career (gm is reused).
-                    if key in ('waiver_claims', 'contract_negotiations'):
-                        try:
-                            setattr(self.game_manager, key,
-                                    [] if key == 'waiver_claims' else {})
-                        except Exception:
-                            pass
                     continue
                 if key == 'scouting_reports':
                     # Reports live on user_team (all live writes go there); the
@@ -3726,7 +3746,7 @@ class GameSaveManager(SaveReferencesMixin):
                     "training program registry restore failed")
 
             # Restore FM-style career state
-            if save_data.get('career_data'):
+            if 'career_data' in save_data:
                 try:
                     from manager_career import CareerState
                     target = self.game_manager
@@ -3738,7 +3758,8 @@ class GameSaveManager(SaveReferencesMixin):
                     inner = getattr(target, 'game_manager', None)
                     if inner is not None and inner is not target:
                         target = inner
-                    target.career = CareerState.from_dict(save_data['career_data'])
+                    target.career = CareerState.from_dict(
+                        save_data['career_data'] or {})
                 except Exception as e:
                     self._note_restore_warning(
                         f"career data could not be restored: {e}")
@@ -3890,9 +3911,9 @@ class GameSaveManager(SaveReferencesMixin):
                     if isinstance(save_data, dict) else None
                 _gm_ldd = getattr(self.game_manager, 'game_manager',
                                   self.game_manager)
-                if _ldd_raw:
-                    _ldd = datetime.fromisoformat(
-                        str(_ldd_raw)).date()
+                _ldd = (datetime.fromisoformat(str(_ldd_raw)).date()
+                        if _ldd_raw else None)
+                if _ldd or hasattr(_gm_ldd, '_ai_last_decision_date'):
                     _gm_ldd._ai_last_decision_date = _ldd
                     _ai_mgr = getattr(_gm_ldd, '_ai_manager', None)
                     if _ai_mgr is not None:
@@ -4015,6 +4036,7 @@ class GameSaveManager(SaveReferencesMixin):
                 )
             
             league = self.game_manager.league
+            self._blank_league(league)
             league.league_name = league_data.get('league_name', 'NHL')
             league.season_year = league_data.get('season_year', 2024)
             # Old saves have no id: clear the previous career's, and the
@@ -4321,6 +4343,11 @@ class GameSaveManager(SaveReferencesMixin):
                 league_data.get('preseason_predictions', None) or {})
             league.media_recent_faces = list(
                 league_data.get('media_recent_faces', None) or [])
+            league.preseason_stories = [
+                tuple(r) if isinstance(r, list) else r for r in
+                (league_data.get('preseason_stories', None) or [])]
+            league.rights_news = [
+                str(n) for n in (league_data.get('rights_news', None) or [])]
             # Draft class + staff pools (see serialize side). Old saves lack
             # the keys -> empty lists (draft regenerates its class at draft
             # time when empty; staff stays empty for old saves).
@@ -5571,6 +5598,8 @@ class GameSaveManager(SaveReferencesMixin):
                 return
             
             schedule = []
+            clubs = {team.team_name: team
+                     for team in reversed(self.game_manager.league.teams)}
             for game_data in schedule_data:
                 try:
                     game_date = datetime.fromisoformat(game_data['date']).date()
@@ -5588,14 +5617,8 @@ class GameSaveManager(SaveReferencesMixin):
                         continue
 
                     # Find teams by name
-                    home_team = None
-                    away_team = None
-                    
-                    for team in self.game_manager.league.teams:
-                        if team.team_name == game_data['home_team']:
-                            home_team = team
-                        if team.team_name == game_data['away_team']:
-                            away_team = team
+                    home_team = clubs.get(game_data['home_team'])
+                    away_team = clubs.get(game_data['away_team'])
                     
                     if home_team and away_team:
                         from datetime import time as dt_time

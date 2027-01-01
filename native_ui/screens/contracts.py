@@ -21,6 +21,7 @@ Game methods used (all real, same as the web bridge called):
     clause_annual_value, apply_clause_to_contract (via handle_contract_offer)
 """
 
+import logging
 from datetime import date
 
 from PySide6.QtWidgets import (
@@ -161,6 +162,10 @@ def _contract_row(p, team=None):
     """Row data for the contracts table. Never raises."""
     years = _contract_years(p)
     salary = _contract_salary(p)
+    # Pay and bonus, less what a former club kept when it traded him.
+    from salary_cap_system import player_aav
+    cap_hit = safe_call(lambda: int(player_aav(p)) or salary, salary,
+                        context="contracts/_contract_row")
     c = safe_call(lambda: getattr(p, "contract", None), context="contracts/_contract_row")
     clauses = []
     if safe_call(lambda: bool(getattr(c, "no_movement_clause", False)), False, context="contracts/_contract_row"):
@@ -177,11 +182,14 @@ def _contract_row(p, team=None):
         "age": safe_call(lambda: int(getattr(p, "age", 0) or 0), 0, context="contracts/_contract_row"),
         "overall": _player_ovr(p, team),
         "salary": salary,
-        "cap_hit": salary,
+        "cap_hit": cap_hit,
         "years_remaining": years,
         "expiring": bool(years <= 1),
         "clauses": clauses,
     }
+
+
+_log = logging.getLogger(__name__)
 
 
 def _live_cap(game):
@@ -613,23 +621,23 @@ def _staged_contract_attrs():
     params), so all of these must be snapshotted before mutation and
     restored unless the deal is actually accepted."""
     return ("salary", "contract_years", "offered_clause_kind",
-            "offered_clause_list_size", "offered_signing_bonus")
+            "offered_clause_list_size")
+
+
+_ABSENT = object()
 
 
 def _snapshot_attrs(player, attrs):
-    """Return {attr: current_value}. Missing attrs map to None."""
-    snap = {}
-    for a in attrs:
-        try:
-            snap[a] = getattr(player, a, None)
-        except Exception:
-            snap[a] = None
-    return snap
+    """Return {attr: current_value}; _ABSENT where he has none."""
+    return {a: getattr(player, a, _ABSENT) for a in attrs}
 
 
 def _restore_attrs(player, snap):
     """Restore a snapshot from _snapshot_attrs. Never raises."""
     for a, v in (snap or {}).items():
+        if v is _ABSENT:
+            getattr(player, "__dict__", {}).pop(a, None)
+            continue
         try:
             setattr(player, a, v)
         except Exception:
@@ -751,8 +759,6 @@ def submit_offer(game, player, kind, years, aav, extras=None):
             player.offered_clause_kind = extras.get("clause", "none")
             player.offered_clause_list_size = int(
                 extras.get("clause_list_size", 10) or 10)
-            player.offered_signing_bonus = int(
-                extras.get("signing_bonus", 0) or 0)
         except Exception:
             pass
     old_counter = _pending_counter_message(game, st.get("player_id"))
@@ -767,6 +773,27 @@ def submit_offer(game, player, kind, years, aav, extras=None):
     safe_call(lambda: _apply_offer_verdict(
         game, st, result, old_counter), context="contracts/submit_offer")
     return st
+
+
+def submit_elc(game, player, salary, signing_bonus=0, performance_bonus=0):
+    """An entry-level offer, one way for every screen. On a client the host
+    answers it and the verdict here is "sent"."""
+    from mp_routes import _mp_route, is_mp_client
+    gm = getattr(game, "game_manager", None) or game
+    try:
+        if is_mp_client(game):
+            _mp_route(gm, "sign_free_agent", {
+                "player_id": _pid(player), "elc": True,
+                "salary": int(salary), "signing_bonus": int(signing_bonus),
+                "performance_bonus": int(performance_bonus)})
+            return {"verdict": "sent", "note": "Sent to the host."}
+        return game.handle_elc_offer(
+            player, salary=int(salary), signing_bonus=int(signing_bonus),
+            performance_bonus=int(performance_bonus)) or {}
+    except Exception as e:
+        _log.exception("entry-level offer failed")
+        return {"verdict": "error",
+                "note": f"Could not send the entry-level offer: {e}"}
 
 
 def negotiate_counter(game, pid, years, aav, extras=None):
@@ -832,6 +859,16 @@ def negotiate_accept(game, pid):
     counter = _pending_counter_message(game, pid_s)
     if counter is None:
         return False, "The agent's counter is no longer on the table."
+    from mp_routes import is_mp_client
+    if is_mp_client(game):
+        # The host signs players: offer exactly what the agent asked for.
+        kind = st.get("kind") or _neg_kind_for(game, pid_s)
+        person = _find_neg_person(game, pid_s, kind)
+        terms = st.get("counter_terms") or {}
+        if person is None or not terms.get("aav"):
+            return False, "The agent's counter is no longer on the table."
+        submit_offer(game, person, kind, terms.get("years", 1), terms["aav"])
+        return True, ""
     try:
         ok = game.accept_contract_counter(counter)
     except Exception:
@@ -996,10 +1033,15 @@ class ExtensionDialog(QDialog):
         self._sb_edit.textChanged.connect(self._on_bonus_changed)
         sb_row.addWidget(self._sb_edit)
         sb_row.addStretch()
-        layout.addLayout(sb_row)
+        self._sb_box = QWidget()
+        self._sb_box.setLayout(sb_row)
+        # Only entry-level deals have one: the engine ignores it elsewhere.
+        self._sb_box.setVisible(self._elc)
+        layout.addWidget(self._sb_box)
         self._sb_hint = QLabel("Sweetens the offer for the player.")
         self._sb_hint.setWordWrap(True)
         style_text(self._sb_hint, "muted2", 12)
+        self._sb_hint.setVisible(self._elc)
         layout.addWidget(self._sb_hint)
 
         # --- performance bonus (ELC only) ---
@@ -1225,14 +1267,10 @@ class ExtensionDialog(QDialog):
         t = self._terms()
         years = min(max(t["years"], years_min), years_max)
         aav = t["aav"]
-        sb = t["sb"]
         self._years_val.setText(f"{years} yr{'s' if years > 1 else ''}")
         self._aav_hint.setText(
             f"Allowed: {_fmt_money(min_sal)} – {_fmt_money(max_sal)}/yr · "
             f"Term: {years_min}–{years_max} yrs")
-        self._sb_hint.setText(
-            f"Signing bonus: {_fmt_money(sb)} — sweetens the offer for "
-            f"the player.")
         self._ask_lbl.setText(
             f"Current: {_fmt_money(cur['cap_hit'])}/yr × "
             f"{cur['years_remaining']} left · Agent ask "
@@ -1240,12 +1278,12 @@ class ExtensionDialog(QDialog):
             f"≥{_fmt_money(est['accept_low'])}/yr at this term "
             f"(trade protection counts toward the offer)")
         cap = _cap_state(game, offer_salary=aav, extension=True,
-                         current_hit=cur["salary"])
+                         current_hit=cur["cap_hit"])
         fits = cap["fits"]
         self._cap_lbl.setText(
             f"Cap space: {_fmt_money(cap['current_space'])} → "
             f"{_fmt_money(cap['space_after'])} after "
-            f"(replaces {_fmt_money(cur['salary'])}; charge "
+            f"(replaces {_fmt_money(cur['cap_hit'])}; charge "
             f"{_fmt_money(cap['projected_charge'])} / "
             f"{_fmt_money(cap['live_cap'])})")
         valid, valid_msg = _validate_extension(game, p, aav, years)
@@ -1442,14 +1480,7 @@ class ExtensionDialog(QDialog):
             return
         self._submit_btn.setEnabled(False)
         self._submit_btn.setText("Sending…")
-        try:
-            res = game.handle_elc_offer(p, salary=base, signing_bonus=sb,
-                                        performance_bonus=pb)
-        except Exception as e:
-            self._note_lbl.setText(f"Could not send ELC offer: {e}")
-            self._submit_btn.setEnabled(True)
-            self._submit_btn.setText("Offer ELC")
-            return
+        res = submit_elc(game, p, base, sb, pb)
         verdict = (res or {}).get("verdict")
         note = (res or {}).get("note") or ""
         if verdict == "accepted":
@@ -1474,6 +1505,9 @@ class ExtensionDialog(QDialog):
             self._note_lbl.setText("")
             self._submit_btn.setEnabled(True)
             self._submit_btn.setText("Offer ELC")
+        elif verdict == "sent":
+            self._note_lbl.setText(note)
+            QTimer.singleShot(900, self.accept)
         else:
             style_text(self._note_lbl, "danger")
             self._note_lbl.setText(
@@ -1611,12 +1645,10 @@ class NegotiationDialog(QDialog):
 
         self._reload()
 
-    def closeEvent(self, event):
-        try:
-            self._timer.stop()
-        except Exception:
-            pass
-        super().closeEvent(event)
+    def done(self, result):
+        # Every way out (Close, Walk, the window's X) ends here.
+        self._timer.stop()
+        super().done(result)
 
     # -- state ----------------------------------------------------------
 
@@ -2147,11 +2179,13 @@ class ContractsScreen(BaseScreen):
         dlg.open_negotiation.connect(self._open_negotiation)
         dlg.finished.connect(lambda _r: self.refresh())
         modal.exec_dialog(dlg)
+        dlg.deleteLater()
 
     def _open_negotiation(self, pid):
         dlg = NegotiationDialog(self.game, pid, parent=self)
         dlg.finished.connect(lambda _r: self.refresh())
         modal.exec_dialog(dlg)
+        dlg.deleteLater()
 
     def _open_profile(self, player):
         try:

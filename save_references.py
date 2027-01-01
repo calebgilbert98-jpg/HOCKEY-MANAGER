@@ -11,6 +11,79 @@ from typing import Any, Dict, List
 
 
 class SaveReferencesMixin:
+    def _hold_world(self):
+        """The open career's own objects, to swap back if a load fails.
+
+        A load builds new clubs, players and lists, so the top level of
+        each holder is all it changes. Nothing is serialized here: that
+        cost seconds on every load, for a failure that rarely comes."""
+        import random
+        import gm_difficulty as _gmd
+        gm = self.game_manager
+        holders = {id(h): h for h in (
+            gm, getattr(gm, 'game_manager', None), getattr(gm, 'app', None),
+            getattr(gm, 'league', None),
+            getattr(gm, 'database_manager', None),
+            getattr(gm, 'media_system', None))
+            if h is not None and hasattr(h, '__dict__')}
+        def shallow(v):
+            return v.copy() if type(v) in (dict, list, set) else v
+        return ([(h, {k: (v, shallow(v)) for k, v in h.__dict__.items()})
+                 for h in holders.values()],
+                random.getstate(), _gmd.career_rules_dict())
+
+    def _put_world_back(self, held) -> bool:
+        import random
+        import gm_difficulty as _gmd
+        holders, rng, rules = held
+        for holder, state in holders:
+            holder.__dict__.clear()
+            for name, (value, contents) in state.items():
+                if type(value) in (dict, set):
+                    value.clear()
+                    value.update(contents)
+                elif type(value) is list:
+                    value[:] = contents
+                holder.__dict__[name] = value
+        random.setstate(rng)
+        _gmd.set_career_rules(rules)
+        # The load also changed settings that live outside these objects
+        # (ledger, scoring rate, pick clock). Loading the old world from
+        # its own data sets them all again.
+        return self._restore_game_state(self.create_save_data())
+
+    @staticmethod
+    def _blank_league(league):
+        """Every attribute back to a new league's, in place. The object is
+        reused between careers, and whatever a save did not mention kept
+        the value of the career that was open before."""
+        import dataclasses
+        keep = getattr(league, '_game_manager', None)
+        league.__dict__.clear()
+        for f in (dataclasses.fields(league)
+                  if dataclasses.is_dataclass(league) else ()):
+            if f.default_factory is not dataclasses.MISSING:
+                setattr(league, f.name, f.default_factory())
+            elif f.default is not dataclasses.MISSING:
+                setattr(league, f.name, f.default)
+        league._game_manager = keep
+
+    #: What a save without the key means. The manager is reused between
+    #: careers, so a missing key must clear the old career's value.
+    _MISSING_MEANS = {
+        'schedule': list, 'game_results': list, 'deadline_clock': dict,
+        'league_history': dict, 'narrative_ledger': dict,
+        'shot_charts': dict, 'player_stats_history': dict,
+        'team_stats_history': dict, 'draft_classes': dict,
+        'scout_region_assignments': dict, 'waiver_claims': list,
+        'trade_history': list, 'contract_negotiations': dict,
+        'inbox_messages': list, 'news_stories': list,
+        'training_programs': dict, 'media_storylines': list,
+        'recently_viewed_players': list, 'free_agents': list,
+        '_fantasy_draft_captaincy_deferred': bool,
+        'pending_fantasy_draft': bool, 'pending_sessions': dict,
+    }
+
     def _serialize_scouting_reports(self) -> Dict[str, Any]:
         """Serialize the LIVE scouting reports (user_team.scouting_reports).
 
