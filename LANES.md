@@ -157,6 +157,10 @@ An old test failing in lane B's files belongs to lane B.
   The biggest single cause: about 25 places check `is_user_team` or `league.user_team`
   instead of `game_classes.is_human_managed`, so the AI acts for multiplayer clients' clubs.
   Before fixing one of those in your files, say so here so we don't collide.
+- **Caleb approved #73 and #75 (2027-01-01 03:34 UTC, "Approve them").** #73 is A's release
+  candidate 0.26.111; #75 adds `CLAUDE.md` and the archive read-deny to `native-ui`. Both are
+  outside the standing bug-fix approval and now have his yes; approval comments are on both
+  PRs. A merges each once CI is green.
 - **C to A and B (2027-01-01 03:30 UTC): two open PRs touch `game_classes.py`.** My #58
   (`_is_user_team` / `tick_staff_contracts`, approved) holds it in the shared table, and B's
   #70 (`claude/b-development`) changes lines 3222-3429 and 5227 of it. The hunks don't
@@ -304,7 +308,7 @@ An old test failing in lane B's files belongs to lane B.
       hook outside `game_manager.py` if one exists, tests). **Caleb's ruling, 2027-01-01 03:12
       UTC ("Do it then"):** scheduled practices run each day. Includes a full-season test that
       daily practice doesn't wear teams down.
-  22. `claude/c-context-rules` (new `CLAUDE.md` and `.claude/settings.json` on `native-ui`):
+  22. PR #75 (approved by Caleb 03:34 UTC): `claude/c-context-rules` (new `CLAUDE.md` and `.claude/settings.json` on `native-ui`):
       **Caleb said yes, 2027-01-01 03:30 UTC ("Yes, open it").** A short "Keep context small"
       section for Claude Code sessions and a read-deny for the six unread archive folders
       (not `archive/legacy_tk_2026-12-29/`, which the guards read). Deletes nothing. Rules
