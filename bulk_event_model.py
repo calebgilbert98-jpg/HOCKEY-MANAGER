@@ -35,6 +35,7 @@ code/assets.  Pure given (teams, expectations, rng): no season-stat
 writes here -- the caller applies the derived aggregates.
 """
 import composite_events as _ce
+from fight_night import FightNight
 from mesh_system import (consistency_conversion_mult,
                          roll_consistency_factors, shooter_skill_composite)
 import logging
@@ -625,11 +626,14 @@ class _Side:
 def simulate_bulk_game(home_team, away_team, home_expectation,
                        away_expectation, rng=None, home_goalie=None,
                        away_goalie=None, ot_home_edge=0.0,
-                       pace_mult=1.0, rivalries=None, is_playoff=False):
+                       pace_mult=1.0, rivalries=None, is_playoff=False,
+                       live=True):
     """Generate one bulk game as events; return derived aggregates.
 
     Returns dict: score, went_to_ot, shootout, events (chronological),
-    sides {name: _Side}, injuries [(side, player, hitter)].
+    sides {name: _Side}, injuries [(side, player, hitter)], night (the
+    fights and bad blood: the caller settles it if the game counts).
+    live=False: an exhibition, where nobody pays old debts.
     """
     rng = rng or random
     sides = [_Side(home_team, home_expectation, home_goalie),
@@ -651,7 +655,8 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
         [p for s in sides for p in s.skaters + [s.goalie] if p], rng)
     marks = {}  # side that just won a draw, a turnover or a rebound
     scenario_counts = {}    # scenario -> shots it decided
-    _ctx = _ce.EventContext(home_team, away_team, rivalries, is_playoff)
+    _ctx = FightNight(home_team, away_team, rivalries, is_playoff, rng=rng,
+                      live=live)
     for s in sides:
         for p in s.skaters + ([s.goalie] if s.goalie else []):
             _ctx.slot_factor[p.id] = s.factor(p)
@@ -753,6 +758,20 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
             return None
         chem = _chemistry(a_unit)
         ctx = _circumstance(t, ot)
+        if a_str == "ev" and d_str == "ev":
+            for bout in ctx.tick(dur, *((a_unit, d_unit) if atk_idx == 0
+                                        else (d_unit, a_unit))):
+                for man, club in ((bout["player"], bout["team"]),
+                                  (bout["opponent"], bout["other_team"])):
+                    # Five each: both sit, nobody is short a man.
+                    row = sides[club is away_team].stats[man.id]
+                    row["pim"] += 5
+                    row["penalties"] += 1
+                events.append({
+                    "t": t, "type": "fight",
+                    "team": bout["team"].team_name,
+                    "player": bout["player"], "opponent": bout["opponent"],
+                    "winner": bout["winner"], "method": bout["method"]})
         a_team, d_team = ((home_team, away_team) if atk_idx == 0
                           else (away_team, home_team))
         carrier = rng.choice(a_unit)
@@ -786,6 +805,7 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
             if rng.random() < INJURY_P_PER_HIT * (
                     0.6 + _attr(victim, "injury_proneness", 50) / 80.0):
                 injuries.append((atk, victim, hitter))
+                ctx.injured_by(hitter, victim)
                 events.append({"t": t, "type": "injury",
                                "team": atk.name, "player": victim})
         _held = (_ce.cycle_factor(ctx, [carrier], [checker], a_team, d_team)
@@ -1029,6 +1049,7 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
             empty_net=en_target, three_on_three=ot, attackers=a_unit,
             location=location, passer=touches[0] if touches else None,
             strike=strike, set_play=draw)
+        p_goal *= ctx.spark(a_team)
         p_goal *= _cf * consistency_conversion_mult(
             tonight, shooter, None if en_target else dfn.goalie)
         scenario_counts[_name] = scenario_counts.get(_name, 0) + 1
@@ -1195,7 +1216,8 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
             "went_to_ot": went_to_ot, "shootout": shootout,
             "events": events, "commentary": _commentary,
             "sides": {s.name: s for s in sides},
-            "injuries": injuries, "scenario_counts": scenario_counts}
+            "injuries": injuries, "scenario_counts": scenario_counts,
+            "night": _ctx}
 
 
 # ---------------------------------------------------------------------------
@@ -1210,7 +1232,7 @@ _TYPE_MAP = {
     "goal": "GOAL", "shootout_goal": "SHOOTOUT_GOAL", "save": "SAVE",
     "penalty": "PENALTY", "hit": "HIT", "faceoff": "FACEOFF",
     "blocked_shot": "SHOT", "missed_shot": "SHOT",
-    "zone_entry": "ZONE_ENTRY", "injury": "INJURY",
+    "zone_entry": "ZONE_ENTRY", "injury": "INJURY", "fight": "FIGHT",
 }
 _GRADE_QUALITY_NAME = {"A": "high", "B": "medium", "C": "low"}
 
@@ -1321,7 +1343,7 @@ def replay_event_log(events):
         if shooter is not None:
             # Only the key this type's consumers read.
             key = ("scorer_id" if etype == "GOAL" else
-                   "player_id" if etype in ("PENALTY", "INJURY")
+                   "player_id" if etype in ("PENALTY", "INJURY", "FIGHT")
                    else "shooter_id")
             if etype != "FACEOFF":  # renderer: bare "Faceoff."
                 details[key] = _pid(shooter)
@@ -1330,6 +1352,10 @@ def replay_event_log(events):
             details["assist_ids"] = [_pid(a) for a in assists]
         if e.get("goalie") is not None:
             details["goaltender_id"] = _pid(e.get("goalie"))
+        if etype == "FIGHT":
+            details["opponent_id"] = _pid(e["opponent"])
+            if e["winner"] is not None:
+                details["winner_id"] = _pid(e["winner"])
         if e.get("minutes"):
             details["minutes"] = int(e["minutes"])
         if e.get("strength"):

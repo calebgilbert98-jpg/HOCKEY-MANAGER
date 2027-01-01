@@ -135,6 +135,8 @@ def test_every_scenario_is_live(world, monkeypatch, engine):
     from simulation import GameSim
     monkeypatch.setattr(GameSim, "SHORTHANDED_BREAK_SHARE", 0.8)
     monkeypatch.setattr(GameSim, "BREAKAWAY_SHARE", 0.6)
+    import reputation_system
+    monkeypatch.setattr(reputation_system, "NHL_FIGHTS_PER_GAME", 2.0)
     for seed in range({"full": 12, "quick": 60, "watch": 5}[engine]):
         play(engine, gm, nhl[2 + seed % 4], nhl[8 + seed % 5], seed)
     missing = set(sc.SCENARIOS) - RARE - seen

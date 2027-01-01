@@ -28,6 +28,7 @@ Blue lines x=+/-25, goal lines x=+/-89. Events/snapshots use
 corner-origin positions for watch compatibility.
 """
 import composite_events as _ce
+from fight_night import FightNight
 from mesh_system import (consistency_conversion_mult, goalie_skill_composite,
                          record_performance, roll_consistency_factors,
                          shooter_skill_composite)
@@ -257,8 +258,6 @@ class SpatialHockeySim:
     def __init__(self, home_team, away_team, seed=None, is_playoff=False,
                  series_game=1, preseason=False, record_stats=None, **kw):
         self.home_team, self.away_team = home_team, away_team
-        self._composite_ctx = _ce.EventContext(
-            home_team, away_team, kw.get("rivalries"), is_playoff)
         self._marks = {}  # how each side last won the puck: (time, side)
         self._tonight = {}  # per-game form from the consistency attribute
         self.scenario_counts = {}  # scenario -> shots it decided
@@ -279,12 +278,18 @@ class SpatialHockeySim:
         self.rng_streams = {
             name: random.Random("puck-dynasty:%s:%s" % (self.seed, name))
             for name in ("agents", "faceoff", "decisions", "shooting",
-                         "penalties", "puck", "shootout")}
+                         "penalties", "puck", "shootout", "fights")}
         self._step_accum = 0.0
         self.is_playoff, self.series_game = is_playoff, series_game
         self.preseason = bool(preseason)
         self.record_stats = (not self.preseason) if record_stats is None else bool(record_stats)
         self._season_stats_flushed = False
+        #: Tonight's circumstances and temper. Also what the shared
+        #: composite battles read (see _context).
+        self.fight_night = self._composite_ctx = FightNight(
+            home_team, away_team, kw.get("rivalries"), is_playoff,
+            series_game=series_game if is_playoff else 0,
+            rng=self.rng_streams["fights"], live=self.record_stats)
         # Parity engine: same shared pregame decision as bulk/
         # GameSim/AdvGS (spatial was missing it); applied on shot
         # conversion, recorded once in _flush_season_stats.
@@ -300,6 +305,7 @@ class SpatialHockeySim:
             except Exception:
                 pass
         self.pbp_listeners = []; self.league = kw.get("league")
+        self._injuries_rolled = False
         self.home_score = self.away_score = 0
         self.period = 1; self.clock = 1200.0; self._period_length = 1200
         self.t = 0.0; self.done = False
@@ -1995,6 +2001,7 @@ class SpatialHockeySim:
                 [a.player for a in self.agents], self.rng_streams["decisions"])
         factor *= consistency_conversion_mult(
             self._tonight, shooter.player, None if empty else goalie.player)
+        factor *= self.fight_night.spark(self._team(shooter.side))
         self.scenario_counts[name] = self.scenario_counts.get(name, 0) + 1
         return factor
 
@@ -2364,6 +2371,7 @@ class SpatialHockeySim:
             self._restore_strength()
             self._observe_pp_sequences()
         self._maybe_penalty(dt)
+        self._maybe_fight(dt)
         self._refresh_plans()
         self._decision_t -= dt
         if self.carrier is not None and self._decision_t <= 0:
@@ -2474,6 +2482,52 @@ class SpatialHockeySim:
                        team=self._team_name(side), infraction=infraction)
             return
         self._apply_penalty(call, faceoff=True)
+
+    #: Seconds of play between looks at whether somebody has had enough.
+    FIGHT_LOOK = 5.0
+    def _maybe_fight(self, dt):
+        """Fights and payback, by the rules every engine shares
+        (fight_night, physicality). Even strength only."""
+        self._fight_t = getattr(self, "_fight_t", 0.0) + dt
+        if self._fight_t < self.FIGHT_LOOK:
+            return
+        waited, self._fight_t = self._fight_t, 0.0
+        if self._stoppage_t > 0 or self._delayed or self._active_pens() \
+                or any(c["goalie_pull"] for c in self.coach.values()):
+            return
+        self._context()
+        men = {s: self.on_ice(s) for s in ("home", "away")}
+        for bout in self.fight_night.tick(
+                waited, [a.player for a in men["home"]],
+                [a.player for a in men["away"]]):
+            self._drop_the_gloves(bout, men)
+
+    def _drop_the_gloves(self, bout, men):
+        """Five minutes each. Both sit and nobody is a man short."""
+        first = ("home" if bout["team"] is self.home_team else "away")
+        for man in (bout["player"], bout["opponent"]):
+            agent = next(a for s in men.values() for a in s
+                         if a.player is man)
+            name = self._team_name(agent.side)
+            self.penalties.append({
+                "side": agent.side, "until": self.t + 300.0, "agent": agent,
+                "kind": "fighting", "minutes": 5, "manpower": False,
+                "infraction": "fighting"})
+            agent.on_ice = agent.changing = False
+            self.team_stats[name]["penalty_minutes"] += 5
+            self.game_stats[agent.pid]["penalty_minutes"] += 5
+            self.game_stats[agent.pid]["penalties"] += 1
+        winner, club = bout["winner"], bout["winner_team"]
+        self._emit("fight", player=bout["player"],
+                   team=self._team_name(first), opponent=bout["opponent"],
+                   winner=winner, method=bout["method"],
+                   winner_team=club and club.team_name)
+        self.game_log.append(
+            f"FIGHT: {_name(bout['player'])} and {_name(bout['opponent'])} "
+            + ("fight to a draw." if winner is None else
+               f"drop the gloves. {_name(winner)} takes it."))
+        self._restore_strength()
+        self._faceoff((0.0, 0.0))
 
     def _end_delayed(self, apply=True):
         call, self._delayed = self._delayed, None
@@ -3526,7 +3580,7 @@ class SpatialHockeySim:
         bulk writes -- no parallel system. Idempotent; exhibitions
         (record_stats=False) never sideline anyone.
         """
-        if getattr(self, "_injuries_rolled", False):
+        if self._injuries_rolled:
             return []
         self._injuries_rolled = True
         if not self.record_stats:
@@ -3548,6 +3602,7 @@ class SpatialHockeySim:
             if victim is None or spec is None:
                 continue
             games = _inj.apply_injury(victim, spec, team=team)
+            self._blame_a_hit(side, victim, games, spec.get("type", ""))
             entry = {"player": victim, "event": "Injury",
                      "details": f"{spec.get('type')} ({games} games)"}
             self.notable_events.append(entry)
@@ -3560,6 +3615,16 @@ class SpatialHockeySim:
                        games=games)
             out.append(entry)
         return out
+    def _blame_a_hit(self, side, victim, games, injury):
+        """Some of tonight's injuries were somebody's doing: most likely
+        a man who has been finishing his checks all night."""
+        hitters = [a for a in self.agents if a.side != side
+                   and self.game_stats[a.pid]["hits"]]
+        if hitters:
+            self.fight_night.injured_by(self.rng_streams["fights"].choices(
+                hitters, [self.game_stats[a.pid]["hits"] for a in hitters]
+            )[0].player, victim)
+            self.fight_night.remember(victim, games, injury)
     def is_complete(self):
         """True only when regulation/OT has actually finished.
 
@@ -3605,7 +3670,10 @@ class SpatialHockeySim:
         if self.home_score == self.away_score and not self.is_playoff:
             self._shootout()
         self.done = True
-        self._roll_watched_injuries()
+        if self.record_stats and not self._injuries_rolled:
+            self.fight_night.league = self.league
+            self._roll_watched_injuries()
+            self.fight_night.settle()
         return True
 
     def run_game(self, max_t=None):

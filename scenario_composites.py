@@ -345,6 +345,15 @@ SCENARIOS = {
         "story": "one shooter, one goalie, and the whole building standing",
         "tags": ("shootout", "duel",),
     },
+    "drop_the_gloves": {
+        "offense": {"physicality": 1.00},
+        "defense": {"physicality": 1.00},
+        "rails": (0.50, 1.50),
+        "event": "fight won",
+        "context": ("fight",),
+        "story": "the gloves are off and both benches are on their feet",
+        "tags": ("fight", "feud"),
+    },
 }
 
 # -- pipeline purity: enforced at import ------------------------------------

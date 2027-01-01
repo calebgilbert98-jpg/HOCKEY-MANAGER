@@ -1408,7 +1408,11 @@ def _event_text(ev):
                 f" on <b>{_player_name(ev.get('target_player'))}</b>.",
                 False)
     if t == "fight":
-        return pre + "🥊 <b>Fight!</b>", True
+        text = (f"🥊 <b>Fight!</b> {_player_name(ev.get('player'))} and "
+                f"{_player_name(ev.get('opponent'))} drop the gloves")
+        return (pre + text + (
+            f", and <b>{_player_name(ev['winner'])}</b> takes it."
+            if ev.get("winner") else ", and nobody wins it."), True)
     if t == "milestone":
         kind = str(ev.get("kind", "milestone")).replace("_", " ").title()
         pl_ = ev.get("player")

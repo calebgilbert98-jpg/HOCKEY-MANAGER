@@ -160,15 +160,15 @@ def _roll_incidents(home: Any, away: Any, home_score: int, away_score: int,
                     rivalries: list, ledger: Any,
                     is_playoff: bool = False,
                     series_game: int = 0) -> Dict[str, Any]:
-    """Roll fights / brawls / controversial hits for a finished game the
-    engine didn't model live. Returns {"fights": int, "brawl": bool,
+    """Roll brawls / controversial hits for a finished game the engine
+    didn't model live. (Every engine plays its own fights: see
+    fight_night.py.) Returns {"fights": int, "brawl": bool,
     "incidents": [...], "incident_details": [...]}. All writes go through
     record_game_incident()."""
     out: Dict[str, Any] = {"fights": 0, "brawl": False,
                            "incidents": [], "incident_details": []}
     try:
-        from reputation_system import (game_tension, fight_probability,
-                                       brawl_probability,
+        from reputation_system import (game_tension, brawl_probability,
                                        record_game_incident)
     except Exception:
         return out
@@ -181,36 +181,6 @@ def _roll_incidents(home: Any, away: Any, home_score: int, away_score: int,
         tension = 10.0
 
     margin = abs(home_score - away_score)
-
-    # Fights: Poisson-ish count around the per-game probability. The count
-    # feeds the hollow-overhype grader. W5: fights ARE stored now -- one
-    # incident per game with at least one fight (not one per fight; they're
-    # common at ~0.26/game league-wide) -- so they feed the rivalry store's
-    # long-term memory and the grudge floors, like the live engine's.
-    try:
-        p_fight = float(fight_probability(tension, is_playoff=is_playoff))
-        lam = max(0.0, p_fight) * 1.15
-        # Knuth's Poisson sampler, capped -- cheap at these lambdas.
-        _l = 2.718281828 ** (-lam)
-        _k, _p = 0, 1.0
-        while _p > _l and _k < 8:
-            _k += 1
-            _p *= random.random()
-        out["fights"] = max(0, _k - 1)
-        if out["fights"] > 0:
-            out["incidents"].append("fight")
-            out["incident_details"].append(
-                {"kind": "fight", "count": out["fights"]})
-            from reputation_system import feed_grudge as _fg
-            record_game_incident(
-                rivalries, home, away, "fight",
-                f"{out['fights']} fight(s) -- {home_score}-{away_score} final")
-            try:
-                _fg(rivalries, home, away, grudge=2)
-            except Exception:
-                pass
-    except Exception:
-        pass
 
     # Line brawl: the rarest script in hockey. Needs real heat AND the
     # classic script (blowout / late / flashpoint) -- the probability
@@ -637,7 +607,8 @@ def process_postgame(sim: Any, home: Any, away: Any,
                      is_playoff: bool = False, series_game: int = 0,
                      roll_incidents: bool = True,
                      game_date: Any = None,
-                     season_year: Any = None) -> Dict[str, Any]:
+                     season_year: Any = None,
+                     fights: Optional[list] = None) -> Dict[str, Any]:
     """One call per finished game. Rolls incidents (quick-sim only --
     GameSim models them live), records game stories (both engines), and
     logs career moments to the players who earned them.
@@ -659,6 +630,18 @@ def process_postgame(sim: Any, home: Any, away: Any,
             out.update({k: inc.get(k, out[k])
                         for k in ("fights", "brawl", "incidents",
                                   "incident_details")})
+        # Who really fought: quick sim hands over the pairs, Watch
+        # carries them on its night, full sim in its fight log.
+        if fights is None:
+            fights = (sim.fight_night.pairs()
+                      if hasattr(sim, "fight_night") else
+                      [(f["a"], f["b"])
+                       for f in getattr(sim, "_fight_log", None) or ()])
+        if fights:
+            out["fights"] = len(fights)
+            out["incidents"].append("fight")
+            out["incident_details"].append({"kind": "fight",
+                                            "pairs": list(fights)})
         # GameSim models incidents live instead of rolling them: surface
         # its brawl flag so iconic-games detection and the consequence
         # pass see the same truth the quick path reports.
@@ -969,36 +952,9 @@ def apply_incident_consequences(app: Any, home: Any, away: Any,
                       "home_score": home_score, "away_score": away_score})
 
     # -- Plain fight -------------------------------------------------------
-    # Fights were simulated (~0.17/game) but invisible: no PIM attribution,
-    # no news, no stat. The 10-season playthrough recorded 0 fights because
-    # nothing surfaced them. This branch closes the visibility gap.
+    # Booked as it happened (majors, stats, injuries): only the news here.
     if "fight" in (incidents or []):
-        d = details.get("fight", {})
-        # The same men who fight in a watched game: temper first, and the
-        # one who answers is willing.
-        from physicality import pick_fight_instigator, pick_willing_combatant
-
-        def _skaters(team):
-            return [p for p in (getattr(team, "roster", None) or [])
-                    if getattr(getattr(p, "primary_position", None),
-                               "value", "") != "G"
-                    and not getattr(p, "is_injured", False)
-                    and not getattr(p, "suspension_games_remaining", 0)]
-        pairs = []
-        for _ in range(max(1, int(d.get("count", 1) or 1))):
-            first, second = random.sample((home, away), 2)
-            starter = pick_fight_instigator(_skaters(first))
-            answer = pick_willing_combatant(_skaters(second))
-            if starter is None or answer is None:
-                break
-            for man in (starter, answer):
-                st = getattr(man, "stats", None)
-                if st is not None:
-                    for key, add in (("penalties_in_minutes", 5),
-                                     ("penalties", 1), ("fights", 1)):
-                        setattr(st, key, int(getattr(st, key, 0) or 0) + add)
-            pairs.append((getattr(starter, "full_name", "?"),
-                          getattr(answer, "full_name", "?")))
+        pairs = details["fight"]["pairs"]
         # A note for the clubs that were there; the league has too many
         # fights for every one to be news.
         mine = _team_name(user_team) if user_team is not None else ""

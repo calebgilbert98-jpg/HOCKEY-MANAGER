@@ -77,6 +77,7 @@ _ENGINE_ALLOWLIST = [
     "commentary_micro_events",
     "commissioner_era",
     "composite_events",
+    "fight_night",
     "condition_system",
     "condition_ui",
     "controversy_system",
