@@ -12,6 +12,11 @@ America/Halifax time.
 - Multiplayer: contract talks on a staff member's page are the host's, like everywhere else; a joined player's deal was made on their own computer only.
 - A goalie's GAA goal has to be near his last season's, not just under 3.50.
 - Shortlists from before careers had their own import again in the installed game. The launcher refuses a download whose two checksums differ. A pulled goalie is no longer named on a save. Filter chips and the hub's strength bar use the shared colours.
+- Scoring in careers is back at the NHL's level: a full season had drifted to 2.4 goals and 25 shots a team per game against a target of 3.0 and 28-30.
+- Morale moves again. Every automatic team talk lifted the whole room for good, so the entire league sat near 93 out of 100 by November. Coaches' automatic talks now count for that night only; morale follows results and how content a player is, and a lift or a knock fades over a few weeks. Talks you give yourself still carry over.
+- Form means something: the game expected twice the points players really score, so nearly everyone was ice cold by November. Half the league is now above its usual pace and half below.
+- Clubs play their own style. The preseason coach meeting used to hand 26 of 32 clubs the same systems and leave every room having to learn them again each fall. A new coach still brings his own systems if he has a style of his own.
+- Rivals learn from games against you. An error kept every quick-simmed meeting out of their notes on your systems.
 - Tests: the adversarial multiplayer suite, the lockfile rules and the documents' file names are checked in CI.
 
 ## [0.26.114] - 2027-01-01

@@ -514,7 +514,10 @@ _GAMESIM_CONTEST_MULT = 0.52
 # gate + anchor restore EV GPG/SOG composition). Season-form
 # 768g: GPG 2.868->2.943, SOG 31.43->30.54, PP 26.5->20.5%.
 # Prior: 2026-12-29 season SOG 37.3->34.8 at 0.30 vs NHL 28.1.
-_GAMESIM_OZ_SHOT_GATE = 0.279  # candE volume comp for PPO/SV tune
+# 2027-01-01: 0.279 -> 0.309. Careers from the wizard ran 25.5 SOG and 2.45
+# GPG (a full season, then 660 games in three leagues); see
+# scoring_balance.GAMESIM_LEVEL_ANCHOR for the numbers after.
+_GAMESIM_OZ_SHOT_GATE = 0.309
 
 _scoring_multiplier_cache = {"value": 1.0, "mtime": None}
 

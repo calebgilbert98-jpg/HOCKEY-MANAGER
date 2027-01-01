@@ -689,9 +689,14 @@ def select_setup_man(pool, shooter, team, is_playoff=False):
 
 def _expected_points(player) -> float:
     """Rough points expectation for one game, scaled by talent. A 2-point
-    night from a grinder is a surprise; from a star it is Tuesday."""
-    t = talent_norm(player)
-    return 0.15 + 1.1 * t * t
+    night from a grinder is a surprise; from a star it is Tuesday.
+
+    Fitted to what skaters score in careers at three goals a team: a
+    fourth-liner (65) 0.3 a game, a first-liner (84) 0.7, a superstar (92)
+    1.0, and defencemen three quarters of that. Asking twice as much, as
+    this did, left nearly every player ice cold by November."""
+    per_game = 0.30 * math.exp(4.5 * (talent_norm(player) - 0.654))
+    return per_game * (0.75 if _is_defenseman(player) else 1.0)
 
 
 def _append_game_grade(player, grade: float) -> None:

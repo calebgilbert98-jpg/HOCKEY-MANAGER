@@ -51,6 +51,10 @@ PPG 0.639, SV .9044, OT 23.96%, shutout 6.2%. Residuals:
 OT ~24% runs above NHL ~20.7/bulk ~22.5 as scoring falls
 (seed 404 OT 25.5% at every anchor = population effect);
 PPG 0.639 still above NHL ~0.60 via PPO 2.91 x PP 22.0.
+
+2027-01-01: gate 0.279 -> 0.309 and anchor 0.93 -> 1.04. Careers had
+drifted to GPG 2.45 / SOG 25.5; the target stays 3.02 (numbers at
+scoring_balance.GAMESIM_LEVEL_ANCHOR).
 """
 import inspect
 import os
@@ -70,13 +74,13 @@ def test_pp_volume_lever_calibrated():
     assert simulation.GameSim.BACKGROUND_PENALTY_MULT == 1.12
     # Effective PP gate product stays well below the old
     # 0.270 x 0.90 = 0.243 that produced 2.54 PP SOG/opp.
-    assert simulation._GAMESIM_OZ_SHOT_GATE == 0.279
+    assert simulation._GAMESIM_OZ_SHOT_GATE == 0.309
     assert (simulation._GAMESIM_OZ_SHOT_GATE
             * simulation.GameSim.PP_SHOT_GATE_MULT) < 0.19
 
 
 def test_anchor_compensates_ev_not_pp():
-    assert sb.GAMESIM_LEVEL_ANCHOR == 0.93
+    assert sb.GAMESIM_LEVEL_ANCHOR == 1.04
     # Shared PP quality knobs unchanged: AdvGS (sqrt contest) and
     # bulk composition must not move with this lane.
     assert sb.PP_CONTEST_MULT == 0.26

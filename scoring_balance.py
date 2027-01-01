@@ -300,7 +300,18 @@ SCORING_TARGET_GPG = 3.02
 # quick (0.89) 2.660/22.6/.915/24.2 -- quick PASS, watched still
 # under band and coarse form was the clearer low signal, so
 # GameSim 0.86 -> 0.89 for iter2 (elasticity measured ~0.5).
-GAMESIM_LEVEL_ANCHOR = 0.93  # 2026-12-30 hot-conversion confirm+tune: candE (BG 1.12/PP gate 0.613/OZ 0.279/anchor 0.97) season-form pooled 1536g (seeds 101/202+303/404 x384) GPG 3.128/SOG 30.2/PPO 2.88/PP 22.6%/PPG 0.650/SV .8998/OT 22.6 -- hot vs bulk 2.977/21.7/.902, NHL target 3.02; fresh seeds alone 3.184 (matches 3yr soak 3.16-3.27, so soak heat was this path). PP conv/SOG 12.4% ~NHL, heat is broad conversion -> anchor lever, PP gate untouched. Paired pooled: 0.945 -> 3.053/21.9/.9028 (still hot), 0.93 -> GPG 2.993/SOG 30.1/PPO 2.91/PP 22.0/PPG 0.639/SV .9044/OT 24.0 (OT rises as scoring falls, residual). Prior: 0.85->0.925 PP/SOG lane; 2026-12-29 0.97->3.78 at old PP volume. GameSim-only consumer, bulk/spatial/AdvGS untouched
+# 2027-01-01, 0.93 -> 1.04 with the shot gate 0.279 -> 0.309, for the same
+# NHL target of 3.02. Career games (_simulate_game_full_batch in careers
+# from the wizard, both changes measured together):
+#   gate .279 anchor .93   230 games  GPG 2.45  SOG 25.6  SV .904  PP 18%
+#   gate .32  anchor .98   660 games  GPG 2.87  SOG 29.4  SV .902  PP 20%
+#   gate .33  anchor 1.00  224 games  GPG 3.14  SOG 30.1  SV .895  PP 22%
+# and, once form stopped sitting at its floor (mesh_system._expected_points):
+#   gate .309 anchor .98   300 games  GPG 2.82  SOG 28.7  SV .902  PP 21%
+#   gate .309 anchor 1.04  140 games  GPG 3.01  SOG 28.3  SV .894  PP 22%
+# Measure with careers, never with copies of clubs played over and over.
+# Before that: 2026-12-30 hot-conversion confirm+tune: candE (BG 1.12/PP gate 0.613/OZ 0.279/anchor 0.97) season-form pooled 1536g (seeds 101/202+303/404 x384) GPG 3.128/SOG 30.2/PPO 2.88/PP 22.6%/PPG 0.650/SV .8998/OT 22.6 -- hot vs bulk 2.977/21.7/.902, NHL target 3.02; fresh seeds alone 3.184 (matches 3yr soak 3.16-3.27, so soak heat was this path). PP conv/SOG 12.4% ~NHL, heat is broad conversion -> anchor lever, PP gate untouched. Paired pooled: 0.945 -> 3.053/21.9/.9028 (still hot), 0.93 -> GPG 2.993/SOG 30.1/PPO 2.91/PP 22.0/PPG 0.639/SV .9044/OT 24.0 (OT rises as scoring falls, residual). Prior: 0.85->0.925 PP/SOG lane; 2026-12-29 0.97->3.78 at old PP volume. GameSim-only consumer, bulk/spatial/AdvGS untouched
+GAMESIM_LEVEL_ANCHOR = 1.04
 # 1.06 -> 1.10 (2026-12-24 OT-parity recal, see quick_sim knobs)
 ADVGS_LEVEL_ANCHOR = 1.29  # 2026-12-29 sweep n=128/cell: 1.06->2.38, 1.20->2.63, 1.35->3.24 GPG
 
