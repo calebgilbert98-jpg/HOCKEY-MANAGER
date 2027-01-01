@@ -758,8 +758,10 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
             return None
         chem = _chemistry(a_unit)
         ctx = _circumstance(t, ot)
+        marks["calm"] = marks.get("calm", 0.0) + dur
         if a_str == "ev" and d_str == "ev":
-            for bout in ctx.tick(dur, *((a_unit, d_unit) if atk_idx == 0
+            # Time spent short-handed waits for the next even shift.
+            for bout in ctx.tick(marks.pop("calm"), *((a_unit, d_unit) if atk_idx == 0
                                         else (d_unit, a_unit))):
                 for man, club in ((bout["player"], bout["team"]),
                                   (bout["opponent"], bout["other_team"])):

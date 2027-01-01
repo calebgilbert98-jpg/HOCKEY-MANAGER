@@ -305,7 +305,7 @@ class SpatialHockeySim:
             except Exception:
                 pass
         self.pbp_listeners = []; self.league = kw.get("league")
-        self._injuries_rolled = False
+        self._injuries_rolled = self.went_to_shootout = False
         self._blamed = []    # injuries somebody caused: (victim, games, what)
         self.home_score = self.away_score = 0
         self.period = 1; self.clock = 1200.0; self._period_length = 1200
@@ -2492,10 +2492,12 @@ class SpatialHockeySim:
         self._fight_t = getattr(self, "_fight_t", 0.0) + dt
         if self._fight_t < self.FIGHT_LOOK:
             return
-        waited, self._fight_t = self._fight_t, 0.0
+        # Time spent short-handed or stopped is not lost: it waits for
+        # the next even shift.
         if self._stoppage_t > 0 or self._delayed or self._active_pens() \
                 or any(c["goalie_pull"] for c in self.coach.values()):
             return
+        waited, self._fight_t = self._fight_t, 0.0
         self._context()
         men = {s: self.on_ice(s) for s in ("home", "away")}
         for bout in self.fight_night.tick(
@@ -3474,6 +3476,7 @@ class SpatialHockeySim:
     def _shootout(self):
         """3 rounds, distinct shooters, then sudden death. +1 team goal,
         no player goal stat (NHL), attempts emitted."""
+        self.went_to_shootout = True
         shooters = {}
         for side in ("home", "away"):
             pool = [a for a in self.agents if a.side == side and a.role != "G"]
