@@ -951,6 +951,7 @@ class HubPage(QWidget):
 
         self._outer = QVBoxLayout(self)
         self._outer.setContentsMargins(14, 4, 14, 0)
+        self._claiming = False
         self._outer.setSpacing(0)
         self._has_career = False
 
@@ -2195,10 +2196,32 @@ class HubPage(QWidget):
     def _claim_height(self):
         """Ask for the height the widgets really need. The default hub
         fits one screen; a hub with more widgets scrolls instead of
-        squeezing them, and shrinks back when they are removed."""
+        squeezing them, and shrinks back when they are removed.
+
+        On a short window the news ticker gives up its row if that is
+        enough to avoid scrolling."""
+        def needed(ticker):
+            self.ticker.setVisible(ticker)
+            self._ticker_label.setVisible(ticker)
+            self.layout().invalidate()
+            self.layout().activate()
+            return self.layout().minimumSize().height()
         self.setMinimumHeight(0)
-        self.layout().activate()
-        self.setMinimumHeight(self.layout().minimumSize().height())
+        view = self.parentWidget()
+        height = needed(True)
+        if view is not None and view.height() < height:
+            short = needed(False)
+            height = short if short <= view.height() else needed(True)
+        self.setMinimumHeight(height)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if getattr(self, "_hub_painted", False) and not self._claiming:
+            self._claiming = True
+            try:
+                self._claim_height()
+            finally:
+                self._claiming = False
 
     def _relayout_tiles(self):
         grid = getattr(self, "_tile_grid", None)

@@ -2,6 +2,7 @@ What's new in Puck Dynasty 0.26.109
 ==================================
 0.26.109 (2026-12-31)
 - Hub: the default layout fits on one screen. Add as many widgets as you like and it scrolls to fit them, without squashing any.
+- Fixed: after saving and reloading a career, prospects could no longer be drafted. Existing saves repair themselves when loaded.
 - Still a playtest build, not beta.
 
 What's new in Puck Dynasty 0.26.108

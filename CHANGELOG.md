@@ -5,6 +5,7 @@ America/Halifax time.
 
 ## [0.26.109] - 2026-12-31
 - Hub (Caleb): the default layout fits one screen; hubs with more widgets scroll. Adding or removing widgets now updates the page height at once (it waited for the next refresh, squeezing panels or leaving empty scroll), and panel rows past the sixth get their real height.
+- Draft after a load: loading turned each player's birth date from text into a date, and the draft age check only reads text, so no existing prospect could be drafted once a career was saved and reloaded. Birth dates stay text; affected saves repair themselves on load. Found by Claude C's review.
 - Tests: no known failures left.
 
 ## [0.26.108] - 2026-12-31
