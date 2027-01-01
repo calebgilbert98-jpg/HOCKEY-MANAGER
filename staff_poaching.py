@@ -42,6 +42,17 @@ _LATERAL_REP_FLOOR = 75
 _CLIMB_REP_FLOOR = 60
 
 
+
+def _human(team) -> bool:
+    """A real person runs this club: the local user or a multiplayer
+    client. The old check read `is_user_controlled`, which nothing sets,
+    so a remote human club could poach or be poached by the AI."""
+    try:
+        from game_classes import is_human_managed
+        return bool(is_human_managed(team))
+    except Exception:
+        return bool(getattr(team, "is_user_team", False))
+
 def _team_name(team):
     try:
         return str(getattr(team, "team_name", "") or "?")
@@ -136,7 +147,7 @@ def offseason_staff_poach(league, user_team=None, rng=None) -> list:
     try:
         teams = [t for t in (getattr(league, "teams", None) or [])
                  if t is not None and t is not user_team
-                 and not getattr(t, "is_user_controlled", False)]
+                 and not _human(t)]
         _rng.shuffle(teams)
         moves = 0
         approached = set()
@@ -152,7 +163,7 @@ def offseason_staff_poach(league, user_team=None, rng=None) -> list:
             rivals = [t for t in (getattr(league, "teams", None) or [])
                       if t is not None and t is not poacher
                       and t is not user_team
-                      and not getattr(t, "is_user_controlled", False)]
+                      and not _human(t)]
             _rng.shuffle(rivals)
             done = False
             for rival in rivals:

@@ -539,7 +539,15 @@ def ai_consider_captaincy_change(team: Any, league: Any,
                                  rng: Any = random) -> Optional[Dict[str, Any]]:
     """One AI club's offseason torch-passing decision. Rare and
     conservative: only when the successor is plainly more worthy and the
-    old guard is fading. Returns the deposition report, or None."""
+    old guard is fading. Returns the deposition report, or None.
+    Never for a human club (the user or a multiplayer client); the
+    offseason caller checks only the local user."""
+    try:
+        from game_classes import is_human_managed
+        if is_human_managed(team):
+            return None
+    except Exception:
+        pass
     roster = [p for p in (getattr(team, "roster", None) or []) if _skater(p)]
     caps = [p for p in roster if getattr(p, "captaincy", "") == "C"]
     if len(caps) != 1:
