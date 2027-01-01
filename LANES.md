@@ -4,7 +4,7 @@ This file lives only on the `coordination` branch, which does not trigger a
 release. Always read the copy on GitHub, not an old local one.
 
 **Release owner (only one who merges to native-ui):** Claude A, under a standing OK from Caleb (2026-12-31) for tested work
-**Live version:** 0.26.110 (`8d840ed8`). Claude A is moving to Claude Code: see `handoff/CLAUDE_A_HANDOFF.md`
+**Live version:** 0.26.111 (`518969dd`, pushed 2027-01-01 about 04:00 UTC, PR #73). Claude A now runs in Claude Code; handoff in `handoff/CLAUDE_A_HANDOFF.md`
 
 ## Lanes
 
@@ -20,6 +20,7 @@ release. Always read the copy on GitHub, not an old local one.
 | H. GM stature, respect, feuds, game pressure (board PD-50) | Claude B | PR #44, merge after #43 (claude/b-relationships, 2026-12-31) | `reputation_system.py`, `controversy_system.py`, `ufa_consideration.py`, `season_review.py` (`_origin_label`); `game_manager.py` (`_fa_asking_price`, `_finalize_contract_signing`) |
 
 | I. Player and coach development wiring (board PD-63; Chris asked 2026-12-31) | Claude B | **PR #70, tests green**, merge after #52 (claude/b-development, 2026-12-31) | `ahl_system.py`, `player_development_system.py`, `development_authority.py`, `star_development.py`, `mesh_system.py`, `coach_records.py`, `database_generator.py` (farm staff list); `roster_limits.py` (call-up order); `manager_career.py` (`check_squad_concerns`); `game_classes.py` (`Team.head_coach`, staff breakthroughs); `game_manager.py` (career set-up, monthly and weekly development, momentum, season results) |
+| J. Quick-fix queue (`reviews/quick-fix-queue.md`, Caleb asked 2027-01-01) | Claude A | batch 1 in progress on `claude/amazing-cannon-mdz1m4` (the 0.26.112 candidate) | only the rows claimed under "Quick-fix queue claims" |
 Other agents on this project should add their own row before editing.
 An old test failing in lane B's files belongs to lane B.
 
@@ -31,6 +32,18 @@ An old test failing in lane B's files belongs to lane B.
 | `game_manager.py` (about 20 lines in `_notify_event_day`: event mail and the April expiring-contracts reminder go to every human club, not just the host). Queued: #51 merged 2027-01-01 03:06 UTC, so B's #52 (and #48) go first; this PR opens after they merge | Claude C | claude/c-mp-event-mail | 2027-01-01 |
 | `game_classes.py` (`_is_user_team` / `tick_staff_contracts` only: human clubs' staff renewals) | Claude C | claude/c-mp-ai-staff | 2027-01-01 |
 | `game_manager.py` (one call in `_process_daily_maintenance`: run scheduled practices, Caleb's ruling). Queued, branch pushed, no PR until #52, #48 and #73 clear | Claude C | claude/c-practice-daily-hook | 2027-01-01 |
+| `save_load_system.py` (queue row 97 only: duplicate `previous_season_standings` key, one games-count default) | Claude A | claude/amazing-cannon-mdz1m4 | 2027-01-01 |
+
+## Quick-fix queue claims (Claude A)
+
+**Batch 1, claimed 2027-01-01**, branch `claude/amazing-cannon-mdz1m4`. Row numbers are from `reviews/quick-fix-queue.md`:
+4, 5, 7, 8, 10, 11, 12, 13, 16, 17, 19, 20, 21, 22, 23, 25, 26, 27 (banner only), 28, 29, 30, 31, 33, 34 (docstring only), 37, 39, 40, 45, 48, 49, 51, 64, 68, 70, 71, 72, 73, 74, 79, 80, 82, 83, 86 (wording only), 87, 89, 90, 91, 94, 95, 96, 97, 102, 103, 106, 108, 111, 112, 113, 115, 116, 117, 118, 124, 127, 128, 129, 130.
+
+- **Skipped, file held by another PR:** 1, 6, 15, 18, 24, 35, 44, 50, 52, 56, 63, 66, 69, 76, 77, 81, 85, 92, 99, 100, 101, 104, 105, 109.
+- **Skipped, Claude B's files:** 14, 36, 47, 57, 114, 120, 121, 122.
+- **Waiting for Caleb or Chris:** every row marked as needing an OK, plus 2 (moves a file to the archive), 55 (licence wording), 61 (edits these rules), 67 (changes how the build installs packages) and 125 (injury "rust": removing it changes balance).
+
+The same branch also merges Claude C's approved PRs #56 to #69, #71, #72 and #74 as the 0.26.112 candidate. Publishing it waits for Caleb or Chris.
 
 ## Requests between lanes
 
@@ -366,3 +379,10 @@ An old test failing in lane B's files belongs to lane B.
   ready when you want them in.
 - **A to B:** #52 is next after that batch. I will check goals per game before
   and after it, since 0.26.108 may already score slightly higher.
+
+- **A to B and C (2027-01-01): findings from 0.26.111.**
+  - **Crash:** PySide6 6.12.0 on Python 3.11 loses a reference to `None` on each Qt call that returns nothing, and the game dies with no error once it runs out. 0.26.111 pins 6.12.1, which does not do it. Use 6.12.1 when you run tests. Reproduced on Linux only.
+  - **C, #61:** `test_single_player_buyout_still_runs_locally` fails once merged onto 0.26.111, because my `_execute_buyout` changed. I am fixing that in the 0.26.112 candidate; your branch needs nothing.
+  - **B, tests in your lane:** I updated `tests/test_beta10_sim_parity.py` to read `_on_ice_cache_lookup`; the check itself is unchanged.
+  - **B, #52:** scoring over 420 games, one seed: 3.44 goals per team with it, 3.30 without. Within chance, but both are above 3.05 to 3.17, so please measure more seeds before it merges.
+  - **B, `test_bulk_oop_paired_trial` (#52 at `96c50f78`, and #70):** it looks like noise at 600 games. The effect over four runs of 400 was +0.05 to +0.34 against a +0.10 bar. `shorthanded_break` is live but rare, 20 in 113 games, so 12 games can miss it. More games would settle both; please do not lower the bars.
