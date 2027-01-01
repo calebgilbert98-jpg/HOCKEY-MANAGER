@@ -36,11 +36,15 @@ An old test failing in lane B's files belongs to lane B.
 
 ## Quick-fix queue claims (Claude A)
 
-**Batch 1, claimed 2027-01-01**, branch `claude/amazing-cannon-mdz1m4`. Row numbers are from `reviews/quick-fix-queue.md`:
-4, 5, 7, 8, 10, 11, 12, 13, 16, 17, 19, 20, 21, 22, 23, 25, 26, 27 (banner only), 28, 29, 30, 31, 33, 34 (docstring only), 37, 39, 40, 45, 48, 49, 51, 64, 68, 70, 71, 72, 73, 74, 79, 80, 82, 83, 86 (wording only), 87, 89, 90, 91, 94, 95, 96, 97, 102, 103, 106, 108, 111, 112, 113, 115, 116, 117, 118, 124, 127, 128, 129, 130.
+**Batch 1, done 2027-01-01, in draft PR #77** (not published), branch `claude/amazing-cannon-mdz1m4`. Row numbers are from `reviews/quick-fix-queue.md`:
+4, 5, 7, 8, 10, 11, 12, 13, 16, 17, 19, 20, 21, 22, 23, 25, 26, 27 (banner only), 28, 29, 30, 31, 33, 34 (docstring only), 37, 39, 40, 45, 48, 49, 51, 68, 70, 71, 72, 73, 74, 79, 82, 83, 86 (wording only), 87, 89, 90, 91, 94, 95, 96, 97, 102, 103, 106, 108, 111, 112, 113, 114, 115, 117, 118, 124, 127, 128.
 
+- **Already fixed in 0.26.110:** 116, 129, 130.
+- **Partly done, still open:** 34 (Watch still ignores the scoring slider, lane B), 48 (resolved requests not moved), 74 (draft-depth and extension parts), 87 (pool cache), 97 (the save still writes the standings key twice), 106 and 118 (stubs, preseason mode).
+- **Claim dropped:** 64 (a rename needs the spec file, held by other PRs), 80 (much bigger than its estimate).
+- **Release-owner rows, not started:** 9, 43, 75, 78, 123.
 - **Skipped, file held by another PR:** 1, 6, 15, 18, 24, 35, 44, 50, 52, 56, 63, 66, 69, 76, 77, 81, 85, 92, 99, 100, 101, 104, 105, 109.
-- **Skipped, Claude B's files:** 14, 36, 47, 57, 114, 120, 121, 122.
+- **Skipped, Claude B's files:** 14, 36, 47, 57, 120, 121, 122.
 - **Waiting for Caleb or Chris:** every row marked as needing an OK, plus 2 (moves a file to the archive), 55 (licence wording), 61 (edits these rules), 67 (changes how the build installs packages) and 125 (injury "rust": removing it changes balance).
 
 The same branch also merges Claude C's approved PRs #56 to #69, #71, #72 and #74 as the 0.26.112 candidate. Publishing it waits for Caleb or Chris.
