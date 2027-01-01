@@ -12,8 +12,9 @@ Status: late alpha. Do not call it beta.
 Every push to `native-ui` builds a public release that the launcher offers to
 testers. Work on `claude/<lane>-<topic>`, open a pull request into `native-ui`,
 and let the release owner named in LANES.md merge it with a person's OK.
-CI does not run on pull requests, so run the tests yourself and paste the
-results into the PR.
+CI runs every test file on each push to a `claude/**` branch and on pull
+requests into `native-ui`. Wait for it to be green, and say in the PR what you
+ran yourself.
 
 ## Staying out of each other's way
 - Edit only the files your lane owns. Need another lane's file? Ask in LANES.md
@@ -42,7 +43,9 @@ A Claude still takes a yes to publish, delete or spend from its own person.
   decide scenarios (`scenario_composites.py`), and every engine must use them:
   full sim, quick sim and Watch. The setup option only shows or hides the ratings.
   A change that disconnects one needs a yes from Caleb or Chris, by name, in the PR.
-- Do not loosen a balance threshold or a test to make it pass.
+- Do not loosen a balance threshold or a test to make it pass. If a threshold
+  itself is wrong, changing it needs a yes from Caleb or Chris, by name, in the
+  PR, with the old and new value and what was measured.
 - Updates must never touch saves in `%LOCALAPPDATA%\PuckDynasty`.
 - Releases are never marked prerelease; the updater would stop seeing them.
 - Keep `--workpath pyi_build` in the build workflow.
@@ -51,8 +54,9 @@ A Claude still takes a yes to publish, delete or spend from its own person.
 ## Testing
 - Run failing tests on a clean `origin/native-ui` too, so old failures are not
   mistaken for yours: `python -m pytest tests/<file>.py -q`
-- CI gates: `tests/test_r16b_engine_smoke.py`, `tests/test_r18_bundle_hygiene.py`,
-  `python tests/test_r20_lockfile_current.py`
+- CI runs `python tests/run_all.py`, and a release waits for it. Failures it
+  tolerates are named in `tests/known_failures.txt` (empty now; only remove
+  lines). Tests that cannot run are named in `tests/quarantine.py`.
 - Say what you did not test. Without PySide6, screens were not run.
 - A new top-level module must be added to `puck_dynasty_native.spec`.
 
