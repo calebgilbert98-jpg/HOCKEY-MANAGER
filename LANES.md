@@ -27,6 +27,7 @@ An old test failing in lane B's files belongs to lane B.
 | File | Held by | Branch | Since |
 |---|---|---|---|
 | `game_manager.py` (small edits, stacked: merge #43, then #44) | Claude B | claude/b-wiring-fixes, claude/b-relationships | 2026-12-31 |
+| `game_manager.py` (2 lines: `media_fine_answer` verb; #43/#44 are in 0.26.106) | Claude C | claude/c-mp-remote-decisions | 2027-01-01 |
 
 ## Requests between lanes
 
