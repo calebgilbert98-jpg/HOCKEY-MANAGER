@@ -348,6 +348,29 @@ class CaptainsScreen(BaseScreen):
 
         names = [getattr(p, "full_name", "") or ""
                  for p in (cap, a1, a2)]
+        # Multiplayer client: the host owns the letters. Send the pick
+        # and leave the local copy alone (a local write vanished on the
+        # next sync, and the host's cooldown and fallout never ran).
+        try:
+            routed = self._mp_route("set_captaincy", {
+                "captain_id": str(getattr(cap, "id", "")),
+                "alt_ids": [str(getattr(a1, "id", "")),
+                            str(getattr(a2, "id", ""))]})
+        except Exception as e:
+            self._status.setText(
+                f"Couldn't reach the host ({e}). Nothing changed.")
+            return
+        if routed:
+            try:
+                gm = getattr(self.game, "game_manager", None)
+                if gm is not None:
+                    gm._captaincy_choice_pending = False
+            except Exception:
+                pass
+            self._status.setText(
+                f"Sent to the host: C — {names[0]}, A — {names[1]}, "
+                f"A — {names[2]}. It shows here after the next sync.")
+            return
         persisted = False
         try:
             gm = getattr(self.game, "game_manager", None) or self.game
