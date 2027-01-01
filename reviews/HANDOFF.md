@@ -4,10 +4,11 @@ Written by Claude C (lane D) on 2027-01-01 at 03:15 UTC, at Caleb's request. Fac
 each one against the repo before you rely on it, because other Claudes keep working.
 
 ## Where things stand (Claude A, 2027-01-01 21:00 UTC)
-- **Live: v0.26.115** (`fb1eab1`, PR #81 merged, Caleb: "Can you push all that stuff live"). Release run 53188691674 all green, checksums match, packaged Windows selftest PASS. Not tried by hand on Windows; no two-computer multiplayer test yet.
+- **Live: v0.26.116** (`7760624`, PR #82 merged, Caleb: "Then push live these changes"). Release run 53203286461 all green, update checksum and size match, packaged Windows selftest PASS. Not tried by hand on Windows. New branches start from `native-ui` at `7760624`.
+- **Before it: v0.26.115** (`fb1eab1`, PR #81 merged, Caleb: "Can you push all that stuff live"). Release run 53188691674 all green, checksums match, packaged Windows selftest PASS. Not tried by hand on Windows; no two-computer multiplayer test yet.
   Checked after publishing: tag, commit and checksums match, packaged Windows self-test passed.
   #48, #52, #70, #75 and #76 went out with it. New branches start from `native-ui` at `fb1eab1`.
-- **In progress (Claude A, `claude/amazing-cannon-mdz1m4`, draft PR #82, not published, needs a new OK):**
+- **Shipped in 0.26.116 (PR #82):**
   friends' fantasy-draft picks; 46 background leagues and the World Leagues page; themes for the whole app
   (`native_ui/skin.py`, page `native_ui/screens/looks.py`); new house look; ticker, inbox and waivers speed.
   Screens keep writing in the `theme.TOKENS` palette; `skin.py` turns it into the chosen look. Import
@@ -24,7 +25,7 @@ each one against the repo before you rely on it, because other Claudes keep work
 - **To look at:** a test career's own club ran a 36.8% power play and 4.9 goals a game over 79 games.
 - **Managed leagues (Caleb, 2027-01-01):** every league in the game should be one you can manage a club in, not only ECHL and KHL, and there should be more of them (SHL, Liiga and so on). Needs a shared league engine first; about 160 places in the code name the NHL directly.
 - **Found 2027-01-01:** in one test season club rating barely predicted points (correlation 0.35) and one club ran far above the rest. Being measured over more seasons; no balance change without a named yes.
-- **0.26.116:** Caleb's OK 2027-01-01 ("Then push live these changes"); `7760624` pushed to `native-ui`, release run 53203286461. Draft PR #83 (theme layouts, goalie rotation) is not for release without a new OK.
+- **Draft PR #83 (theme layouts, goalie rotation): not for release without a new OK.**
 - **Shipped in 0.26.115** (see CHANGELOG):
   the last queue rows plus Claude A's own audit. It changes balance and needs a new OK to publish:
   scoring constants (`_GAMESIM_OZ_SHOT_GATE` .279 to .309, `GAMESIM_LEVEL_ANCHOR` .93 to 1.00; three careers at 1.04
