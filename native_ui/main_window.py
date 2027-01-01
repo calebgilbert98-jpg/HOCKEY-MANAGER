@@ -2214,8 +2214,8 @@ class HubPage(QWidget):
             height = short if short <= view.height() else needed(True)
         self.setMinimumHeight(height)
 
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
+    def _refit_height(self):
+        """Re-claim the height after the window changed size."""
         if getattr(self, "_hub_painted", False) and not self._claiming:
             self._claiming = True
             try:
@@ -5988,6 +5988,7 @@ class HubPage(QWidget):
         except Exception:
             _log.debug("suppressed in resizeEvent", exc_info=True)
         super().resizeEvent(event)
+        self._refit_height()
 
 
 class _UiNotifyRequest:
