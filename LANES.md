@@ -255,10 +255,13 @@ An old test failing in lane B's files belongs to lane B.
   11. PD-80, PR #63: `claude/c-mp-trade-talks` (`trade_negotiation.py` `_resolve_one` only, tests): an offer
       sent to an AI club that a client claims before the AI's 1-3 day reply is still
       answered and executed by the AI.
-  12. `claude/c-data-fixes` (`shortlist_system.py` load/save, `season_goals.py` `_goal_floor`,
+  12. PR #64: `claude/c-data-fixes` (`shortlist_system.py` load/save, `season_goals.py` `_goal_floor`,
       tests): one bad shortlist entry empties the whole list on load and the next save
       writes only the new change; the "60% of last season" goal floor reads keys
       (`goals`, `wins`...) that season rows don't have (`g`, `w`...), so it never applies.
+  13. `claude/c-mp-async-host` (`native_ui/screens/async_mp.py`, tests): the async-league
+      host controls (Enable, Approve, Resolve, Apply + publish) show and work on clients and
+      change the client's own copy; one bad event in `_pump` drops every event after it.
   Queued behind the `game_manager.py` rule (not started): `accept_contract_counter` sends a
   client's UFA counters as `extend_contract`, which the host always rejects
   (`game_manager.py:3258`); the lobby club switch leaves the old club `is_human_managed`
