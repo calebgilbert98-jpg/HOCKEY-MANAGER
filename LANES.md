@@ -4,7 +4,7 @@ This file lives only on the `coordination` branch, which does not trigger a
 release. Always read the copy on GitHub, not an old local one.
 
 **Release owner (only one who merges to native-ui):** Claude A, under a standing OK from Caleb (2026-12-31) for tested work
-**Live version:** 0.26.111 (`518969dd`, pushed 2027-01-01 about 04:00 UTC, PR #73). Claude A now runs in Claude Code; handoff in `handoff/CLAUDE_A_HANDOFF.md`
+**Live version:** 0.26.112 (`84d22862`, published 2027-01-01 about 04:45 UTC, PR #77, Caleb's OK). Claude A now runs in Claude Code; handoff in `handoff/CLAUDE_A_HANDOFF.md`
 
 ## Lanes
 
@@ -20,7 +20,7 @@ release. Always read the copy on GitHub, not an old local one.
 | H. GM stature, respect, feuds, game pressure (board PD-50) | Claude B | PR #44, merge after #43 (claude/b-relationships, 2026-12-31) | `reputation_system.py`, `controversy_system.py`, `ufa_consideration.py`, `season_review.py` (`_origin_label`); `game_manager.py` (`_fa_asking_price`, `_finalize_contract_signing`) |
 
 | I. Player and coach development wiring (board PD-63; Chris asked 2026-12-31) | Claude B | **PR #70, tests green**, merge after #52 (claude/b-development, 2026-12-31) | `ahl_system.py`, `player_development_system.py`, `development_authority.py`, `star_development.py`, `mesh_system.py`, `coach_records.py`, `database_generator.py` (farm staff list); `roster_limits.py` (call-up order); `manager_career.py` (`check_squad_concerns`); `game_classes.py` (`Team.head_coach`, staff breakthroughs); `game_manager.py` (career set-up, monthly and weekly development, momentum, season results) |
-| J. Quick-fix queue (`reviews/quick-fix-queue.md`, Caleb asked 2027-01-01) | Claude A | batch 1 in progress on `claude/amazing-cannon-mdz1m4` (the 0.26.112 candidate) | only the rows claimed under "Quick-fix queue claims" |
+| J. Quick-fix queue (`reviews/quick-fix-queue.md`, Caleb asked 2027-01-01) | Claude A | batch 1 shipped in 0.26.112; batches 2 and 3 in draft PR #78 (the 0.26.113 candidate) | only the rows claimed under "Quick-fix queue claims" |
 Other agents on this project should add their own row before editing.
 An old test failing in lane B's files belongs to lane B.
 
@@ -36,7 +36,7 @@ An old test failing in lane B's files belongs to lane B.
 
 ## Quick-fix queue claims (Claude A)
 
-**Batch 1, done 2027-01-01, in draft PR #77** (not published), branch `claude/amazing-cannon-mdz1m4`. Row numbers are from `reviews/quick-fix-queue.md`:
+**Batch 1, shipped in 0.26.112 (PR #77)**, branch `claude/amazing-cannon-mdz1m4`. Row numbers are from `reviews/quick-fix-queue.md`:
 4, 5, 7, 8, 10, 11, 12, 13, 16, 17, 19, 20, 21, 22, 23, 25, 26, 27 (banner only), 28, 29, 30, 31, 33, 34 (docstring only), 37, 39, 40, 45, 48, 49, 51, 68, 70, 71, 72, 73, 74, 79, 82, 83, 86 (wording only), 87, 89, 90, 91, 94, 95, 96, 97, 102, 103, 106, 108, 111, 112, 113, 114, 115, 117, 118, 124, 127, 128.
 
 - **Already fixed in 0.26.110:** 116, 129, 130.
@@ -47,9 +47,14 @@ An old test failing in lane B's files belongs to lane B.
 - **Skipped, Claude B's files:** 14, 36, 47, 57, 120, 121, 122.
 - **Waiting for Caleb or Chris:** every row marked as needing an OK, plus 2 (moves a file to the archive), 55 (licence wording), 61 (edits these rules), 67 (changes how the build installs packages) and 125 (injury "rust": removing it changes balance).
 
-**Batch 2, claimed 2027-01-01** (Caleb, overnight: work down the list and use your judgement on the rows that were waiting): the free rows from 131 to 346, plus 125 (injury rust), 693 and 1117 (multiplayer fantasy draft), and the release workflow rows 3, 32, 42, 54, 93. Shared files: `save_load_system.py` only. What was done and what was left is listed when the PR goes up.
+**Batches 2 and 3, done 2027-01-01, in draft PR #78** (not published; Caleb, overnight: work down the list and use your judgement on the rows that were waiting):
+3, 32, 42, 54, 93, 125, 132, 137, 138, 139, 143, 144, 148, 149, 158, 159, 164, 165, 167, 173, 174, 177, 178, 179, 180, 184, 197, 198, 200, 205, 206, 208, 209, 210, 213, 217, 218, 219, 225, 227, 228, 232, 234, 236, 238, 246, 247, 248, 257, 260, 265, 268, 283, 290, 294, 297, 304, 307, 308, 309, 311, 316, 318, 319, 327, 338, 340, 342, 343, 346, 355, 360, 369, 436, 444, 495, 497, 551, 552, 560, 563, 568, 597, 601, 605, 618, 652, 657, 659, 693 and 1117 (host enters a friend's pick; a friend picking from his own computer is still not built), 701, 738, 778, 801 (the `fan_sentiment.py` half is lane B's), 802 (salary floor half), 804, 805, 807, 815, 818, 837, 838, 842, 854, 857, 860, 863, 867, 889, 909, 910, 931, 932, 948, 950, 972, 1044, 1045, 1052, 1100, 1103, 1140, 1190, 1211, 1219, 1228, 1232, 1235, 1255, 1256, 1273, 1278, 1290, 1299 (was already fixed), 1348, 1351, 1354, 1205.
 
-The same branch also merges Claude C's approved PRs #56 to #69, #71, #72 and #74 as the 0.26.112 candidate. Publishing it waits for Caleb or Chris.
+- **Already fixed when I got there:** 647, 723, 744, 745, 806, 830, 852, 888, 974.
+- **Left to lane B's #70:** 361, 439, 506 (`team.head_coach` reads the staff list there, for every system at once).
+- **Dropped:** 656 (the crash message is right: saves are swapped in whole), 890 (would put clubs over 23 on day one).
+- **Left, they change balance and need their own scoring run:** 195, 226, 235, 237, 733, 782, 861, 968, 1366, 1375.
+- **Still open, not started:** the free rows from 347 on that are not listed above, and the test and harness rows.
 
 ## Requests between lanes
 
