@@ -133,7 +133,10 @@ def test_preseason_leaders_panel_felix_row_at_narrow_hub():
         _app().processEvents()
         labels = hub.panel_lead.findChildren(QLabel)
         texts = [lab.text() for lab in labels]
-        assert "Felix Schulz  G" in texts, (w, texts)
+        # Whole, or with an initial where a wide font leaves no room in
+        # the narrowest window: never cut through the surname.
+        assert "Felix Schulz  G" in texts or (
+            w == 1024 and "F. Schulz  G" in texts), (w, texts)
         assert "18 W \u00b7 0.907 SV% \u00b7 41 GP" in texts, (w, texts)
         for lab in labels:
             if lab is hub.panel_lead._head:

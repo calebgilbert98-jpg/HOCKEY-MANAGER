@@ -353,6 +353,7 @@ class _HubElideLabel(QLabel):
         super().__init__(parent)
         self._full = str(text or "")
         self._elide = elide
+        self._face = None       # a picture beside it that may give way
         self.setWordWrap(False)
         self.setMinimumWidth(0)
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
@@ -373,12 +374,28 @@ class _HubElideLabel(QLabel):
         # the text area and eliding to the full width clipped the
         # last glyphs.
         w = self.contentsRect().width()
-        if w <= 0 or self.fontMetrics().horizontalAdvance(
-                self._full) <= w:
+        need = self.fontMetrics().horizontalAdvance(self._full)
+        if self._face is not None and w > 0:
+            # A whole name beats a face: the picture goes when the name
+            # fits only without it, and stays when that wouldn't help.
+            takes = self._face.width() + 6
+            bare = w if self._face.isHidden() else w + takes
+            drop = bare - takes < need <= bare
+            if drop != self._face.isHidden():
+                self._face.setVisible(not drop)
+        if w <= 0 or need <= w:
             super().setText(self._full)
             return
+        # "Felix Schulz  G" in a tight row is "F. Schulz  G", not
+        # "Felix…lz  G". Two spaces before the position mark a player.
+        person = re.match(r"([^\W\d_])[^\W\d_]+ (\S.*?  [A-Z]{1,2}\b.*)",
+                          self._full)
+        short = f"{person[1]}. {person[2]}" if person else self._full
+        if self.fontMetrics().horizontalAdvance(short) <= w:
+            super().setText(short)
+            return
         super().setText(self.fontMetrics().elidedText(
-            self._full, self._elide, w))
+            short, self._elide, w))
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -5827,6 +5844,7 @@ class HubPage(QWidget):
             pic.setFixedSize(_ROW_ICON, _ROW_ICON)
             pic.setStyleSheet("background: transparent;")
             row.addWidget(pic)
+            nm._face = pic
         row.addWidget(nm, 1)
         row.addWidget(vl)
         return row
