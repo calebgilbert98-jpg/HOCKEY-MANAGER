@@ -3,6 +3,7 @@
 # Comprehensive database generation system inspired by Eastside Hockey Manager
 # Supports multiple database sizes for different levels of realism and detail
 
+import datetime
 import random
 from typing import (List, Dict, Optional)
 from game_classes import (Player, Team, League, PlayerPosition, Contract, debug_print,
@@ -11,6 +12,8 @@ from game_classes import (Player, Team, League, PlayerPosition, Contract, debug_
                                 clamp_staff_experience)
 from dataclasses import dataclass
 import mesh_system
+import name_safety
+from draft_generator import FIRST_NAMES, LAST_NAMES
 
 # ---------------------------------------------------------------------------
 # R5 (UI repairs, expanded): staff role design.
@@ -245,148 +248,12 @@ AHL_TEAMS = [
 # Fictional name pools (beta11 lane C): common given names and generic
 # surnames of each country plus invented compounds -- no recognizable
 # NHL-player surnames (name_safety blocklist remains as backstop).
-EXTENDED_FIRST_NAMES = {
-    'Canada': ['Aiden', 'Liam', 'Noah', 'Logan', 'Ethan', 'Jacob', 'Nathan', 'Connor', 'William', 
-        'Jack', 'Owen', 'Ryan', 'Shane', 'Cole', 'Mason', 'Lucas', 'Isaac', 'Dylan', 'Carter', 
-        'Hunter', 'Tyler', 'Cameron', 'Brendan', 'Colton', 'Garrett', 'Austin', 'Blake', 'Brett', 
-        'Braden', 'Cody', 'Devon', 'Dawson', 'Griffin', 'Jesse', 'Jared', 'Kyle', 'Quinn', 'Reed', 
-        'Tanner', 'Zach', 'Brayden', 'Nolan', 'Gavin', 'Adam', 'Sean', 'Eric', 'Marc', 'Luc', 
-        'Pierre', 'Andre', 'Simon', 'Felix', 'Olivier', 'Hugo', 'Theo', 'Emile', 'Antoine', 
-        'Cedric', 'Maxime', 'Samuel', 'Gabriel', 'Raphael', 'Thomas', 'Nicolas', 'Vincent', 
-        'Alexis'],
-    'USA': ['Jackson', 'Wyatt', 'Carter', 'Luke', 'Brady', 'Blake', 'Hunter', 'Zach', 'Tyler', 
-        'Brock', 'Chase', 'Austin', 'Cody', 'Seth', 'Trevor', 'Jake', 'Jeremy', 'Cam', 'Mason', 
-        'Ethan', 'Connor', 'Ryan', 'Cole', 'Alex', 'Drew', 'Garrett', 'Logan', 'Parker', 'Spencer', 
-        'Trent', 'Wade', 'Mitchell', 'Kevin', 'Shane', 'Derek', 'Brandon', 'Dustin', 'Craig', 
-        'Jared', 'Kyle', 'Nolan', 'Gavin', 'Owen', 'Caleb', 'Henry', 'Isaac', 'Jonas', 'Grant', 
-        'Felix', 'Miles', 'Reid', 'Bennett', 'Brooks', 'Hudson', 'Landon', 'Everett', 'Asher', 
-        'Silas', 'Jude', 'Micah', 'Tobias', 'Jonah', 'Elias', 'Amos'],
-    'Sweden': ['Erik', 'Oscar', 'Elias', 'Anton', 'Oliver', 'William', 'Filip', 'Gustav', 'Victor', 
-        'Emil', 'Rasmus', 'Lucas', 'Nils', 'Simon', 'Marcus', 'Joel', 'Adam', 'Jakob', 'Linus', 
-        'Hampus', 'Isak', 'Axel', 'Hugo', 'Noah', 'Leo', 'Theo', 'Alexander', 'Felix', 'Wilmer', 
-        'Benjamin', 'Ludvig', 'Max', 'Charlie', 'Vincent', 'Viggo', 'Gabriel', 'Melvin', 'Melker', 
-        'Albin', 'Arvid', 'Dante', 'Casper', 'Elis', 'Vide', 'Milton', 'Love', 'Noel', 'Ebbe', 
-        'Frans', 'Otto', 'Tage'],
-    'Finland': ['Mikko', 'Kaapo', 'Patrik', 'Joonas', 'Lauri', 'Aleksi', 'Ville', 'Juuso', 'Eero', 
-        'Eetu', 'Valtteri', 'Miro', 'Juha', 'Janne', 'Teuvo', 'Sami', 'Jari', 'Artturi', 'Jesse', 
-        'Kasperi', 'Roope', 'Aatu', 'Joel', 'Rasmus', 'Niko', 'Santtu', 'Veeti', 'Joona', 'Topias', 
-        'Otto', 'Onni', 'Leevi', 'Aku', 'Niilo', 'Eemil', 'Aleksis', 'Nooa', 'Riku', 'Kasper', 
-        'Elmeri', 'Olli', 'Antti', 'Topi', 'Niklas', 'Saku', 'Jesperi', 'Arttu', 'Peetu', 'Konsta', 
-        'Eeli'],
-    'Russia': ['Andrei', 'Sergei', 'Vladimir', 'Alexander', 'Ivan', 'Dmitri', 'Mikhail', 'Nikita', 
-        'Evgeni', 'Pavel', 'Maxim', 'Yuri', 'Igor', 'Kirill', 'Fyodor', 'Ilya', 'Artem', 'Vasili', 
-        'Denis', 'Alexei', 'Viktor', 'Oleg', 'Roman', 'Anatoli', 'Boris', 'Leonid', 'Valentin', 
-        'Grigory', 'Stanislav', 'Ruslan', 'Vladislav', 'Anton', 'Konstantin', 'Georgi', 'Nikolai', 
-        'Pyotr', 'Stepan', 'Timur', 'Yegor', 'Zakhar', 'Matvei', 'Daniil', 'Bogdan', 'Arseny', 
-        'Gleb', 'Savva', 'Timofei'],
-    'Czech': ['Jakub', 'Jan', 'Tomas', 'David', 'Pavel', 'Martin', 'Filip', 'Petr', 'Jiri', 
-        'Dominik', 'Radek', 'Marek', 'Michal', 'Lukas', 'Josef', 'Roman', 'Ondrej', 'Daniel', 
-        'Karel', 'Miroslav', 'Vojtech', 'Adam', 'Matej', 'Stepan', 'Vaclav', 'Patrik', 'Ales', 
-        'Milan', 'Zdenek', 'Libor', 'Stanislav', 'Jaroslav', 'Miloslav', 'Vladimir', 'Frantisek', 
-        'Rudolf', 'Ladislav', 'Antonin', 'Krystof', 'Dalibor', 'Simon', 'Vit', 'Tadeas', 'Prokop'],
-    'Slovakia': ['Juraj', 'Martin', 'Tomas', 'Peter', 'Michal', 'Lukas', 'Marek', 'Filip', 
-        'Samuel', 'Adam', 'Jakub', 'David', 'Oliver', 'Simon', 'Daniel', 'Patrik', 'Alex', 
-        'Tobias', 'Richard', 'Branislav', 'Erik', 'Ivan', 'Jozef', 'Kristian', 'Matus', 
-        'Sebastian', 'Viktor', 'Andreas', 'Radoslav', 'Miroslav', 'Pavol', 'Stefan', 'Marian', 
-        'Lubomir', 'Dusan'],
-    'Switzerland': ['Nico', 'Nino', 'Timo', 'Kevin', 'Marco', 'Leon', 'Luca', 'Jonas', 'Simon', 
-        'David', 'Jan', 'Lars', 'Sven', 'Roman', 'Damien', 'Tristan', 'Gilles', 'Noah', 'Louis', 
-        'Yannick', 'Reto', 'Benjamin', 'Dean', 'Eliot', 'Dario', 'Sandro', 'Fabian', 'Pascal', 
-        'Andrin', 'Livio'],
-    'Germany': ['Leon', 'Moritz', 'Tim', 'Lukas', 'Nico', 'Dominik', 'Philipp', 'Jonas', 
-        'Maximilian', 'Felix', 'Tobias', 'Jan', 'Erik', 'Simon', 'David', 'Paul', 'Bennett', 
-        'Marc', 'Alexander', 'Daniel', 'Kevin', 'Dennis', 'Marcel', 'Tom', 'Fabio', 'Julian', 
-        'Niklas', 'Henri', 'Florian', 'Christoph', 'Manuel', 'Stefan', 'Andreas', 'Michael', 
-        'Christian', 'Sebastian'],
-    'Latvia': ['Rodrigo', 'Dans', 'Teodors', 'Rihards', 'Kristers', 'Oskars', 'Martins', 'Janis', 
-        'Edgars', 'Kaspars', 'Andris', 'Gints', 'Maris', 'Uvis', 'Ralfs', 'Roberts', 'Arturs', 
-        'Emils', 'Gustavs', 'Daniels', 'Rudolfs', 'Sandis', 'Elvis', 'Ivars', 'Haralds', 'Renars', 
-        'Edzus', 'Raivis', 'Valters'],
-    'Denmark': ['Nikolaj', 'Lars', 'Frederik', 'Mikkel', 'Oliver', 'Mathias', 'Jeppe', 'Rasmus', 
-        'Mads', 'Jonas', 'Emil', 'Victor', 'Magnus', 'Noah', 'Oscar', 'Lucas', 'William', 
-        'Alexander', 'Christian', 'Marcus', 'Tobias'],
-}
-
-EXTENDED_LAST_NAMES = {
-    'Canada': ['Smith', 'Brown', 'Wilson', 'Campbell', 'Thompson', 'MacDonald', 'Clark', 
-        'Johnston', 'Wright', 'Dubois', 'Dube', 'Lavoie', 'Gagnon', 'Bouchard', 'Leblanc', 
-        'Gauthier', 'Poulin', 'Morin', 'Cote', 'Tremblay', 'Pelletier', 'Fortin', 'Simard', 
-        'Lachance', 'Couture', 'Desjardins', 'Charbonneau', 'Beaulieu', 'Fontaine', 'Moreau', 
-        'Girard', 'Lapointe', 'Savard', 'Boucher', 'Caron', 'Nadeau', 'Paquette', 'Martin', 
-        'Bernard', 'Lefebvre', 'Turcotte', 'Ducharme', 'Houle', 'Fraser', 'Reid', 'Ross', 'Murray', 
-        'Taylor', 'Anderson', 'Thomas', 'White', 'Harris', 'Walker', 'Young', 'King', 'Scott', 
-        'Green', 'Baker', 'Adams', 'Nelson', 'Mitchell', 'Roberts', 'Turner', 'Phillips', 'Parker', 
-        'Evans', 'Edwards', 'Collins', 'Stewart', 'Morris', 'Murphy', 'Cook', 'Rogers', 'Morgan', 
-        'Bell', 'Kelly', 'Barnes', 'Henderson', 'Patterson', 'Grant', 'Wallace', 'Woods', 
-        'Cole', 'West', 'Jordan', 'Owens', 'Reynolds', 'Fisher', 'Ellis', 'Harrison', 'Gibson', 
-        'Mcdonald', 'Marshall', 'Webb'],
-    'USA': ['Johnson', 'Miller', 'Williams', 'Jones', 'Brown', 'Davis', 'Anderson', 'Wilson', 
-        'Taylor', 'Thomas', 'Jackson', 'White', 'Harris', 'Martin', 'Thompson', 'Robinson', 
-        'Lewis', 'Walker', 'Young', 'Allen', 'King', 'Scott', 'Green', 'Baker', 'Adams', 'Nelson', 
-        'Carter', 'Mitchell', 'Perez', 'Roberts', 'Turner', 'Phillips', 'Campbell', 'Parker', 
-        'Evans', 'Edwards', 'Collins', 'Stewart', 'Morris', 'Murphy', 'Cook', 'Rogers', 'Morgan', 
-        'Bell', 'Kelly', 'Barnes', 'Henderson', 'Patterson', 'Grant', 'Wallace', 'Woods', 
-        'Cole', 'West', 'Jordan', 'Owens', 'Reynolds', 'Fisher', 'Ellis', 'Harrison', 'Gibson', 
-        'Marshall', 'Webb', 'Washington', 'Tucker', 'Freeman', 'Henry', 'Vasquez', 
-        'Snyder', 'Crawford', 'Jimenez', 'Porter', 'Mason', 'Shaw', 'Gordon', 'Wagner', 'Hunter', 
-        'Romero', 'Hicks', 'Dixon', 'Hunt', 'Palmer', 'Holmes', 'Black', 'Robertson', 'Mills', 
-        'Nichols', 'Knight', 'Ferguson', 'Rose', 'Hawkins', 'Dunn', 'Perkins', 'Hudson'],
-    'Sweden': ['Andersson', 'Nilsson', 'Eriksson', 'Larsson', 'Olsson', 'Lindqvist', 
-        'Petersson', 'Svensson', 'Gustafsson', 'Johansson', 'Persson', 'Lindberg', 
-        'Lundberg', 'Holmberg', 'Blomqvist', 'Sandberg', 'Hedberg', 'Carlsson', 'Mattsson', 
-        'Hansson', 'Bengtsson', 'Johnsson', 'Fransson', 'Eliasson', 'Danielsson', 'Mansson', 
-        'Pettersson', 'Samuelsson', 'Lindstrom', 'Engstrom', 'Nordstrom', 'Bergman', 'Bergstrom', 
-        'Berglund', 'Bergqvist', 'Berggren', 'Sjostrom', 'Sjogren', 'Sjolund', 'Sjoberg', 
-        'Ekstrom', 'Ekberg', 'Eklund', 'Ekman', 'Ekholm', 'Falk', 'Falkman', 'Falkner', 'Strom', 
-        'Stromberg', 'Stromgren', 'Stromlund', 'Stromqvist', 'Holm', 'Holmqvist', 'Holmgren', 
-        'Holmstrom', 'Holmlund', 'Lind', 'Lindgren', 'Lindholm', 'Lindmark'],
-    'Finland': ['Nieminen', 'Virtanen', 'Makinen', 'Hamalainen', 'Koskinen', 'Jarvinen', 
-        'Lehtonen', 'Lehtinen', 'Saarinen', 'Laitinen', 'Kinnunen', 'Turunen', 'Salminen', 
-        'Heikkinen', 'Heikkila', 'Karjalainen', 'Lahtinen', 'Ahonen', 'Leppanen', 'Jokinen', 
-        'Mattila', 'Niemi', 'Hakkarainen', 'Hiltunen', 'Moilanen', 'Ahola', 'Koskela', 'Kettunen', 
-        'Harju', 'Rasanen', 'Tolonen', 'Partanen', 'Tuominen', 'Karppinen', 'Ketola', 'Karkkainen', 
-        'Kemppainen', 'Kemppi', 'Aalto', 'Aaltonen', 'Korhonen', 'Laakso', 'Laaksonen', 'Saari', 
-        'Saarela', 'Saarelainen'],
-    'Russia': ['Ivanov', 'Smirnov', 'Kuznetsov', 'Popov', 'Vasiliev', 'Petrov', 'Sokolov', 
-        'Mikhailov', 'Novikov', 'Morozov', 'Volkov', 'Alekseev', 'Lebedev', 'Semenov', 
-        'Egorov', 'Pavlov', 'Kozlov', 'Stepanov', 'Nikolaev', 'Orlov', 'Andreev', 'Makarov', 
-        'Nikitin', 'Zakharov', 'Soloviev', 'Borisov', 'Yakovlev', 'Grigoriev', 'Romanov', 
-        'Vorobyov', 'Sergeev', 'Kuzmin', 'Frolov', 'Aleksandrov', 'Dmitriev', 'Korolev', 'Gusev', 
-        'Kiselev', 'Ilyin', 'Maksimov', 'Polyakov', 'Vinogradov', 'Kovalev', 'Belov', 
-        'Medvedev', 'Antonov', 'Tarasov', 'Zhuravlev', 'Baranov', 'Filippov', 'Komarov', 'Davydov', 
-        'Belyaev', 'Gerasimov', 'Bogdanov', 'Osipov', 'Sidorov', 'Matveev', 'Titov', 'Markov', 
-        'Mironov', 'Krylov', 'Kulikov', 'Karpov', 'Vlasov', 'Maslov', 'Isakov', 'Tikhonov', 
-        'Aksyonov', 'Gavrilov', 'Rodionov', 'Kotov', 'Gorbunov', 'Kudryavtsev', 'Bykov', 'Zuev', 
-        'Tretyakov', 'Savelyev'],
-    'Czech': ['Novak', 'Svoboda', 'Dvorak', 'Cerny', 'Cerna', 'Prochazka', 'Kucera', 'Marek', 
-        'Pospisil', 'Hajek', 'Kral', 'Ruzicka', 'Benes', 'Fiala', 'Sedlacek', 'Dolezal', 'Zeman', 
-        'Kolar', 'Navratil', 'Cermak', 'Urban', 'Vanek', 'Blazek', 'Kriz', 'Kovarik', 'Bartos', 
-        'Vlcek', 'Polak', 'Musil', 'Kovar'],
-    'Slovakia': ['Horvath', 'Kovac', 'Varga', 'Toth', 'Nagy', 'Balog', 'Szabo', 'Molnar', 'Balazs', 
-        'Nemeth', 'Farkas', 'Lakatos', 'Meszaros', 'Olah', 'Simon', 'Racz', 'Fekete', 'Szilagyi', 
-        'Torok', 'Feher', 'Balint', 'Biro', 'Kiraly', 'Juhasz', 'Papp', 'Takacs', 'Hudak', 
-        'Kollar', 'Urban', 'Kral', 'Duda', 'Hruska', 'Benko', 'Fabian', 'Gaspar', 'Kiss', 'Lukac', 
-        'Macek', 'Ondrus', 'Polak', 'Sabol', 'Timko', 'Vasko'],
-    'Switzerland': ['Muller', 'Meier', 'Schmid', 'Keller', 'Schneider', 'Huber', 'Meyer', 
-        'Koch', 'Baumann', 'Frei', 'Zimmermann', 'Moser', 'Widmer', 'Wyss', 'Brunner', 'Gerber', 
-        'Berger', 'Steiner', 'Fischer', 'Graf', 'Bachmann', 'Bader', 'Baer', 'Ballmer', 'Balsiger', 
-        'Bamberger', 'Bangerter'],
-    'Germany': ['Muller', 'Schmidt', 'Schneider', 'Fischer', 'Meyer', 'Wagner', 'Becker', 
-        'Hoffmann', 'Schulz', 'Koch', 'Bauer', 'Richter', 'Klein', 'Wolf', 'Schroder', 'Neumann', 
-        'Schwarz', 'Zimmermann', 'Kruger', 'Braun', 'Hofmann', 'Lange', 'Schmitt', 'Werner', 
-        'Schmitz', 'Krause', 'Meier', 'Lehmann', 'Schmid', 'Schulze', 'Maier', 'Kohler', 
-        'Herrmann', 'Konig', 'Walter', 'Mayer', 'Huber', 'Kaiser', 'Fuchs', 'Peters', 'Lang', 
-        'Scholz', 'Moller', 'Weiss', 'Jung', 'Hahn', 'Schubert', 'Vogel', 'Friedrich', 'Keller', 
-        'Gunther', 'Frank', 'Berger', 'Winkler', 'Roth', 'Beck', 'Lorenz', 'Baumann', 'Franke', 
-        'Albrecht', 'Schuster', 'Simon', 'Ludwig'],
-    'Latvia': ['Berzins', 'Kalnins', 'Ozolins', 'Jansons', 'Ozols', 'Liepins', 'Krumins', 
-        'Balodis', 'Eglitis', 'Zarins', 'Vitols', 'Klavins', 'Karklins', 'Petersons', 'Abolins', 
-        'Abele', 'Apinis', 'Apsitis', 'Augulis', 'Aunins', 'Avotins', 'Balins'],
-    'Denmark': ['Nielsen', 'Jensen', 'Hansen', 'Andersen', 'Pedersen', 'Christensen', 'Larsen', 
-        'Sorensen', 'Rasmussen', 'Jorgensen', 'Petersen', 'Madsen', 'Kristensen', 'Olsen', 
-        'Thomsen', 'Christiansen', 'Poulsen', 'Johansen', 'Moller', 'Mortensen', 'Knudsen', 
-        'Jakobsen'],
-}
+#: The same people turn up in the draft and on the rosters, so both read one
+#: set of names.
+EXTENDED_FIRST_NAMES = {nation: list(pool)
+                        for nation, pool in FIRST_NAMES.items()}
+EXTENDED_LAST_NAMES = {nation: list(pool)
+                       for nation, pool in LAST_NAMES.items()}
 
 # Fallback pools for any legacy/unknown nationality label.
 EXTENDED_FIRST_NAMES["Other"] = (EXTENDED_FIRST_NAMES["Slovakia"]
@@ -707,6 +574,18 @@ def seed_prior_season_stats(player, team_name="", season=2025):
     except Exception:
         return False
 
+_TWO_WORD_NICKNAMES = ("Maple Leafs", "Red Wings", "Blue Jackets",
+                       "Golden Knights", "Silver Knights", "Wolf Pack")
+
+
+def club_city(team_name: str) -> str:
+    """The place in a club's name: "St. Louis Blues" -> "St. Louis"."""
+    for nickname in _TWO_WORD_NICKNAMES:
+        if team_name.endswith(" " + nickname):
+            return team_name[:-len(nickname) - 1]
+    return team_name.rsplit(" ", 1)[0]
+
+
 class DatabaseGenerator:
     """Enhanced database generator with multiple realism levels"""
     
@@ -723,6 +602,8 @@ class DatabaseGenerator:
         # Full names already dealt in this database (beta11 lane C:
         # re-roll duplicates so org pools are not 12% repeat names).
         self._used_names = set()
+        self._club_names = set()
+        self.season_year = 2026
         
     def generate_comprehensive_database(self, progress_callback=None) -> League:
         """Generate a complete hockey database based on configuration"""
@@ -738,6 +619,9 @@ class DatabaseGenerator:
         # Create main league container
         main_league = League("Global Hockey Database")
         
+        self.season_year = int(getattr(main_league, "season_year", 0)
+                               or self.season_year)
+
         # Clear auto-generated teams since we want to create our own
         main_league.teams.clear()
         
@@ -831,7 +715,7 @@ class DatabaseGenerator:
         
         # Generate free agent staff (staff pool expansion, Muck 2026-10-02:
         # dense + diverse so every position has real options).
-        # Target ~450: deep enough for genuine choice at every position,
+        # At least 840 (28 a club): deep enough for genuine choice at every position,
         # small enough that save/load stays fast (Staff objects are tiny).
         free_agent_staff_count = max(840, int(len(main_league.teams) * 28))
         free_agent_staff = self._generate_free_agent_staff(free_agent_staff_count)
@@ -871,6 +755,11 @@ class DatabaseGenerator:
         
         # Generate staff for teams
         self._generate_team_staff(main_league.teams)
+
+        # Each club's own view of the numbers. League() dealt these to the
+        # placeholder clubs cleared above.
+        from analytics_scouting import seed_analytics_identities
+        seed_analytics_identities(main_league.teams)
 
         # Muck 2026-10-02: verify EVERY NHL club (all 32, not just the
         # user's) starts fully staffed; backfill any gaps immediately.
@@ -923,63 +812,7 @@ class DatabaseGenerator:
         # filter in the name generators) -- see the note in
         # main.setup_new_game for why there is no post-hoc scrub.
 
-        # Rarity normalization (GEN-INFLATION TUNE 2026-12-24; extends
-        # the Oct-2026 top-8-at-95+ rule). Backstop quotas on team
-        # rosters, position-aware so forwards cannot crowd out D/G at
-        # the top (fresh leagues dealt 90+ to 34-41 forwards and ZERO
-        # defencemen/goalies): 95+ <= 2 total, 90+ <= F7/D2/G1,
-        # 85+ <= F34/D16/G8 (58; NHL-realistic band 30-60). Organic
-        # generation should land inside these; the backstop only
-        # compresses excess, spreading targets below the threshold
-        # (84, 84, ... 83, ...) instead of piling everyone on one
-        # number. Salaries/contracts are untouched (cap shape kept).
-        # FAIL LOUD headless (R1 lesson): a silent skip poisons the pool.
-        try:
-            def _grp(_p):
-                _pos = getattr(getattr(_p, "primary_position", None),
-                               "value", "")
-                if _pos == "G":
-                    return "G"
-                return "D" if _pos in ("LD", "RD", "D") else "F"
-            _pool = []
-            for _t in main_league.teams:
-                for _p in (_t.roster or []):
-                    try:
-                        _pool.append((_p.overall_rating(), _p))
-                    except Exception as _e1:
-                        debug_print(
-                            f"rarity normalization: skipping player "
-                            f"{getattr(_p, 'id', '?')}: {_e1}")
-            for _thr, _quota, _spread in (
-                    (95, {"F": 2, "D": 2, "G": 2}, 16),
-                    (90, {"F": 7, "D": 2, "G": 1}, 16),
-                    (85, {"F": 34, "D": 16, "G": 8}, 24)):
-                # 95+ quota is 2 TOTAL, enforced via the shared counter:
-                _kept_total = [0]
-                for _g in ("F", "D", "G"):
-                    _ranked = sorted(
-                        [(o, pl) for o, pl in _pool
-                         if o >= _thr and _grp(pl) == _g],
-                        key=lambda x: -x[0])
-                    _keep = _quota[_g]
-                    if _thr == 95:
-                        _keep = max(0, min(_keep, 2 - _kept_total[0]))
-                    _kept_total[0] += min(_keep, len(_ranked))
-                    for _i, (_ovr, _p) in enumerate(_ranked[_keep:]):
-                        _target = (_thr - 1) - (_i // _spread)
-                        self._scale_player_to_overall(_p, _target)
-                # Rescore before the next threshold (scaled players may
-                # still sit in the next band down, correctly).
-                _pool = [(_p.overall_rating(), _p) for _o, _p in _pool]
-        except Exception as _e:
-            print("!" * 78)
-            print("!!! Rarity normalization FAILED -- pool may exceed "
-                  "the 95+/90+/85+ quotas !!!")
-            print(f"!!! Cause: {type(_e).__name__}: {_e}")
-            print("!" * 78)
-            if getattr(self, '_headless_sim', False):
-                raise
-
+        self._keep_stars_rare(main_league)
         self._crown_league_stars(main_league)
 
         # Prior-season production (Lane C 2026-12-29): seed last
@@ -1025,6 +858,67 @@ class DatabaseGenerator:
             debug_print(f"identity seeding FAILED: {_e_identity}")
 
         return main_league
+
+    def _keep_stars_rare(self, main_league) -> None:
+        # Rarity normalization (GEN-INFLATION TUNE 2026-12-24; extends
+        # the Oct-2026 95+ rule). Backstop quotas over everyone in the
+        # game's pro ranks, position-aware so forwards cannot crowd out D/G at
+        # the top (fresh leagues dealt 90+ to 34-41 forwards and ZERO
+        # defencemen/goalies): 95+ <= 2 total, 90+ <= F7/D2/G1,
+        # 85+ <= F34/D16/G8 (58; NHL-realistic band 30-60). Organic
+        # generation should land inside these; the backstop only
+        # compresses excess, spreading targets below the threshold
+        # (84, 84, ... 83, ...) instead of piling everyone on one
+        # number. Salaries/contracts are untouched (cap shape kept).
+        # FAIL LOUD headless (R1 lesson): a silent skip poisons the pool.
+        try:
+            def _grp(_p):
+                _pos = getattr(getattr(_p, "primary_position", None),
+                               "value", "")
+                if _pos == "G":
+                    return "G"
+                return "D" if _pos in ("LD", "RD", "D") else "F"
+            _pool = []
+            _everyone = [_p for _t in main_league.teams
+                         for _p in list(_t.roster or [])
+                         + list(getattr(_t, "ahl_roster", None) or [])]
+            _everyone += list(main_league.free_agents or [])
+            for _p in {id(_q): _q for _q in _everyone}.values():
+                try:
+                    _pool.append((_p.overall_rating(), _p))
+                except Exception as _e1:
+                    debug_print(
+                        f"rarity normalization: skipping player "
+                        f"{getattr(_p, 'id', '?')}: {_e1}")
+            for _thr, _quota, _spread in (
+                    (95, {"F": 2, "D": 2, "G": 2}, 16),
+                    (90, {"F": 7, "D": 2, "G": 1}, 16),
+                    (85, {"F": 34, "D": 16, "G": 8}, 24)):
+                # 95+ quota is 2 TOTAL, enforced via the shared counter:
+                _kept_total = [0]
+                for _g in ("F", "D", "G"):
+                    _ranked = sorted(
+                        [(o, pl) for o, pl in _pool
+                         if o >= _thr and _grp(pl) == _g],
+                        key=lambda x: -x[0])
+                    _keep = _quota[_g]
+                    if _thr == 95:
+                        _keep = max(0, min(_keep, 2 - _kept_total[0]))
+                    _kept_total[0] += min(_keep, len(_ranked))
+                    for _i, (_ovr, _p) in enumerate(_ranked[_keep:]):
+                        _target = (_thr - 1) - (_i // _spread)
+                        self._scale_player_to_overall(_p, _target)
+                # Rescore before the next threshold (scaled players may
+                # still sit in the next band down, correctly).
+                _pool = [(_p.overall_rating(), _p) for _o, _p in _pool]
+        except Exception as _e:
+            print("!" * 78)
+            print("!!! Rarity normalization FAILED -- pool may exceed "
+                  "the 95+/90+/85+ quotas !!!")
+            print(f"!!! Cause: {type(_e).__name__}: {_e}")
+            print("!" * 78)
+            if getattr(self, '_headless_sim', False):
+                raise
 
     @classmethod
     def _crown_league_stars(cls, league) -> None:
@@ -1805,7 +1699,7 @@ class DatabaseGenerator:
             for role, count, salary in positions:
                 for _ in range(count):
                     first_name = random.choice(first_names)
-                    last_name = random.choice(last_names)
+                    last_name = name_safety.pick_surname(last_names)
 
                     # Salary is role base x rating factor, no noise:
                     # pay order inside a role is rating order (a 54
@@ -1830,7 +1724,7 @@ class DatabaseGenerator:
             for role, count, salary in ahl_extra:
                 for _ in range(count):
                     first_name = random.choice(first_names)
-                    last_name = random.choice(last_names)
+                    last_name = name_safety.pick_surname(last_names)
 
                     # AHL affiliate staff: assignment="ahl" so the AHL
                     # system finds them on the parent NHL club. Farm
@@ -1890,9 +1784,9 @@ class DatabaseGenerator:
             "Thomas", "Thompson", "White", "Williams", "Wilson", "Young", "Adams", "Baker", "Campbell",
             "Carter", "Collins", "Cooper", "Edwards", "Green", "Hall", "Hill", "Jackson", "King",
             "Lopez", "Mitchell", "Nelson", "Parker", "Perez", "Phillips", "Roberts", "Turner", "Walker",
-            "Boudreau", "Carlyle", "Desjardins", "Gallant", "Hakstol", "Hitchcock", "Julien", "Keenan",
-            "Laviolette", "MacLean", "Maurice", "McLellan", "Nelson", "Quenneville", "Sutter",
-            "Therrien", "Tippett", "Tortorella", "Vigneault", "Bowness", "Brunette", "Cassidy",
+            "Arsenault", "Beaulieu", "Cormier", "Deschamps", "Fortin", "Gauthier", "Hebert",
+            "Lachance", "MacLean", "MacDonald", "Ouellette", "Pelletier", "Savard", "Thibault",
+            "Fraser", "Gillis", "Hastings", "Kowalski", "Lindsay", "Morrison", "Petersen", "Sinclair",
         ]
 
         # Coaching philosophy archetypes: attribute emphases for coherence.
@@ -1951,7 +1845,7 @@ class DatabaseGenerator:
 
             kwargs = dict(
                 first_name=random.choice(first_names),
-                last_name=random.choice(last_names),
+                last_name=name_safety.pick_surname(last_names),
                 role=role,
                 age=age,
                 experience=exp,
@@ -2090,7 +1984,7 @@ class DatabaseGenerator:
             age = random.randint(32, 62)
             staff_member = Staff(
                 first_name=random.choice(first_names),
-                last_name=random.choice(last_names),
+                last_name=name_safety.pick_surname(last_names),
                 role=random.choice(roles),
                 age=age,
                 nationality=random.choice(nationalities),
@@ -2133,21 +2027,21 @@ class DatabaseGenerator:
             
             team_names = []
             for i in range(league_info["teams"]):
-                if i < len(cities):
-                    city = cities[i].split(",")[0]  # Remove province/state
-                else:
-                    city = f"City {i+1}"
+                # Around the cities again when the league has more clubs;
+                # no two clubs in the world share a name.
+                city = cities[i % len(cities)].split(",")[0]
+                free = [suffix for suffix in team_suffixes
+                        if f"{city} {suffix}" not in self._club_names]
+                suffix = random.choice(free or [
+                    f"{s} {len(self._club_names)}" for s in team_suffixes])
                     
-                team_name = f"{city} {random.choice(team_suffixes)}"
+                team_name = f"{city} {suffix}"
+                self._club_names.add(team_name)
                 team_names.append(team_name)
         
         # Create Team objects
         for team_name in team_names:
-            # Extract city from team name
-            if " " in team_name:
-                city = team_name.split()[0]
-            else:
-                city = team_name
+            city = club_city(team_name)
             
             # Get division and conference for NHL teams
             if league_name == "National Hockey League" and team_name in NHL_TEAM_INFO:
@@ -2467,7 +2361,7 @@ class DatabaseGenerator:
                 # path's gate so fantasy draft mode doesn't bypass it.
                 # Young players (22 and under) are exempt -- they can be
                 # high-potential prospects. Final normalization caps the
-                # league at the top 8.
+                # league's 95+ players at two.
                 # R3 (2026-10-13): FAIL LOUD (was try/except: pass) -- a
                 # silent skip poisons the pool headless with no trace.
                 try:
@@ -2516,7 +2410,7 @@ class DatabaseGenerator:
         (create_prospect: grade-coherent current ability, elite
         prospects exist), so the future classes on the board match the
         classes generate_draft_class deals in later years."""
-        from draft_generator import create_prospect
+        from draft_generator import create_prospect, is_draft_eligible
         prospects = []
 
         for _ in range(count):
@@ -2531,9 +2425,21 @@ class DatabaseGenerator:
             # eligibility year dealt 16-year-olds born three years
             # late (13 on day one, ineligible until 2031). Anchor at
             # day one (fall 2026), then stamp the eligibility year.
+            season = self.season_year
             player = create_prospect(age=age, position=position,
-                                     draft_year=2026)
-            player.draft_year = 2027 + max(0, 18 - age)
+                                     draft_year=season)
+            for year in range(season + 1, season + 4):
+                if is_draft_eligible(player.birth_date, player.nationality,
+                                     year):
+                    player.draft_year = year
+                    break
+            else:
+                # A North American of 20 has been through his last draft:
+                # one a year younger still has it ahead of him.
+                age = 19
+                player = create_prospect(age=age, position=position,
+                                         draft_year=season)
+                player.draft_year = season + 1
             if age >= 18:
                 player.contract = self._generate_contract(player, age)
             prospects.append(player)
@@ -2641,12 +2547,17 @@ class DatabaseGenerator:
             player.secondary_positions = [PlayerPosition.LEFT_DEFENSE]
         
         # Birth date and draft information
-        birth_year = 2026 - age  # day one is fall 2026 (2026-27)
-        player.birth_date = f"{birth_year}-{random.randint(1, 12):02d}-{random.randint(1, 28):02d}"
-        
+        # `age` on September 15 of the season the career opens in, the day
+        # the draft and entry-level rules ask about.
+        first_day = datetime.date(self.season_year - age - 1, 9, 16)
+        born = first_day + datetime.timedelta(days=random.randint(0, 364))
+        player.birth_date = born.isoformat()
+        birth_year = self.season_year - age
+        turned_18 = self.season_year - (age - 18)   # his first draft
+
         if age >= 19:  # Eligible for draft
-            draft_age = random.randint(18, 20)
-            player.draft_year = birth_year + draft_age
+            player.draft_year = min(self.season_year,
+                                    turned_18 + random.randint(0, 2))
             if age <= 25:  # Recent draft picks
                 player.draft_position = f"Round {random.randint(1, 7)}, Pick {random.randint(1, 31)}"
             else:  # Older players might be undrafted or late picks
@@ -2655,12 +2566,12 @@ class DatabaseGenerator:
                 else:
                     player.draft_position = f"Round {random.randint(3, 7)}, Pick {random.randint(1, 31)}"
         else:
-            player.draft_year = birth_year + 18
+            player.draft_year = turned_18
             player.draft_position = "Not yet eligible"
         
         # Career information
         if age >= 20:
-            player.pro_debut = f"{random.randint(birth_year + 18, birth_year + 22)}-10-{random.randint(1, 31):02d}"
+            player.pro_debut = f"{min(self.season_year - 1, random.randint(birth_year + 18, birth_year + 22))}-10-{random.randint(1, 31):02d}"
             player.teams_count = min(random.randint(1, max(1, age - 17)), 6)
             
             tenure_options = ["This season", "2 years", "3 years", "4+ years"]
@@ -3200,7 +3111,7 @@ def backfill_team_staff(league):
             age = random.randint(35, 65)
             member = Staff(
                 first_name=random.choice(first_names),
-                last_name=random.choice(last_names),
+                last_name=name_safety.pick_surname(last_names),
                 role=role,
                 age=age,
                 experience=random.randint(
@@ -3265,13 +3176,16 @@ def backfill_team_staff(league):
                 for s in _gms:
                     if s is not _keep:
                         s.role = StaffRole.ASSISTANT_GENERAL_MANAGER
+            # Counted per level, the way verify_all_teams_staffed does: the
+            # farm's assistants don't fill a hole on the NHL bench.
             have = {}
             have_ahl = {}
             for s in staff:
                 r = getattr(s, "role", None)
-                have[r] = have.get(r, 0) + 1
-                if str(getattr(s, "assignment", "") or "").lower() == "ahl":
-                    have_ahl[r] = have_ahl.get(r, 0) + 1
+                farm = str(getattr(s, "assignment", "") or ""
+                           ).lower() == "ahl"
+                count_in = have_ahl if farm else have
+                count_in[r] = count_in.get(r, 0) + 1
             # NHL template backfill (skip for non-NHL teams; they get
             # their own smaller complement at generation time).
             if is_nhl:
@@ -3334,7 +3248,7 @@ def backfill_team_staff(league):
                         age = random.randint(30, 70)
                         pool.append(Staff(
                             first_name=random.choice(first_names),
-                            last_name=random.choice(last_names),
+                            last_name=name_safety.pick_surname(last_names),
                             role=role,
                             age=age,
                             experience=random.randint(

@@ -236,13 +236,19 @@ def test_hot_farmhand_is_called_first(gm):
         p.ahl_callup_buzz, p.ahl_stats = False, PlayerStats()
         p.morale = p.confidence = 70
     # Ranked in an ordinary week, so being ahead has to come from the heat.
+    # (Twice: the first look fills in how each man gets on with the coach.)
+    rl.recall_candidates(team, 1, 0)
     cands = [p for p in rl.recall_candidates(team, 1, 0)
              if p.primary_position != PlayerPosition.GOALIE]
     top = rl._overall(cands[0])
     near = next(p for p in cands[1:] if top - 3 <= rl._overall(p) <= top)
-    near.ahl_callup_buzz, near.morale = True, 100
+    # Only his farm form changes: his mood also moves how he gets on with
+    # the coach, which can pull the other way.
+    near.ahl_callup_buzz = True
     hot = rl.recall_candidates(team, 1, 0).index(near)
-    near.ahl_callup_buzz, near.morale = False, 20
+    near.ahl_callup_buzz = False
+    near.ahl_stats = PlayerStats()
+    near.ahl_stats.games_played = 40
     cold = rl.recall_candidates(team, 1, 0).index(near)
     assert hot < cold
 

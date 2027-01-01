@@ -95,8 +95,8 @@ def test_result_waits_for_the_gui_thread(app, gm, monkeypatch):
 
     # A player's line from the shown events ends where the sim's does.
     ledger = W.WatchLedger(W._watch["home_name"], W._watch["away_name"])
-    for ev in W._watch["events"]:
-        ledger.account(ev)
+    while not W._watch["queue"].empty():
+        ledger.account(W._watch["queue"].get())
     for p in home.roster:
         st = sim.game_stats.get(p.id)
         if st:
@@ -118,3 +118,96 @@ def test_client_cannot_watch(gm, monkeypatch):
     W.set_target_entry({"date": gm.current_date})
     assert W._ensure_live_sim(gm) is None
     assert "host" in W._watch["error"]
+
+
+# --- the watch engine -----------------------------------------------------
+
+def _sim(gm, **kw):
+    from spatial_hockey_engine import SpatialHockeySim
+    home, away = [t for t in gm.league.teams if t is not gm.user_team][2:4]
+    return SpatialHockeySim(home, away, seed=5, preseason=True, **kw)
+
+
+def _pen(sim, side):
+    return {"side": side, "until": sim.t + 120, "manpower": True,
+            "agent": sim.on_ice(side)[0]}
+
+
+def test_overtime_penalties_add_a_man(gm):
+    sim = _sim(gm)
+    sim.period = 4
+    assert sim._target_skaters("home") == 3
+    sim.penalties = [_pen(sim, "away")]
+    assert (sim._target_skaters("home"), sim._target_skaters("away")) == (4, 3)
+    sim.penalties.append(_pen(sim, "away"))
+    assert (sim._target_skaters("home"), sim._target_skaters("away")) == (5, 3)
+    assert sim._manpower("home") == 2
+    sim.penalties = [_pen(sim, "home"), _pen(sim, "away")]
+    assert sim._target_skaters("home") == 3
+    assert sim._manpower("home") == 0       # not last look's answer
+
+
+def test_clock_stands_still_at_a_whistle(gm):
+    sim = _sim(gm)
+    sim.penalties = [_pen(sim, "away")]
+    sim._faceoff((0.0, 0.0))
+    clock, left = sim.clock, sim.penalties[0]["until"] - sim.t
+    for _ in range(5):
+        sim.step(0.1)
+    assert sim.clock == clock
+    assert sim.penalties[0]["until"] - sim.t == pytest.approx(left)
+
+
+def test_nobody_is_dressed_twice(gm):
+    from game_classes import PlayerPosition as P
+    club = [t for t in gm.league.teams if t is not gm.user_team][2]
+    wings = [p for p in club.roster if p.primary_position == P.LEFT_WING]
+    for p in wings[2:]:
+        p.is_injured = True
+    try:
+        sim = _sim(gm)
+        home = [a.pid for a in sim.agents if a.side == "home"]
+        assert len(home) == len(set(home))
+    finally:
+        for p in wings[2:]:
+            p.is_injured = False
+
+
+# --- the board and the press ----------------------------------------------
+
+def test_season_review_is_not_swallowed_by_the_monthly_cap():
+    import manager_career as mc
+    board = mc.BoardSystem()
+    board.expectation, board.confidence, board.season_number = "playoffs", 80, 4
+    board.patience_factor = 1.0
+    board._month_key, board._month_delta = "2027-06", -12
+    board.season_review(False, 0, False, "2027-06-20")
+    assert board.confidence < 75
+
+
+def test_profile_counts_seasons_and_cups():
+    import manager_career as mc
+    prof = mc.ManagerProfile()
+    prof.record_season(False, 0, False)
+    prof.record_season(True, 4, True)
+    assert (prof.seasons_managed, prof.playoff_appearances,
+            prof.titles_won) == (2, 1, 1)
+    assert prof.reputation == 30 + 32 + 15
+
+
+def test_postmatch_presser_is_short_and_counts_the_skid(gm):
+    import manager_career as mc
+    opp = gm.league.teams[0]
+    asked = set()
+    for _ in range(60):
+        qs = mc.build_postmatch_presser(
+            gm.user_team, opp, False, False, "1-4", "X",
+            {"losing_streak": 4, "home": True})
+        assert 1 <= len(qs) <= 6
+        asked |= {q["question"] for q in qs}
+    assert any("4 straight defeats" in q for q in asked)
+    for _ in range(60):
+        qs = mc.build_postmatch_presser(
+            gm.user_team, opp, False, False, "1-4", "X", {"home": False})
+        assert not any("straight defeats" in q["question"]
+                       or "your own fans" in q["question"] for q in qs)

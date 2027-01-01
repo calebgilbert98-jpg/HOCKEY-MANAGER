@@ -52,6 +52,10 @@ BLOCKED_SURNAMES = frozenset(_fold(n) for n in [
     "Forsberg", "Jagr", "Selanne", "Bure", "Fedorov", "Modano", "Hull",
     "Lindros", "Trottier", "Bossy", "Lafleur", "Beliveau", "Plante",
     "Sawchuk", "Chelios", "Lidstrom", "Pronger", "Niedermayer", "Stevens",
+    # Real head coaches with a name of their own
+    "Boudreau", "Bowness", "Brind'Amour", "Carlyle", "Hakstol", "Hitchcock",
+    "Laviolette", "McLellan", "Quenneville", "Sutter", "Therrien",
+    "Tippett", "Tortorella", "Trotz", "Vigneault", "Babcock",
 ])
 
 
