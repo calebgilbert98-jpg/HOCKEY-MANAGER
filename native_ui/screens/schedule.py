@@ -527,7 +527,9 @@ def _run_missed_sim(gm, gdate, home_team, away_team, preseason=False):
     # here. Watched games route to SpatialHockeySim via watch.py
     # (lane I entry-point audit).
     from simulation import GameSim
-    sim = GameSim(home_team, away_team, preseason=bool(preseason))
+    sim = GameSim(home_team, away_team, preseason=bool(preseason),
+                  rivalries=getattr(getattr(gm, "league", None),
+                                    "rivalries", None))
     winner, loser, scores, events, notable = sim.run()
     home_score = int(scores[0] or 0)
     away_score = int(scores[1] or 0)

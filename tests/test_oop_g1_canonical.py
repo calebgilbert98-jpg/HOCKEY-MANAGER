@@ -197,8 +197,12 @@ def test_bulk_no_lineup_legacy_best_dress():
     assert side.goalie_conversion_mult == 1.0
 
 
-def _paired(home_lineup_fn, n=140, seed0=7000):
-    """Same seeds/expectations; only home designation changes."""
+def _paired(home_lineup_fn, n=600, seed0=7000):
+    """Same seeds/expectations; only home designation changes.
+
+    600 games (was 140): at 140 the gap between two arms wanders by
+    +/-0.3 goals, more than the 0.25 being tested. At 1,500 games the
+    gap is 0.39, with and without composites in the engine."""
     goals_for, goals_against = [], []
     for i in range(n):
         home, away = _team("Home"), _team("Away", 100)

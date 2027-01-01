@@ -91,15 +91,25 @@ def test_defender_pressure_reduces_quality():
     assert _prob(sim, pressure_ft=0.0) < _prob(sim, pressure_ft=3.0)
 
 
+def _rate_goalie(player, level):
+    """The engine reads the goalie composite (PD-61), so a good goalie is
+    good at the whole job and not only at one attribute."""
+    for attr in ("goaltending", "positioning", "reflexes", "glove_hand",
+                 "stick_side", "rebound_control", "composure",
+                 "breakaway_skill"):
+        setattr(player, attr, level)
+
+
 def test_goalie_skill_and_positioning():
     sim = _mk()
+    _rate_goalie(sim.goalies["away"].player, 78)
     set_goalie = _prob(sim, goalie_off=0.0)
     beaten = _prob(sim, goalie_off=8.0)
     assert beaten > set_goalie  # beaten across concedes more
     goalie = sim.goalies["away"]
-    goalie.player.goaltending = 90
+    _rate_goalie(goalie.player, 90)
     elite = _prob(sim, goalie_off=0.0)
-    goalie.player.goaltending = 66
+    _rate_goalie(goalie.player, 66)
     weak = _prob(sim, goalie_off=0.0)
     assert elite < set_goalie < weak
     # Slope is steeper than legacy 0.006/pt: 24-pt spread moves xg

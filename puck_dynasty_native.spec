@@ -129,6 +129,7 @@ _ENGINE_ALLOWLIST = [
     "coach_season_meeting",
     "commentary_micro_events",
     "commissioner_era",
+    "composite_events",
     "condition_system",
     "condition_ui",
     "controversy_system",

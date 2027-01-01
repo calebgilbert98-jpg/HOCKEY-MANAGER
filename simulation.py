@@ -1054,6 +1054,8 @@ class GameSim:
         # Pass6 touch ledger: [(team_name, player)] last 8 touches of
         # the current uninterrupted possession (emergent assists).
         self._touch_ledger = []
+        if rivalries is None:
+            rivalries = getattr(league, "rivalries", None)
         self.rivalries = rivalries if rivalries is not None else []
         # Installed NHL systems: every team skates an identity.
         try:
@@ -4379,15 +4381,72 @@ class GameSim:
 
         return "ZONE_ENTRY"
 
-    def _off_the_rush(self):
-        """A shot within RUSH_SECONDS of carrying the zone."""
-        period, clock, name = getattr(self, "_entry_mark", (0, 0, ""))
-        return (period == self.period
-                and clock - self.clock <= self.RUSH_SECONDS
-                and self.possession_team is not None
-                and name == self.possession_team.team_name)
+    #: A shot this soon after carrying the zone is a rush chance.
+    RUSH_SECONDS = 12
+    #: Share of rush looks where the shooter gets in behind everyone.
+    #: Better skaters against slower defenders get there more often.
+    BREAKAWAY_SHARE = 0.10
 
-    RUSH_SECONDS = 8
+    def _off_the_rush(self):
+        return self._moments_ago("_entry_mark", self.possession_team,
+                                 self.RUSH_SECONDS)
+
+    def _moments_ago(self, mark, team, seconds):
+        """Did ``team`` leave this mark within the last few seconds?"""
+        period, clock, name = getattr(self, mark, (0, 0, None))
+        return (team is not None and name == team.team_name
+                and period == self.period
+                and 0 <= clock - self.clock <= seconds)
+
+    #: Share of penalty-kill clears that turn into a rush the other way.
+    SHORTHANDED_BREAK_SHARE = 0.20
+
+    def _maybe_shorthanded_break(self, killers, power_play):
+        """The killers jump the puck and go."""
+        men = [p for p in self._get_on_ice(killers)
+               if p.primary_position not in (
+                   PlayerPosition.GOALIE, *DEFENSEMEN_POSITIONS)]
+        last = [p for p in self._get_on_ice(power_play)
+                if p.primary_position != PlayerPosition.GOALIE]
+        if not men or not last or self.possession_team is not killers:
+            return
+        runner = max(men, key=lambda p: p.speed + p.anticipation)
+        edge = _ce.entry_factor(self, runner, last[-1], killers, power_play)
+        if random.random() >= self.SHORTHANDED_BREAK_SHARE * edge ** 3:
+            return
+        self._successful_zone_entry(runner, killers,
+                                    ZoneEntryType.CONTROLLED_CARRY)
+        self.puck_pos = [168.0 if killers is self.home_team else 32.0, 42.5]
+        self.player_positions[runner.id] = list(self.puck_pos)
+        self._resolve_scoring_chance(runner, killers, power_play)
+
+    def _in_alone(self, shooter, team):
+        """Did the rush spring him behind the defence?"""
+        if team is None or not self._off_the_rush():
+            return False
+        other = self.away_team if team is self.home_team else self.home_team
+        back = [p for p in self._get_on_ice(other)
+                if p.primary_position != PlayerPosition.GOALIE]
+        if not back:
+            return False
+        last = min(back, key=lambda p: self._ppos_dist(
+            self._ppos_get(shooter), self._ppos_get(p)))
+        edge = _ce.entry_factor(self, shooter, last, team, other)
+        # The battle's own rails are tight; a step on the last man is
+        # where a speed gap shows most.
+        return random.random() < self.BREAKAWAY_SHARE * edge ** 6
+
+    def _composite_strength(self, team, other):
+        if self._is_team_on_power_play(team):
+            men_down = (len(self._manpower_penalties(other))
+                        - len(self._manpower_penalties(team)))
+            return "pp2" if men_down >= 2 else "pp"
+        return "sh" if self._is_team_on_power_play(other) else "ev"
+
+    def _last_passer(self, shooter, team):
+        """The team-mate who moved it to the shooter this possession."""
+        return next((p for name, p in reversed(self._touch_ledger)
+                     if name == team.team_name and p is not shooter), None)
 
     def _turnover_possession(self, new_team):
         """Handle a change of possession."""
@@ -4992,6 +5051,8 @@ class GameSim:
         else:
             # Failed breakout
             self._log_event(f"Breakout attempt by {best_defender.full_name} is pressured", "FAILED_BREAKOUT")
+            self._strike_mark = (self.period, self.clock,
+                                 defending_team.team_name)
             return self._turnover_possession(defending_team)
 
     def _attempt_pass_entry(self, puck_carrier, attacking_team, defending_team):
@@ -6666,9 +6727,9 @@ class GameSim:
 
             def _composite(blocker):
                 try:
-                    from attribute_composites import apply_amplifier as _ac
-                    return _ac(1.0, blocker, "defensive_play", sim=self,
-                               team=defending_team.team_name)
+                    return _ce.block_factor(self, blocker, shooter,
+                                            defending_team,
+                                            self.possession_team)
                 except Exception:
                     return 1.0
 
@@ -6748,6 +6809,8 @@ class GameSim:
                     pass
                 if random.random() < _prob:
                     return ShotType.ONE_TIMER
+        if not _on_pp and self._in_alone(shooter, attacking_team):
+            return ShotType.BREAKAWAY
         # Base probabilities
         type_weights = {
             ShotType.WRIST_SHOT: 0.4,
@@ -7163,6 +7226,8 @@ class GameSim:
             recent = getattr(self, "_recent_shooters", None) \
                 if tendency_key == "shoot" else ()
             weights = []
+            _pp_unit = (tendency_key == "shoot" and self.possession_team
+                        and self._is_team_on_power_play(self.possession_team))
             for p in pool:
                 # ONE decision (divergence #14): the shared shooter-choice
                 # weight -- archetype shoot tendency x shot_frequency_mult,
@@ -7178,6 +7243,9 @@ class GameSim:
                 if tendency_key == "shoot":
                     if recent and getattr(p, "id", None) in recent:
                         w *= 0.35  # you just shot; the puck moves on
+                    if _pp_unit:
+                        w *= _ce.look_share(self, pool, p,
+                                            self.possession_team)
                 weights.append(w)
             pick = random.choices(pool, weights=weights, k=1)[0]
             if tendency_key == "shoot" and recent is not None:
@@ -7897,7 +7965,7 @@ class GameSim:
             _shot_xy, self._ppos_get(d)))
         _kind = {ShotType.BREAKAWAY: "breakaway",
                  ShotType.TIP_IN: "netfront", ShotType.DEFLECTION: "netfront",
-                 ShotType.REBOUND: "netfront",
+                 ShotType.REBOUND: "rebound",
                  ShotType.ONE_TIMER: "one_timer"}.get(
                      shot_type, "point" if location == ShotLocation.POINT
                      else "rush" if self._off_the_rush() else "shot")
@@ -7906,13 +7974,17 @@ class GameSim:
         _cf, _scenario = _ce.shot_factor(
             self, shooter, None if empty_net else goalie, _skaters_d,
             attacking_team, defending_team, kind=_kind,
-            pp=self._is_team_on_power_play(attacking_team),
+            strength=self._composite_strength(
+                attacking_team, defending_team),
+            passer=self._last_passer(shooter, attacking_team),
+            strike=self._moments_ago("_strike_mark", attacking_team, 5),
+            set_play=self._moments_ago("_draw_mark", attacking_team, 6),
             empty_net=empty_net,
             three_on_three=self.period == 4 and not self.is_playoff,
             attackers=_skaters_a, location=str(
                 getattr(location, "value", location)))
-        self.scenario_counts[_scenario or "finishing_vs_save"] = \
-            self.scenario_counts.get(_scenario or "finishing_vs_save", 0) + 1
+        self.scenario_counts[_scenario] = \
+            self.scenario_counts.get(_scenario, 0) + 1
         adjusted_save_prob = 1.0 - min(0.98, max(
             0.0, (1.0 - adjusted_save_prob) * _cf))
 
@@ -8182,7 +8254,9 @@ class GameSim:
             (best_defender.anticipation
              + best_defender.defensive_awareness)
             * self._energy_mult(best_defender), 10, 0.14,
-            intercept=-0.7) if best_defender else 99)
+            intercept=-0.7, bonus=-_ce.margin(_ce.rebound_control_factor(
+                self, goalie, best_attacker, defending_team,
+                attacking_team), 10)) if best_defender else 99)
         if _reb_margin > 0:
             # Attacker gets rebound - quick shot attempt
 
@@ -8502,6 +8576,8 @@ class GameSim:
 
         # Set zone based on faceoff location and update zone starts
         self._update_zone_starts(winner, self.faceoff_zone)
+        if self.faceoff_zone == FaceoffZone.OFFENSIVE_ZONE:
+            self._draw_mark = (self.period, self.clock, winner.team_name)
 
         # NHL faceoff dot for this stoppage (center ice after goals, the
         # offending team's end zone after icing/penalties, neutral-zone dots
@@ -10393,7 +10469,8 @@ class GameSim:
         # Playmaking creates the look; late, the push meets the shell.
         shot_chance *= _ce.volume_factor(
             self, attacking_skaters, defending_skaters, attacking_team,
-            defending_team)
+            defending_team, strength=self._composite_strength(
+                attacking_team, defending_team))
 
         # Track formation usage
         if formation:
@@ -10718,7 +10795,11 @@ class GameSim:
                     pass
             self._resolve_scoring_chance(shooter, attacking_team, defending_team)
         elif event_roll < shot_chance + turnover_chance:
-            return self._attempt_zone_clear(defending_team, attacking_team)
+            out = self._attempt_zone_clear(defending_team, attacking_team)
+            if out == "ZONE_CLEAR" and self._is_team_on_penalty_kill(
+                    defending_team):
+                self._maybe_shorthanded_break(defending_team, attacking_team)
+            return out
         elif event_roll < shot_chance + turnover_chance + cycle_chance:
             _cr = self._resolve_offensive_cycle(attacking_team, defending_team)
             if _cr == "CYCLE":
@@ -10943,8 +11024,8 @@ class GameSim:
         home = shooter.team_name == self.home_team.team_name
         off_team = self.home_team if home else self.away_team
         def_team = self.away_team if home else self.home_team
-        is_goal = _shared_so(shooter, goalie, edge=_ce.battle(
-            "breakaway", [shooter], [goalie], self, off_team, def_team) - 1.0)
+        is_goal = _shared_so(shooter, goalie, edge=_ce.shootout_factor(
+            self, shooter, goalie, off_team, def_team) - 1.0)
         try:
             _gs_so = self.game_stats[shooter.id]
             _gs_so['shootout_attempts'] = \
@@ -12306,7 +12387,9 @@ class GameSim:
         # Physical intensity affects hit frequency
         success_chance *= self.physical_intensity
         success_chance *= _ce.hit_factor(
-            self, hitting_player, self._get_player_team(hitting_player))
+            self, hitting_player, target_player,
+            self._get_player_team(hitting_player),
+            self._get_player_team(target_player))
         
         hit_successful = random.random() < success_chance
         

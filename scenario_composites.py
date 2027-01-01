@@ -44,39 +44,41 @@ try:
         raw_composite as _raw,
         circumstance_shift as _shift,
         BASELINE as _BASELINE,
+        PAR as _PAR,
     )
 except Exception:  # pragma: no cover - defensive for headless import order
     _KEYS = ()
     _raw = None
     _shift = None
     _BASELINE = 70.0
+    _PAR = {}
 
 _SPREAD = 20.0  # logistic spread, matches attribute_composites
 
 # ---------------------------------------------------------------------------
-# 18-scenario catalog (ships as specced in the design doc; reweight only if
-# QA demands it). Weights sum to 1.0 per side. Rails straddle 1.0; scoring-
+# The scenario catalog: every moment a game turns on. composite_events.py
+# decides which one is live; every engine reaches all of them. Weights sum to 1.0 per side. Rails straddle 1.0; scoring-
 # adjacent scenarios carry tighter rails.
 # ---------------------------------------------------------------------------
 SCENARIOS = {
     # -- even strength -----------------------------------------------------
     "rush_chance": {
-        "offense": {"skating": 0.35, "chance_creation": 0.35, "finishing": 0.30},
-        "defense": {"defensive_play": 0.55, "goalie_save": 0.45},
+        "offense": {"skating": 0.35, "chance_creation": 0.30, "finishing": 0.35},
+        "defense": {"defensive_play": 0.35, "skating": 0.20, "goalie_save": 0.45},
         "rails": (0.95, 1.05),
-        "event": "rush chance generation",
+        "event": "rush chance conversion",
         "context": ("EV",),
         "story": "speed through the neutral zone turns into a clean look",
-        "tags": ("rush", "even-strength"),
+        "tags": ("rush", "even-strength",),
     },
     "odd_man_rush": {
-        "offense": {"skating": 0.30, "chance_creation": 0.30, "finishing": 0.40},
-        "defense": {"defensive_play": 0.40, "goalie_save": 0.60},
+        "offense": {"skating": 0.25, "chance_creation": 0.35, "finishing": 0.40},
+        "defense": {"defensive_play": 0.25, "skating": 0.15, "goalie_save": 0.60},
         "rails": (0.94, 1.06),
-        "event": "2-on-1 / 3-on-2 conversion",
-        "context": ("EV",),
-        "story": "numbers the other way — the goalie is on an island",
-        "tags": ("odd-man", "even-strength"),
+        "event": "odd-man rush conversion",
+        "context": ("EV", "PK",),
+        "story": "numbers on the rush, and the last man back has to choose",
+        "tags": ("rush", "odd-man",),
     },
     "breakaway": {
         "offense": {"skating": 0.35, "finishing": 0.45, "chance_creation": 0.20},
@@ -225,6 +227,124 @@ SCENARIOS = {
         "story": "he draws the defender into the foul — arms go up",
         "tags": ("penalty", "drawn"),
     },
+    # -- added 2026-12-31 (PD-61): the moments the first set left out --------
+    "settled_look": {
+        "offense": {"finishing": 0.70, "chance_creation": 0.30},
+        "defense": {"defensive_play": 0.40, "goalie_save": 0.60},
+        "rails": (0.94, 1.06),
+        "event": "shot against a set defence",
+        "context": ("EV",),
+        "story": "he finds a sliver of daylight against a set defence",
+        "tags": ("zone-time",),
+    },
+    "rebound_chance": {
+        "offense": {"puck_retrieval": 0.40, "finishing": 0.40, "physicality": 0.20},
+        "defense": {"goalie_save": 0.50, "defensive_play": 0.30, "physicality": 0.20},
+        "rails": (0.94, 1.06),
+        "event": "second-chance shot",
+        "context": ("EV", "PP",),
+        "story": "the rebound is loose and he gets there first",
+        "tags": ("rebound", "netfront",),
+    },
+    "cross_ice_feed": {
+        "offense": {"chance_creation": 0.55, "finishing": 0.45},
+        "defense": {"defensive_play": 0.45, "goalie_save": 0.55},
+        "rails": (0.94, 1.06),
+        "event": "cross-ice pass finished",
+        "context": ("EV",),
+        "story": "the pass goes through the seam and the goalie is a step late",
+        "tags": ("one-timer", "seam",),
+    },
+    "turnover_strike": {
+        "offense": {"puck_retrieval": 0.25, "finishing": 0.45, "chance_creation": 0.30},
+        "defense": {"goalie_save": 0.60, "defensive_play": 0.40},
+        "rails": (0.94, 1.06),
+        "event": "shot off a forced turnover",
+        "context": ("EV", "PK",),
+        "story": "they strip the puck and strike before anyone can set up",
+        "tags": ("turnover", "forecheck",),
+    },
+    "set_play_shot": {
+        "offense": {"faceoff": 0.25, "finishing": 0.45, "chance_creation": 0.30},
+        "defense": {"faceoff": 0.15, "defensive_play": 0.35, "goalie_save": 0.50},
+        "rails": (0.95, 1.05),
+        "event": "shot straight off a won draw",
+        "context": ("EV", "PP",),
+        "story": "won clean, back to the shooter, and it is on net",
+        "tags": ("faceoff", "set-play",),
+    },
+    "open_ice_hit": {
+        "offense": {"physicality": 0.70, "skating": 0.30},
+        "defense": {"physicality": 0.45, "skating": 0.55},
+        "rails": (0.93, 1.07),
+        "event": "body check landed",
+        "context": ("EV", "PK", "PP",),
+        "story": "he lines him up and finishes the check",
+        "tags": ("hit", "physical",),
+    },
+    "settle_the_score": {
+        "offense": {"physicality": 0.80, "puck_retrieval": 0.20},
+        "defense": {"physicality": 0.60, "discipline": 0.40},
+        "rails": (0.9, 1.1),
+        "event": "payback hit between two men with history",
+        "context": ("feud",),
+        "story": "these two have not forgotten, and everybody in the building knows it",
+        "tags": ("feud", "hit",),
+    },
+    "shot_block": {
+        "offense": {"defensive_play": 0.75, "physicality": 0.25},
+        "defense": {"finishing": 0.55, "chance_creation": 0.45},
+        "rails": (0.93, 1.07),
+        "event": "shot blocked",
+        "context": ("EV", "PK",),
+        "story": "he gets down in the lane and eats it",
+        "tags": ("block", "defense",),
+    },
+    "rebound_control": {
+        "offense": {"goalie_save": 0.75, "defensive_play": 0.25},
+        "defense": {"physicality": 0.50, "puck_retrieval": 0.50},
+        "rails": (0.93, 1.07),
+        "event": "goalie smothers the puck in a crowd",
+        "context": ("EV", "PP",),
+        "story": "the goalie swallows it with bodies all around him",
+        "tags": ("goalie", "rebound",),
+    },
+    "breakout_pressure": {
+        "offense": {"chance_creation": 0.45, "defensive_play": 0.30, "skating": 0.25},
+        "defense": {"skating": 0.35, "physicality": 0.30, "puck_retrieval": 0.35},
+        "rails": (0.93, 1.07),
+        "event": "clean exit against the forecheck",
+        "context": ("EV",),
+        "story": "the forecheck is on top of them and the first pass has to be right",
+        "tags": ("breakout", "forecheck",),
+    },
+    "shorthanded_break": {
+        "offense": {"skating": 0.45, "finishing": 0.40, "puck_retrieval": 0.15},
+        "defense": {"skating": 0.30, "goalie_save": 0.70},
+        "rails": (0.94, 1.06),
+        "event": "shorthanded chance conversion",
+        "context": ("PK",),
+        "story": "the killers jump the pass and they are off the other way",
+        "tags": ("penalty-kill", "rush",),
+    },
+    "five_on_three": {
+        "offense": {"chance_creation": 0.55, "finishing": 0.45},
+        "defense": {"goalie_save": 0.65, "defensive_play": 0.35},
+        "rails": (0.95, 1.05),
+        "event": "two-man advantage conversion",
+        "context": ("PP",),
+        "story": "five on three, and the puck is moving faster than the box",
+        "tags": ("power-play", "two-man",),
+    },
+    "shootout_duel": {
+        "offense": {"finishing": 0.50, "chance_creation": 0.35, "skating": 0.15},
+        "defense": {"goalie_save": 1.00},
+        "rails": (0.92, 1.08),
+        "event": "shootout or penalty-shot attempt",
+        "context": ("SO",),
+        "story": "one shooter, one goalie, and the whole building standing",
+        "tags": ("shootout", "duel",),
+    },
 }
 
 # -- pipeline purity: enforced at import ------------------------------------
@@ -258,9 +378,14 @@ def _as_list(players):
     return [players]
 
 
-def scenario_rating(players, weights, sim=None, team=None, energy=None):
+def scenario_rating(players, weights, sim=None, team=None, energy=None,
+                    roles=None):
     """One side's scenario rating: each composite averaged over the men it
     fits, with circumstance shifts. Missing side -> BASELINE.
+
+    Ratings are read against league PAR, so an average side is always
+    BASELINE whichever composites the scenario leans on. ``roles`` names
+    the men who own one part of a play: {"chance_creation": [passer]}.
 
     goalie_save is read from the goalie and everything else from the
     skaters. Averaging every man over every weight rated defenders as
@@ -272,16 +397,57 @@ def scenario_rating(players, weights, sim=None, team=None, energy=None):
     skaters = [p for p in plist if not _is_goalie(p)]
     total = 0.0
     for key, weight in weights.items():
-        men = goalies if key == "goalie_save" else (skaters or goalies)
+        men = (roles or {}).get(key) or (
+            goalies if key == "goalie_save" else (skaters or goalies))
         if not men:
             total += weight * _BASELINE
             continue
         total += weight * sum(
-            float(_raw(p, key))
+            game_rating(p, key, sim) - _PAR.get(key, _BASELINE) + _BASELINE
             + max(-3.0, min(3.0, float(_shift(
                 p, key, sim=sim, team=team, energy=energy) or 0.0)))
             for p in men) / len(men)
     return total
+
+
+def game_rating(player, key, sim):
+    """A composite rating, worked out once per player per game."""
+    memo = getattr(sim, "_composite_raw", None)
+    if memo is None:
+        memo = {}
+        if sim is not None:
+            sim._composite_raw = memo
+    who = (player.id, key)
+    if who not in memo:
+        memo[who] = float(_raw(player, key))
+    return memo[who]
+
+
+#: What kind of save a scenario asks for (mesh_system weights the goalie's
+#: tools for each: reflexes on tips, angles from the point, nerve alone).
+GOALIE_SITUATION = {
+    "breakaway": "breakaway", "shootout_duel": "breakaway",
+    "shorthanded_break": "breakaway", "odd_man_rush": "breakaway",
+    "netfront_scramble": "tip", "rebound_chance": "tip",
+    "point_shot_traffic": "screened", "d_to_d_onetimer": "point",
+    "rebound_control": "point",
+}
+
+
+def _goalie_edge(goalie, scenario, sim):
+    """Points a goalie gains or loses because of the kind of shot."""
+    situation = GOALIE_SITUATION.get(scenario)
+    if situation is None or not _is_goalie(goalie):
+        return 0.0
+    memo = getattr(sim, "_composite_raw", None)
+    key = (goalie.id, situation)
+    if memo is None or key not in memo:
+        from mesh_system import situational_goalie_skill as skill
+        edge = skill(goalie, situation) - skill(goalie, "clean")
+        if memo is None:
+            return edge
+        memo[key] = edge
+    return memo[key]
 
 
 def _is_goalie(player):
@@ -312,7 +478,7 @@ def _decisiveness(edge):
 
 
 def apply_scenario(prob, offense, defense, scenario, sim=None, off_team=None,
-                   def_team=None, energy=None, detail=False):
+                   def_team=None, energy=None, detail=False, roles=None):
     """prob *= scenario amplifier. One scenario per event per side — do not
     stack multiple scenario amplifiers on the same probability.
 
@@ -325,9 +491,15 @@ def apply_scenario(prob, offense, defense, scenario, sim=None, off_team=None,
         return (prob, None) if detail else prob
     try:
         _off = scenario_rating(offense, _spec["offense"], sim=sim,
-                               team=off_team, energy=energy)
+                               team=off_team, energy=energy, roles=roles)
         _def = scenario_rating(defense, _spec["defense"], sim=sim,
                                team=def_team, energy=energy)
+        for _g in _as_list(defense):
+            _def += (_spec["defense"].get("goalie_save", 0.0)
+                     * _goalie_edge(_g, scenario, sim))
+        for _g in _as_list(offense):
+            _off += (_spec["offense"].get("goalie_save", 0.0)
+                     * _goalie_edge(_g, scenario, sim))
         _amp, _edge = battle_amplifier(_off, _def, _spec["rails"])
         _new = prob * _amp
         if not detail:

@@ -42,6 +42,8 @@ synced); closure == allowlist still exact, count updated only.
 Update 2026-12-31 (PD-46): 359. visual_identity_system left the
 bundle with its last import, a broken call in watch.py; allowlist
 synced, closure == allowlist still exact.
+Update 2026-12-31 (PD-61): 360. composite_events, where composites
+decide on-ice events for all three engines; allowlist synced.
 
 Packaging beta25/26 attempted local-only and halted on
 execution-risk (VERSION mismatch + tree mutating under concurrent
@@ -189,7 +191,7 @@ class TestBundleClosure(unittest.TestCase):
             closure, allow,
             f"missing={sorted(closure - allow)[:10]} "
             f"extra={sorted(allow - closure)[:10]}")
-        self.assertEqual(len(closure), 359)  # see header census
+        self.assertEqual(len(closure), 360)  # see header census
 
     def test_quarantined_stay_out_and_excluded(self):
         _mods, closure, importers = _census()

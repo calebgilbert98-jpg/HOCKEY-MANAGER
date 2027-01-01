@@ -35,7 +35,8 @@ code/assets.  Pure given (teams, expectations, rng): no season-stat
 writes here -- the caller applies the derived aggregates.
 """
 import composite_events as _ce
-from mesh_system import shooter_skill_composite
+from mesh_system import (consistency_conversion_mult,
+                         roll_consistency_factors, shooter_skill_composite)
 import logging
 import math
 import random
@@ -622,7 +623,7 @@ class _Side:
 def simulate_bulk_game(home_team, away_team, home_expectation,
                        away_expectation, rng=None, home_goalie=None,
                        away_goalie=None, ot_home_edge=0.0,
-                       pace_mult=1.0):
+                       pace_mult=1.0, rivalries=None, is_playoff=False):
     """Generate one bulk game as events; return derived aggregates.
 
     Returns dict: score, went_to_ot, shootout, events (chronological),
@@ -644,8 +645,11 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
     _env = max(0.55, min(1.7, rng.gauss(1.0, 0.16)))
     for _s in sides:
         _s.base_conversion *= _env
+    tonight = roll_consistency_factors(
+        [p for s in sides for p in s.skaters + [s.goalie] if p], rng)
+    marks = {}  # side that just won a draw, a turnover or a rebound
     scenario_counts = {}    # scenario -> shots it decided
-    _ctx = _ce.EventContext(home_team, away_team, rivalries)
+    _ctx = _ce.EventContext(home_team, away_team, rivalries, is_playoff)
 
     def _circumstance(t, ot=False):
         _ctx.home_score, _ctx.away_score = sides[0].goals, sides[1].goals
@@ -688,14 +692,16 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
                           if cs else None)
         if not all(takers):
             return
+        set_play = rng.random() < 0.33  # a third are in the attacking end
         wh = 0.5 + (_attr(takers[0], "faceoffs", 50)
                     * sides[0].factor(takers[0])
                     - _attr(takers[1], "faceoffs", 50)
                     * sides[1].factor(takers[1])) * 0.004
         wh += 0.5 * (_ce.faceoff_factor(
-            _circumstance(t), takers[0], takers[1], home_team, away_team)
-            - 1.0)
+            _circumstance(t), takers[0], takers[1], home_team, away_team,
+            set_play=set_play) - 1.0)
         win = 0 if rng.random() < max(0.32, min(0.68, wh)) else 1
+        marks["draw"] = win if set_play else None
         for i, s in enumerate(sides):
             key = "fo_wins" if i == win else "fo_losses"
             s.stats[takers[i].id][key] += 1
@@ -760,12 +766,12 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
                        "kind": "controlled" if _controlled else "dump"})
         # Hit / turnover / penalty hazards ride the episode.
         if d_unit and rng.random() < HIT_P_PER_EPISODE:
+            victim = rng.choice(a_unit)
             hitter = _pick(rng, d_unit, [
                 1.0 + _attr(p, "checking", 50)
                 * dfn.factor(p, "PK" if d_str == "sh" else "ES")
-                * _ce.hit_factor(ctx, p, d_team)
+                * _ce.hit_factor(ctx, p, victim, d_team, a_team)
                 / 60.0 for p in d_unit])
-            victim = rng.choice(a_unit)
             dfn.stats[hitter.id]["hits"] += 1
             dfn.team_stats["hits"] += 1
             events.append({"t": t, "type": "hit", "team": dfn.name,
@@ -780,8 +786,25 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
         _held = (_ce.cycle_factor(ctx, [carrier], [checker], a_team, d_team)
                  if checker else 1.0)
         if a_str == "sh" and checker:
-            _held = _ce.clear_factor(ctx, carrier, checker, a_team, d_team,
-                                     True)
+            _held = _ce.clear_factor(ctx, carrier, checker, a_team,
+                                     d_team, True)
+        elif checker and not _controlled:
+            # Dumped in: their goalie or the forecheck gets there first.
+            _held *= _ce.puck_battle_factor(ctx, carrier, checker, a_team,
+                                            d_team)
+            if dfn.goalie is not None:
+                _held /= _ce.goalie_puck_factor(ctx, dfn.goalie, carrier,
+                                                d_team, a_team)
+        # A side that just lost it in its own end is wide open.
+        strike = marks.get("strike") == atk_idx
+        marks["strike"] = None
+        rebound = marks.get("rebound") == atk_idx
+        marks["rebound"] = None
+        draw = marks.get("draw") == atk_idx
+        marks["draw"] = None
+        if d_unit and rng.random() < 0.10 / _ce.clear_factor(
+                ctx, rng.choice(d_unit), carrier, d_team, a_team, False):
+            marks["strike"] = atk_idx  # the forecheck forces one
         if rng.random() < 0.10 / _held:
             p = rng.choice(a_unit)
             atk.stats[p.id]["giveaways"] += 1
@@ -821,7 +844,7 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
         p_att = {"ev": ATTEMPT_P_EV, "pp": ATTEMPT_P_PP,
                  "sh": ATTEMPT_P_SH}[a_str] * atk.vol_scale
         p_att *= _entry * _ce.volume_factor(ctx, a_unit, d_unit, a_team,
-                                            d_team)
+                                            d_team, strength=a_str)
         if not ot:
             try:
                 from scoring_balance import score_state_volume_mult
@@ -854,7 +877,9 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
         # conversion and flattened touches too.)
         shooter = _pick(rng, a_unit,
                         [atk.gw[p.id] ** (0.62 if a_str == "pp" else 0.88)
-                         * atk.factor(p, _sit) for p in a_unit])
+                         * atk.factor(p, _sit)
+                         * (_ce.look_share(ctx, a_unit, p, a_team)
+                            if a_str == "pp" else 1.0) for p in a_unit])
         touches, cur = [], shooter
         chain_p = 0.90 + 0.08 * chem  # A/G 1.49 -> NHL ~1.68
         while len(touches) < 4 and rng.random() < chain_p:
@@ -889,6 +914,8 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
             from mesh_system import shot_fate as _sf
             res = _sf(shooter, defenders=d_unit, grade=grade,
                       location=location, distance=distance,
+                      situation={"composite": lambda b: _ce.block_factor(
+                          ctx, b, shooter, d_team, a_team)},
                       block_level=2.2, miss_level=0.82,
                       _rng=rng if hasattr(rng, "random") else None)
             fate = getattr(res, "fate", None) or str(res)
@@ -973,22 +1000,31 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
             p_goal = min(0.65, p_goal * 6.0)
         if ot:
             p_goal *= 1.25
-        _kind = ("point" if location == "point" else
+        _kind = ("rebound" if rebound and location != "point" else
+                 "point" if location == "point" else
                  "netfront" if location == "crease" else
                  "one_timer" if touches and grade == "A"
                  and rng.random() < 0.35 else
                  "rush" if _controlled and rng.random() < 0.30 else "shot")
-        if _kind == "rush" and rng.random() < 0.30:
-            _kind = "odd_man"
-        elif _kind == "rush" and rng.random() < 0.08:
-            _kind = "breakaway"
-        _cf, _scenario = _ce.shot_factor(
+        if _kind == "rush":
+            _r = rng.random()
+            _kind = ("odd_man" if _r < 0.30 else
+                     "breakaway" if _r < 0.40 else "rush")
+        elif _kind == "point" and touches and _pos(touches[0]) in _DEF \
+                and rng.random() < 0.35:
+            _kind = "one_timer"
+        _two_men = sum(p["side"] != atk_idx for p in penalties) - sum(
+            p["side"] == atk_idx for p in penalties) >= 2
+        _cf, _name = _ce.shot_factor(
             ctx, shooter, None if en_target else dfn.goalie,
-            [blocker or checker] if d_unit else [], a_team, d_team,
-            kind=_kind, pp=a_str == "pp", empty_net=en_target,
-            three_on_three=ot, attackers=a_unit, location=location)
-        p_goal *= _cf
-        _name = _scenario or "finishing_vs_save"
+            [p for p in (blocker or checker, *d_unit[:1]) if p], a_team,
+            d_team, kind=_kind,
+            strength="pp2" if a_str == "pp" and _two_men else a_str,
+            empty_net=en_target, three_on_three=ot, attackers=a_unit,
+            location=location, passer=touches[0] if touches else None,
+            strike=strike, set_play=draw)
+        p_goal *= _cf * consistency_conversion_mult(
+            tonight, shooter, None if en_target else dfn.goalie)
         scenario_counts[_name] = scenario_counts.get(_name, 0) + 1
         if rng.random() >= min(0.80, p_goal):
             if not en_target:
@@ -1001,8 +1037,12 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
                            "defending_team": dfn.name,
                            "location": location, "grade": grade,
                            "quality": _GRADE_QUALITY[grade]})
-            if rng.random() < 0.35:
+            if rng.random() < 0.35 * _ce.rebound_control_factor(
+                    ctx, None if en_target else dfn.goalie,
+                    rng.choice(a_unit), d_team, a_team):
                 faceoff(t)
+            elif rng.random() < 0.30:
+                marks["rebound"] = atk_idx
             return None
         # GOAL -- everything below is derived from this event.
         atk.goals += 1
@@ -1086,6 +1126,16 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
             share = 0.5 + 0.35 * (sides[0].exp - sides[1].exp) / (
                 sides[0].exp + sides[1].exp)
             share += ot_home_edge
+            # Three shooters a side against the other goalie.
+            ctx = _circumstance(3900.0, True)
+            duel = [sum(_ce.shootout_factor(
+                ctx, p, g, tm, other) for p in sorted(
+                    s.skaters, key=lambda q: -s.finish[q.id])[:3]) / 3
+                if g is not None else 1.0
+                for s, g, tm, other in (
+                    (sides[0], sides[1].goalie, home_team, away_team),
+                    (sides[1], sides[0].goalie, away_team, home_team))]
+            share += duel[0] - duel[1]
             win = 0 if rng.random() < max(0.35, min(0.65, share)) else 1
             sides[win].goals += 1
             sides[win].team_stats["shootout_win"] = True
@@ -1135,7 +1185,7 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
             "went_to_ot": went_to_ot, "shootout": shootout,
             "events": events, "commentary": _commentary,
             "sides": {s.name: s for s in sides},
-            "injuries": injuries}
+            "injuries": injuries, "scenario_counts": scenario_counts}
 
 
 # ---------------------------------------------------------------------------
