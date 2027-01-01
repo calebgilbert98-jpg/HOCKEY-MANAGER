@@ -7,6 +7,7 @@ each one against the repo before you rely on it, because other Claudes keep work
 - **Live: v0.26.115** (`fb1eab1`, PR #81 merged, Caleb: "Can you push all that stuff live"). Release run 53188691674 all green, checksums match, packaged Windows selftest PASS. Not tried by hand on Windows; no two-computer multiplayer test yet.
   Checked after publishing: tag, commit and checksums match, packaged Windows self-test passed.
   #48, #52, #70, #75 and #76 went out with it. New branches start from `native-ui` at `67a0012`.
+- **In progress (Claude A, `claude/amazing-cannon-mdz1m4`):** fantasy-draft picks for joined players (`multiplayer/host_drafts.py`, `native_ui/screens/fantasy_draft.py`, `fantasy_draft.py`, small hooks in `game_manager.py`).
 - **Quick-fix queue:** finished except 58 rows that delete, move or untrack files or code. Those wait for
   Caleb or Chris ("Dont delete anything yet").
 - **Shipped in 0.26.115** (see CHANGELOG):
