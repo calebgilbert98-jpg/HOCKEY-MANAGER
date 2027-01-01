@@ -27,6 +27,9 @@ Coordinates: center-origin feet, x in [-100,100], y in [-42.5,42.5].
 Blue lines x=+/-25, goal lines x=+/-89. Events/snapshots use
 corner-origin positions for watch compatibility.
 """
+import composite_events as _ce
+from mesh_system import (consistency_conversion_mult, goalie_skill_composite,
+                         roll_consistency_factors, shooter_skill_composite)
 import math, random
 from dataclasses import dataclass, field
 
@@ -246,6 +249,11 @@ class SpatialHockeySim:
     def __init__(self, home_team, away_team, seed=None, is_playoff=False,
                  series_game=1, preseason=False, record_stats=None, **kw):
         self.home_team, self.away_team = home_team, away_team
+        self._composite_ctx = _ce.EventContext(
+            home_team, away_team, kw.get("rivalries"), is_playoff)
+        self._marks = {}  # how each side last won the puck: (time, side)
+        self._tonight = {}  # per-game form from the consistency attribute
+        self.scenario_counts = {}  # scenario -> shots it decided
         self.home_name = str(getattr(home_team, "team_name", "Home"))
         self.away_name = str(getattr(away_team, "team_name", "Away"))
         # Seeded independent RNG streams per subsystem (pass3): a draw
@@ -1159,9 +1167,15 @@ class SpatialHockeySim:
         ca = next((a for a in self.on_ice("away") if a.role == "C"), None) \
             or next(iter(self.on_ice("away")), None)
         ph = 0.5 + (_attr(ch.player,"faceoffs","overall")*ch.oop_factor-_attr(ca.player,"faceoffs","overall")*ca.oop_factor)*0.006 if ch and ca else 0.5
+        if ch and ca:
+            ph += 0.5 * (_ce.faceoff_factor(
+                self._context(), ch.player, ca.player, self.home_team,
+                self.away_team, set_play=abs(sx) > 25) - 1.0)
         win_side = "home" if self.rng_streams['faceoff'].random() < max(0.35, min(0.65, ph)) else "away"
         winner = ch if win_side == "home" else ca
         d = self._dir(win_side)
+        if d * sx > 25:
+            self._marks["draw"] = (self.t, win_side)
         # Draw back to a defenceman (breakout / point set play from the
         # drop): the D behind the spot closest to it (strong point in
         # the OZ), not whichever D happens to be first on the ice.
@@ -1421,9 +1435,23 @@ class SpatialHockeySim:
             # often omit it in the DZ/NZ, leaving rush/shoot as the
             # only priced exits -- the SHG volume root).
             opts = list(opts) + [("chip_out", 14.0, None)]
+        # Playmaking against the shell: how many looks this unit creates.
+        # Late on, a push against a team protecting its lead.
+        _opp = "away" if c.side == "home" else "home"
+        _push = _ce.volume_factor(
+            self._context(), [a.player for a in self.on_ice(c.side)],
+            [a.player for a in self.on_ice(_opp)], self._team(c.side),
+            self._team(_opp), strength=self._composite_strength(c.side)) if self._dir(c.side) * c.x > 25 else 1.0
+        # Power play: the puck finds the hot stick and the big shot.
+        _unit = ({a.pid: a.player for a in (c, *mates)}
+                 if u > 25 and _mp > 0 else {})
         weighted = []
         for name, score, o in opts:
             w = math.exp(max(-30.0, min(30.0, score)) / 7.0)
+            _to = _unit.get(getattr(o, "receiver_pid", None))
+            if _to is not None:
+                w *= _ce.look_share(self._composite_ctx, _unit.values(),
+                                    _to, self._team(c.side)) ** 2
             if name == "shoot":
                 w *= 5.6
                 if u <= 28 and not opp_goalie_out and not _gs_shoot: continue
@@ -1552,6 +1580,8 @@ class SpatialHockeySim:
                     w *= 0.55
                 elif name in ("regroup", "delay", "dump_in"):
                     w *= 1.7
+            if name == "shoot":
+                w *= _push
             if _gs_shoot:
                 # FS: receiver preserves attempt (prime/low-to-high
                 # shoot; no re-pass/carry/delay clock eat).
@@ -1809,7 +1839,7 @@ class SpatialHockeySim:
         direction. Flags off reproduce the legacy conversion exactly."""
         xg = self.XG_BASE*math.exp(-dist/34.0)*(1.0-angle*0.50)
         xg *= getattr(self, "_parity_mult", {}).get(shooter.side, 1.0)
-        xg *= 0.82 + (_attr(shooter.player,"shooting","overall")*shooter.oop_factor-70)*0.008
+        xg *= 0.82 + (self._skill(shooter, "finish")*shooter.oop_factor-70)*0.008
         if self.CONV_QUALITY_V2:
             # Only attacking bodies screen their own goalie; the legacy
             # count credited a set goalie + box defenders as a screen.
@@ -1838,7 +1868,7 @@ class SpatialHockeySim:
         if goalie is None or not goalie.on_ice:
             xg = max(xg, 0.78 if dist < 70 else 0.45)  # empty net
         elif self.CONV_SAVE_V2:
-            xg *= 1.0 - (_attr(goalie.player,"goaltending","overall")*goalie.oop_factor-70) \
+            xg *= 1.0 - (self._skill(goalie, "save")*goalie.oop_factor-70) \
                 * self.GOALIE_SKILL_SLOPE
             # Positioning: lateral offset from the shot line (shooter
             # to net centre) at the goalie's depth. Set on the line
@@ -1852,10 +1882,111 @@ class SpatialHockeySim:
                 xg *= max(self.GOALIE_POS_LO, min(self.GOALIE_POS_HI,
                           1.0 + (offset-2.5)*self.GOALIE_POS_COEF))
         else:
-            xg *= 1.0 - (_attr(goalie.player,"goaltending","overall")*goalie.oop_factor-70)*0.006
+            xg *= 1.0 - (self._skill(goalie, "save")*goalie.oop_factor-70)*0.006
         if deflected and self.CONV_DEFLECTION_V2:
             xg *= self.DEFLECT_XG_MULT
         return max(0.012, min(0.82, xg))
+
+    #: League mean of the single attribute minus league mean of the
+    #: composite, so scoring keeps its level while skill reads the whole
+    #: toolkit (measured on 600 skaters and 64 goalies).
+    SKILL_OFFSET = {"finish": 3.4, "save": 3.1}
+
+    def _skill(self, agent, what):
+        """Finishing or save composite on the old attribute's scale."""
+        read = (shooter_skill_composite if what == "finish"
+                else goalie_skill_composite)
+        return read(agent.player) + self.SKILL_OFFSET[what]
+
+    def _team(self, side):
+        return self.home_team if side == "home" else self.away_team
+
+    def _context(self):
+        """Circumstance for the shared composite battles, brought up to
+        date: score, clock and everyone's legs."""
+        ctx = self._composite_ctx
+        ctx.home_score, ctx.away_score = (self.home_score,
+                                          self.away_score)
+        ctx.period, ctx.clock = self.period, self.clock
+        for a in self.agents:
+            if a.on_ice:
+                pool = (ctx.goaltender_fatigue if a.role == "G"
+                        else ctx.player_fatigue)
+                pool[a.pid] = 100.0 * (1.0 - a.fatigue)
+                ctx.slot_factor[a.pid] = a.oop_factor
+        return ctx
+
+    def _win_battle(self, first, men):
+        """Two men on a puck along the wall: first there usually keeps
+        it, unless the other one is simply better at this."""
+        rival = min((a for a in men if a.side != first.side),
+                    key=lambda a: math.hypot(a.x-self.puck_x,
+                                             a.y-self.puck_y))
+        edge = _ce.puck_battle_factor(
+            self._context(), first.player, rival.player,
+            self._team(first.side), self._team(rival.side))
+        lost = self.rng_streams['puck'].random() < (1.0 - edge) * 4.0
+        return rival if lost else first
+
+    def _moments_ago(self, mark, side, seconds):
+        """Did ``side`` win the puck this way in the last few seconds?"""
+        when, who = self._marks.get(mark, (-99.0, None))
+        return who == side and self.t - when <= seconds
+
+    def _composite_strength(self, side):
+        edge = self._penalty_edge(side)
+        return ("pp2" if edge >= 2 else "pp" if edge > 0 else
+                "sh" if edge < 0 else "ev")
+
+    def _feeder(self, shooter):
+        """The team-mate whose pass set this shot up."""
+        last = self._last_pass
+        if last and last["to"] is shooter and self.t - last["t"] < 4.0:
+            return last["from"].player
+        return None
+
+    def _composite_shot(self, shooter, ctx, goalie, pp, deflected):
+        """The shared shot battle: same decision as the full sim."""
+        opp = "away" if shooter.side == "home" else "home"
+        men = sorted(self.on_ice(opp), key=lambda a: math.hypot(
+            a.x - shooter.x, a.y - shooter.y))
+        mates = self.on_ice(shooter.side)
+        empty = goalie is None or not goalie.on_ice
+        if ctx.get("rebound"):
+            kind = "rebound"
+        elif deflected:
+            kind = "netfront"
+        elif ctx.get("rush"):
+            back = sum(1 for a in men if self._dir(shooter.side)
+                       * (a.x - shooter.x) > 0)
+            ahead = sum(1 for a in mates if self._dir(shooter.side)
+                        * (a.x - shooter.x) > -15)
+            alone = not men or math.hypot(
+                men[0].x - shooter.x, men[0].y - shooter.y) > 18
+            kind = ("breakaway" if back == 0 and alone else
+                    "odd_man" if ahead > back + 1 else "rush")
+        elif ctx.get("one_timer"):
+            kind = "one_timer"
+        else:
+            kind = "point" if ctx.get("point") else "shot"
+        factor, name = _ce.shot_factor(
+            self._context(), shooter.player,
+            None if empty else goalie.player, [a.player for a in men],
+            self._team(shooter.side), self._team(opp), kind=kind,
+            strength=self._composite_strength(shooter.side),
+            passer=self._feeder(shooter),
+            strike=self._moments_ago("strike", shooter.side, 5.0),
+            set_play=self._moments_ago("draw", shooter.side, 5.0),
+            empty_net=empty, three_on_three=self._is_reg_ot(),
+            attackers=[a.player for a in mates],
+            location="point" if kind == "point" else "slot")
+        if not self._tonight:  # who has it tonight and who does not
+            self._tonight = roll_consistency_factors(
+                [a.player for a in self.agents], self.rng_streams["decisions"])
+        factor *= consistency_conversion_mult(
+            self._tonight, shooter.player, None if empty else goalie.player)
+        self.scenario_counts[name] = self.scenario_counts.get(name, 0) + 1
+        return factor
 
     def _freeze_probability(self, goalie, xg):
         """Save outcome (pass4 laneB): low-danger shots are smothered,
@@ -1887,12 +2018,13 @@ class SpatialHockeySim:
         xg = self._shot_probability(shooter, ctx, dist, angle, screen,
                                     screen_att, pressure_ft, goalie, pp)
         on_net = abs(self.puck_y) <= 3.0
+        _deflected = False
         if not on_net and self.CONV_DEFLECTION_V2:
             # A tip needs an attacking stick in the lane; the rescued
             # puck is a redirected miss, priced below a clean look.
             if screen_att >= 1 and \
                     self.rng_streams['shooting'].random() < self.DEFLECT_RESCUE_P:
-                on_net = True
+                on_net = _deflected = True
                 if self.PPAG_LEDGER_V2:
                     # Tip touch booked: nearest attacking screen body
                     # redirected it (assist credit; scorer stays the
@@ -1916,6 +2048,8 @@ class SpatialHockeySim:
                     pressure_ft, goalie, pp, deflected=True)
         elif not on_net and screen >= 3 and self.rng_streams['shooting'].random() < 0.30:
             on_net = True  # deflection through traffic
+        xg = min(0.82, xg * self._composite_shot(
+            shooter, ctx, goalie, pp, _deflected))
         _grade = "a" if xg >= 0.14 else "b" if xg >= 0.07 else "c"
         self._shot_grades[side][_grade] += 1
         if not on_net:
@@ -1976,8 +2110,15 @@ class SpatialHockeySim:
                                   "rush" if ctx.get("rush") else
                                   "point" if ctx.get("point") else None))
             self._last_save_t = self.t; self._last_save_side = opp
+            _crash = min((a for a in self.on_ice(side) if a is not shooter),
+                         key=lambda a: math.hypot(a.x-89*d, a.y),
+                         default=None)
             if self.rng_streams['shooting'].random() < \
-                    self._freeze_probability(goalie, xg):
+                    self._freeze_probability(goalie, xg) \
+                    * _ce.rebound_control_factor(
+                        self._context(), goalie and goalie.player,
+                        _crash and _crash.player, self._team(opp),
+                        self._team(side)):
                 self._emit("goalie_freeze", goalie=goalie.player if goalie else None,
                            team=self._team_name(opp))
                 self._faceoff((d*69, 22 if self.puck_y >= 0 else -22))
@@ -2279,8 +2420,13 @@ class SpatialHockeySim:
             return
         def weight(a):
             disc = _attr(a.player, "discipline", default=70.0)
+            other = "away" if side == "home" else "home"
+            victim = (self.carrier.player if self.carrier is not None
+                      and self.carrier.side == other else None)
             return max(0.2, 1.0 + (70-disc)*0.03
-                       + (a.aggressiveness-50)*0.008)
+                       + (a.aggressiveness-50)*0.008) * _ce.penalty_factor(
+                           self._context(), a.player, victim,
+                           self._team(side), self._team(other))
         culprit = self.rng_streams['penalties'].choices(men, weights=[weight(a) for a in men])[0]
         names = [n for n, _ in self._INFRACTIONS]
         infraction = self.rng_streams['penalties'].choices(
@@ -2465,13 +2611,32 @@ class SpatialHockeySim:
                 if abs(c.y) > 28: rate += 0.25       # pinned on the wall
                 rate += (_attr(near.player,"defense","checking","overall")*near.oop_factor
                          - _attr(c.player,"puck_control","overall")*c.oop_factor) * 0.012
+                _ctx = self._context()
+                if d*c.x < -25:  # breaking out under a forecheck
+                    rate /= _ce.clear_factor(
+                        _ctx, c.player, near.player, self._team(c.side),
+                        self._team(near.side),
+                        self._penalty_edge(c.side) < 0)
+                elif abs(c.y) > 28:
+                    rate /= _ce.cycle_factor(
+                        _ctx, [c.player], [near.player], self._team(c.side),
+                        self._team(near.side))
+                else:
+                    rate /= _ce.entry_factor(
+                        _ctx, c.player, near.player, self._team(c.side),
+                        self._team(near.side))
                 if self.t < self._settled_until[c.side]: rate *= 0.75
                 if self._penalty_edge(c.side) > 0: rate *= 0.55  # PP outlets
                 if self.rng_streams['puck'].random() < max(0.02, rate) * dt:
                     self.forced_turnovers[near.side] += 1
+                    if d*c.x < -25:  # won in their end: strike now
+                        self._marks["strike"] = (self.t, near.side)
                     self.game_stats[near.pid]["takeaways"] += 1
                     self.game_stats[c.pid]["giveaways"] += 1
-                    if self.rng_streams['puck'].random() < 0.35:
+                    if self.rng_streams['puck'].random() < \
+                            0.35 * _ce.hit_factor(
+                                _ctx, near.player, c.player,
+                                self._team(near.side), self._team(c.side)):
                         self.game_stats[near.pid]["hits"] += 1
                         self.team_stats[self._team_name(near.side)]["hits"] += 1
                         self._emit("hit", player=near.player, victim=c.player,
@@ -2568,7 +2733,23 @@ class SpatialHockeySim:
                     _margin = opp_near - math.hypot(
                         near.x - self.puck_x, near.y - self.puck_y)
                     _haz = min(0.92, 0.40 + 0.12 * max(0.0, _margin))
+                if opp_near <= 6.0 and abs(self.puck_x) > 80:
+                    # A goalie who can handle it sets it up for his man
+                    # or leaves it for the forecheck.
+                    _own = "home" if self._dir("home") * self.puck_x < 0 \
+                        else "away"
+                    _g = self.goalies[_own]
+                    _fc = min((a for a in men if a.side != _own),
+                              key=lambda a: math.hypot(
+                                  a.x-self.puck_x, a.y-self.puck_y))
+                    if _g is not None and _g.on_ice:
+                        _gf = _ce.goalie_puck_factor(
+                            self._context(), _g.player, _fc.player,
+                            self._team(_own), self._team(_fc.side))
+                        _haz *= _gf if near.side == _own else 1.0 / _gf
                 if opp_near > 6.0 or self.rng_streams['puck'].random() < _dl.hazard_probability(_haz, dt):
+                    if _battle:
+                        near = self._win_battle(near, men)
                     if _nz2:
                         self._nzloose_gather_count = getattr(
                             self, "_nzloose_gather_count", 0) + 1
@@ -2661,7 +2842,11 @@ class SpatialHockeySim:
                 opps = self.on_ice("away" if shooter.side == "home" else "home")
                 for o in opps:
                     if math.hypot(o.x-self.puck_x, o.y-self.puck_y) < 3.4 \
-                            and self.rng_streams['puck'].random() < _dl.hazard_probability(0.50, dt):
+                            and self.rng_streams['puck'].random() < _dl.hazard_probability(
+                                0.50 * _ce.block_factor(
+                                    self._context(), o.player, shooter.player,
+                                    self._team(o.side),
+                                    self._team(shooter.side)), dt):
                         self.game_stats[o.pid]["blocked_shots_by"] += 1
                         self._emit("blocked_shot", player=shooter.player,
                                    shooter=shooter.player, blocker=o.player,
@@ -3235,10 +3420,15 @@ class SpatialHockeySim:
                 taken[side] += 1
                 self.game_stats[shooter.pid]["shootout_attempts"] += 1
                 goalie = self.goalies[opp]
-                p_goal = 0.32 + (_attr(shooter.player, "shooting", "overall")*shooter.oop_factor
-                                 - _attr(goalie.player, "goaltending",
-                                         "overall")*goalie.oop_factor) * 0.006 \
-                    if goalie else 0.5
+                p_goal = 0.5
+                if goalie:
+                    p_goal = 0.32 + (
+                        self._skill(shooter, "finish")*shooter.oop_factor
+                        - self._skill(goalie, "save")*goalie.oop_factor
+                    ) * 0.006
+                    p_goal *= _ce.shootout_factor(
+                        self._context(), shooter.player, goalie.player,
+                        self._team(side), self._team(opp))
                 scored = self.rng_streams['shootout'].random() < max(0.15, min(0.55, p_goal))
                 if scored:
                     goals[side] += 1

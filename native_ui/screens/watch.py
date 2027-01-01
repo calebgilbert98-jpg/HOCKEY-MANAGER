@@ -725,7 +725,9 @@ def _ensure_live_sim(game):
         except Exception:
             _seed = None
         sim = SpatialHockeySim(home, away, seed=_seed, is_playoff=_po,
-                      series_game=_sg, preseason=preseason)
+                      series_game=_sg, preseason=preseason,
+                      rivalries=getattr(getattr(gm, "league", None),
+                                        "rivalries", None))
         try:
             sim.league = safe_call(
                 lambda: getattr(gm, "league", None),

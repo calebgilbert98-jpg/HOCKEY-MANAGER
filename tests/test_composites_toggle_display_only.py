@@ -1,9 +1,10 @@
-"""Composites show/hide toggle: default hidden, display only.
+"""Composites show/hide toggle: default hidden, and only a display.
 
-Caleb, 2026-12-31: composites may be shown/hidden by a toggle,
-default hidden/off, display only -- no sim/AI/scouting use. This
-supersedes the 2026-12-30 "never displayed" ruling; the no-
-attribute-editing and no-category-average rules stand.
+Chris and Caleb, 2026-12-31 (PD-61): composites are the core of every
+game engine, always on. This toggle only shows or hides the ratings, so
+no engine may read it. test_composites_drive_every_engine.py guards the
+engines; this file guards the toggle. The no-attribute-editing and
+no-category-average rules stand.
 
 Canonical pref: settings.json ui_preferences.show_composite_ratings
 (Settings > Interface). Legacy per-career flags are not consulted.

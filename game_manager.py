@@ -15065,6 +15065,8 @@ NHL League Office""",
             getattr(self, "_milestone_watch_teams", set()),
             ceremony=bool(getattr(home_team, "_pending_ceremony", None)))
         sim = GameSim(home_team, away_team, atmosphere=_atm,
+                      rivalries=getattr(getattr(self, "league", None),
+                                        "rivalries", None),
                       crowd_hype=crowd_hype_for_tension(
                           _atm.get("energy", 50.0), _atm.get("mood", 30.0)))
         # Perf (2026-10-07): batch sims don't need position snapshots.
@@ -16796,7 +16798,9 @@ NHL League Office""",
             home_team, away_team, home_goal_expectation,
             away_goal_expectation,
             home_goalie=self._select_starting_goalie(home_team),
-            away_goalie=self._select_starting_goalie(away_team))
+            away_goalie=self._select_starting_goalie(away_team),
+            rivalries=getattr(getattr(self, "league", None),
+                              "rivalries", None))
         home_goals, away_goals = _result["score"]
         went_to_ot = bool(_result["went_to_ot"])
         winner = home_team if home_goals > away_goals else away_team

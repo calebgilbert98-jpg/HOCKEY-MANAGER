@@ -1,8 +1,9 @@
-"""No attribute editing; composites default-hidden, display-only.
+"""No attribute editing; composite ratings hidden by default.
 
 2026-12-30 removals (Player Editor, live-league CSV export, comp:
 view columns, circumstance debug) stand. Composite display was
-re-ruled 2026-12-31: opt-in toggle, default hidden, display only
+re-ruled 2026-12-31: opt-in toggle, default hidden. The toggle is
+display only; the composites themselves run every engine (PD-61)
 -- see test_composites_toggle_display_only.py for the full guard.
 Run: python3 tests/test_no_attribute_editing_no_composites.py
 """

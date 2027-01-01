@@ -228,6 +228,16 @@ for _k, _d in _COMPOSITES.items():
 # differentiate without saturating; extremes compress to the rails).
 BASELINE = 70.0   # league-average composite rating anchor (attrs are 50-90 at creation)
 _SPREAD = 20.0
+
+#: League average of each composite among the men who dress (12 F, 6 D
+#: and the starter for all 32 clubs, three generated leagues). Battles
+#: measure players against par, so two average sides are exactly even.
+#: Re-measure after changing a recipe.
+PAR = {
+    "chance_creation": 77.7, "finishing": 73.4, "defensive_play": 74.1,
+    "physicality": 72.1, "faceoff": 75.0, "puck_retrieval": 76.0,
+    "skating": 72.2, "discipline": 66.6, "goalie_save": 78.8,
+}
 _SHIFT_DAMPING = 0.887661  # softens stacked circumstance adjustments
 
 # Circumstance shift bounds: the total circumstance shift applied to the raw
@@ -267,6 +277,33 @@ def _attr(player, name):
         return 70.0
 
 
+#: Attributes that support a composite without defining it, as
+#: (attribute, weight, league mean). They count by how far a player sits
+#: from the mean, so they separate players without moving the league.
+#: Every on-ice attribute belongs in a recipe above or in this table;
+#: tests/test_composites_drive_every_engine.py checks that.
+_SUPPORT = {
+    "chance_creation": (("creativity", 0.06, 70), ("stickhandling", 0.05, 75),
+                        ("deking", 0.04, 66), ("passing_accuracy", 0.05, 76),
+                        ("puck_control", 0.04, 77), ("teamwork", 0.03, 70)),
+    "finishing": (("shooting_power", 0.05, 73), ("screen_shots", 0.04, 71),
+                  ("deking", 0.03, 66)),
+    "defensive_play": (("breakout_passes", 0.04, 69),
+                       ("first_pass", 0.04, 70), ("focus", 0.04, 70),
+                       ("teamwork", 0.03, 70)),
+    "faceoff": (("focus", 0.05, 70),),
+    "puck_retrieval": (("puck_protection", 0.08, 76),
+                       ("work_ethic", 0.06, 70), ("puck_handling", 0.04, 70)),
+    "discipline": (("focus", 0.06, 70), ("coachability", 0.04, 69)),
+}
+
+
+def _support(player, key) -> float:
+    """What the supporting attributes add to or take off a composite."""
+    return sum((float(getattr(player, attr, mean)) - mean) * weight
+               for attr, weight, mean in _SUPPORT.get(key, ()))
+
+
 def raw_composite(player, key):
     """Weighted-sum rating for one composite, 1-100. No circumstance.
 
@@ -279,9 +316,10 @@ def raw_composite(player, key):
         raise KeyError(f"unknown composite: {key}")
     if _COMPOSITES[key].get("aggregation") == "harmonic":
         from mesh_system import finishing_rating as _fr
-        return _fr(player)
+        return max(1.0, min(100.0, _fr(player) + _support(player, key)))
     raw = sum(_attr(player, attr) * w
               for attr, w in _COMPOSITES[key]["members"])
+    raw = max(1.0, min(100.0, raw + _support(player, key)))
     # Body physics (2026-12-23): physicality IS the shared hitting
     # rating (attributes x bounded size modifier); excess mass taxes
     # the skating composite. Attributes stay primary in both.
@@ -377,10 +415,66 @@ def bump_composite_to_floor(player, key, floor, max_iter=25, step=4) -> bool:
         return False
 
 
+def standing_shift(player, kind, sim) -> float:
+    """The part of a player's circumstance that is settled before the
+    game: condition, a recent injury, playoff nerve, personal feuds.
+    In composite points.
+
+    Deliberately small next to the composites themselves (Chris,
+    2026-12-31): these colour a battle, they do not decide it."""
+    shift = 0.0
+    # Back-to-backs, travel and a long season all wear on condition.
+    from condition_system import get_condition
+    shift -= 1.2 * max(0.0, 90.0 - get_condition(player)) / 40.0
+    # First games back from an injury: timing comes back over eight.
+    back = getattr(player, "games_since_return", None)
+    if back is not None and back < 8:
+        shift -= 1.0 * (1.0 - back / 8.0)
+    # A confident player, and one who settles anywhere, on the road.
+    shift += 0.3 * (float(getattr(player, "confidence", 70)) - 70.0) / 30.0
+    if getattr(player, "team_name", "") != getattr(
+            getattr(sim, "home_team", None), "team_name", None):
+        shift += 0.3 * (float(getattr(player, "adaptability", 70))
+                        - 70.0) / 30.0
+    if getattr(sim, "is_playoff", False):
+        # Some players grow in the spring and some shrink.
+        nerve = (float(getattr(player, "composure", 70) or 70)
+                 + float(getattr(player, "pressure_player", 70) or 70)
+                 + float(getattr(player, "important_matches", 70) or 70)
+                 ) / 3.0
+        shift += 0.8 * max(-1.0, min(1.0, (nerve - 70.0) / 20.0))
+    if kind in ("physical", "discipline"):
+        beef = _personal_feud(player, sim)
+        shift += beef * (0.8 if kind == "physical" else -0.8)
+    return shift
+
+
+def _personal_feud(player, sim) -> float:
+    """0-1: how badly he wants a piece of someone dressed tonight."""
+    rivalries = getattr(sim, "rivalries", None)
+    if not rivalries:
+        return 0.0
+    mine = ("player", str(getattr(player, "id", "")))
+    foes = getattr(sim, "_composite_dressed", None)
+    if foes is None:
+        foes = {str(p.id) for t in (sim.home_team, sim.away_team)
+                for p in t.roster}
+        sim._composite_dressed = foes
+    worst = 0.0
+    for r in rivalries:
+        if r.get("kind") != "player_player":
+            continue
+        a, b = tuple(map(str, r["a"])), tuple(map(str, r["b"]))
+        if mine in (a, b) and (b if mine == a else a)[1] in foes:
+            worst = max(worst, float(r.get("intensity", 0)))
+    return min(1.0, worst / 100.0)
+
+
 def circumstance_shift(player, key, sim=None, team=None, energy=None):
     """Bounded circumstance shift in composite points. Range: [-3.0, +3.0].
 
     Inputs (all game circumstance, none of them form/heat/streak):
+      condition, playoff nerve, personal feuds: see standing_shift
       energy  0-100: -(2.0 * (1 - energy/100)); full energy = 0, gassed = -2.0
       morale  1-100: +1.0 * clamp((morale - 70) / 30, -1, 1); range [-1.0, +1.0]
       home ice:      +0.4 when the player's team is at home
@@ -424,6 +518,13 @@ def circumstance_shift(player, key, sim=None, team=None, energy=None):
         shift += max(-1.0, min(1.0, (m - 70.0) / 30.0)) * 1.0
 
         if sim is not None:
+            memo = getattr(sim, "_composite_standing", None)
+            if memo is None:
+                memo = sim._composite_standing = {}
+            who = (getattr(player, "id", None), kind)
+            if who not in memo:
+                memo[who] = standing_shift(player, kind, sim)
+            shift += memo[who]
             # --- home ice ---
             try:
                 _home = getattr(sim, "home_team", None)
@@ -471,6 +572,7 @@ def circumstance_shift(player, key, sim=None, team=None, energy=None):
                     _home = getattr(sim, "home_team", None)
                     _hname = getattr(_home, "team_name", _home) if _home else None
                     _pteam = team if team is not None else getattr(player, "team_name", "")
+                    _pteam = getattr(_pteam, "team_name", _pteam)
                     _mine = (_hname is not None and _pteam == _hname)
                     _trailing = (_diff < 0 and _mine) or (_diff > 0 and not _mine)
                     _leading = (_diff > 0 and _mine) or (_diff < 0 and not _mine)
@@ -483,19 +585,19 @@ def circumstance_shift(player, key, sim=None, team=None, energy=None):
 
             # --- rivalry heat (physical emotion channel) ---
             if kind in ("physical", "discipline"):
-                try:
+                # Club feud heat is settled before puck drop; what boils
+                # over tonight (fights, chippy penalties) adds to it.
+                _heat = getattr(sim, "_composite_heat", None)
+                if _heat is None:
                     import physicality as _phys
-                    _riv = getattr(sim, "rivalries", None)
                     _home = getattr(sim, "home_team", None)
                     _away = getattr(sim, "away_team", None)
-                    _hn = getattr(_home, "team_name", _home) if _home else ""
-                    _an = getattr(_away, "team_name", _away) if _away else ""
-                    _heat = float(_phys.rivalry_heat_between(_riv, _hn, _an) or 0.0)
-                except Exception:
-                    try:
-                        _heat = float(getattr(sim, "_live_heat", 0.0) or 0.0)
-                    except Exception:
-                        _heat = 0.0
+                    _heat = float(_phys.rivalry_heat_between(
+                        getattr(sim, "rivalries", None),
+                        getattr(_home, "team_name", _home or ""),
+                        getattr(_away, "team_name", _away or "")) or 0.0)
+                    sim._composite_heat = _heat
+                _heat += float(getattr(sim, "_live_heat", 0.0) or 0.0)
                 _heat = max(0.0, min(100.0, _heat)) / 100.0
                 if kind == "physical":
                     shift += 0.6 * _heat
@@ -506,7 +608,8 @@ def circumstance_shift(player, key, sim=None, team=None, energy=None):
     return max(_CIRC_MIN, min(_CIRC_MAX, shift))
 
 
-def composite_amplifier(player, key, circumstance=None, invert=False):
+def composite_amplifier(player, key, circumstance=None, invert=False,
+                        raw=None):
     """Bounded amplifier for one composite. Output range: the composite's
     rails (e.g. [0.94, 1.06], [0.97, 1.03] for scoring-adjacent events).
 
@@ -518,16 +621,17 @@ def composite_amplifier(player, key, circumstance=None, invert=False):
         discipline rating REDUCES the chance, so the amplifier is reflected
         around 1.0 (amp -> 2 - amp) before the rail clamp.
     Mapping: amp = 1 + R * tanh((raw + shift - BASELINE) / SPREAD),
-    R = half the rail width. Logistic, hard-clamped; no 0%/100% mappings.
+    R = half the rail width; the baseline is the league PAR. Logistic, hard-clamped; no 0%/100% mappings.
     """
     if key not in _COMPOSITES:
         return 1.0
     lo, hi = _COMPOSITES[key]["rails"]
     try:
-        raw = raw_composite(player, key)
+        if raw is None:
+            raw = raw_composite(player, key)
         if circumstance:
             raw += max(_CIRC_MIN, min(_CIRC_MAX, float(circumstance)))
-        edge = raw - BASELINE
+        edge = raw - PAR.get(key, BASELINE)
         r = (hi - lo) / 2.0
         amp = 1.0 + r * math.tanh(edge / _SPREAD)
         if invert:

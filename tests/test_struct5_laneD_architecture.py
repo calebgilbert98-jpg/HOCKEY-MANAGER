@@ -36,6 +36,8 @@ bundle with its last import, a broken call in watch.py; allowlist
 synced, closure == allowlist still exact.
 Then 360 with trade_reaction (PD-52), allowlist synced.
 Then 361 with save_references (split from save_load_system, v0.26.110).
+Then 362 with composite_events (PD-61), where composites decide on-ice
+events for all three engines; allowlist synced.
 
 Modal truth (beta24 footage: Continue modal stuck at 0% -- the
 single-day worker reports no fraction): SimProgressDialog starts

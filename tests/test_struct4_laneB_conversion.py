@@ -91,15 +91,25 @@ def test_defender_pressure_reduces_quality():
     assert _prob(sim, pressure_ft=0.0) < _prob(sim, pressure_ft=3.0)
 
 
+def _rate_goalie(player, level):
+    """The engine reads the goalie composite (PD-61), so a good goalie is
+    good at the whole job and not only at one attribute."""
+    for attr in ("goaltending", "positioning", "reflexes", "glove_hand",
+                 "stick_side", "rebound_control", "composure",
+                 "breakaway_skill"):
+        setattr(player, attr, level)
+
+
 def test_goalie_skill_and_positioning():
     sim = _mk()
+    _rate_goalie(sim.goalies["away"].player, 78)
     set_goalie = _prob(sim, goalie_off=0.0)
     beaten = _prob(sim, goalie_off=8.0)
     assert beaten > set_goalie  # beaten across concedes more
     goalie = sim.goalies["away"]
-    goalie.player.goaltending = 90
+    _rate_goalie(goalie.player, 90)
     elite = _prob(sim, goalie_off=0.0)
-    goalie.player.goaltending = 66
+    _rate_goalie(goalie.player, 66)
     weak = _prob(sim, goalie_off=0.0)
     assert elite < set_goalie < weak
     # Slope is steeper than legacy 0.006/pt: 24-pt spread moves xg
@@ -165,10 +175,12 @@ def test_legacy_path_reproducible_when_flags_off():
     import math
     # Legacy formula by hand: dist20 angle0.2 screen_all3, PP+rebound.
     xg = sim.XG_BASE * math.exp(-20.0 / 34.0) * (1.0 - 0.2 * 0.50)
-    xg *= 0.82 + (78 - 70) * 0.008
+    # Skill is the finishing and save composites on that scale (PD-61).
+    shooter, goalie = sim.agents[0], sim.goalies["away"]
+    xg *= 0.82 + (sim._skill(shooter, "finish") - 70) * 0.008
     xg *= 1.0 + max(0, 3 - 2) * 0.08
     xg *= 1.50 * 1.9
-    xg *= 1.0 - (78 - 70) * 0.006
+    xg *= 1.0 - (sim._skill(goalie, "save") - 70) * 0.006
     got = _prob(sim, ctx={"rebound": True}, pp=True)
     assert abs(got - max(0.012, min(0.82, xg))) < 1e-12
     assert sim._freeze_probability(sim.goalies["away"], 0.2) == 0.36
