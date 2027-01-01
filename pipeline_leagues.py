@@ -974,7 +974,7 @@ def _form_pct(rec: Dict[str, Any], code: str) -> float:
     if not last:
         return 0.5
     max_pts = 3 if LEAGUES[code]["points"] == "3pt" else 2
-    got = sum({"W": max_pts, "OTW": 2 if max_pts == 3 else 2,
+    got = sum({"W": max_pts, "OTW": 2,
                "OTL": 1, "L": 0}.get(x, 0) for x in last)
     return got / (max_pts * len(last))
 

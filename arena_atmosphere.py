@@ -267,8 +267,8 @@ def live_crowd_update(state: Dict[str, Any], scorer_is_home: bool,
     else:
         energy -= 3.0
         mood -= 8.0
-        if period >= 3 and away_score > home_score:
-            # visitors take a late lead: nervous building
+        if period >= 3 and away_score == home_score + 1:
+            # the go-ahead goal: visitors take a late lead: nervous building
             mood -= 14.0
             energy += 4.0     # nervous noise is still noise
 

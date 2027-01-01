@@ -17,6 +17,8 @@ Inputs, home-positive (-100..+100):
 
 from typing import Any, Dict, List, Optional
 
+from engine_contract import period_length
+
 HALF_LIFE = 240.0          # seconds of game time
 _MAX_EVENTS = 400
 _PRUNE_AFTER = 900.0       # drop events older than 15 min
@@ -38,7 +40,10 @@ def _elapsed(sim: Any) -> float:
     try:
         period = max(1, int(getattr(sim, "period", 1)))
         clock = float(getattr(sim, "clock", 1200.0))
-        return (period - 1) * 1200.0 + max(0.0, 1200.0 - clock)
+        # Regular-season overtime starts its clock at 5:00, not 20:00.
+        length = float(period_length(
+            period, bool(getattr(sim, "is_playoff", False))))
+        return (period - 1) * 1200.0 + max(0.0, length - clock)
     except Exception:
         return 0.0
 

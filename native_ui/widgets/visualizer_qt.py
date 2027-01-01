@@ -286,7 +286,8 @@ def authoritative_ring_pid(snapshot):
     if pid is None:
         return None
     positions = snapshot.get("positions") or {}
-    return str(pid) if str(pid) in positions or pid in positions else None
+    # The key that really matched: callers look it up in positions.
+    return next((k for k in (str(pid), pid) if k in positions), None)
 
 
 # --- Polish lane 4: goalie-token / empty-net presentation helpers ---
@@ -517,7 +518,7 @@ class PhysicsVisualizer:
         try:
             self._engine.load_events(list(events or []))
             self._feed_seq += 1
-            self._latest_t = float(self._engine.duration() or 0.0)
+            self._latest_t = float(self._engine.duration or 0.0)
             return True
         except Exception as e:
             self.error = f"visualizer load_events failed: {e}"

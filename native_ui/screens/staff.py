@@ -1632,16 +1632,15 @@ class StaffScreen(BaseScreen):
     def _open_staff_detail(self, staff):
         """Open the staff detail screen for one staffer."""
         try:
-            from .staff_detail import StaffDetailScreen
+            # The registered screen: a new one per click was never freed
+            # and Back could not leave it.
             mw = self.main_window
-            screen = StaffDetailScreen(self.game, mw)
-            scroll = QScrollArea()
-            scroll.setWidgetResizable(True)
-            scroll.setFrameShape(QFrame.NoFrame)
-            scroll.setWidget(screen)
-            mw.stack.addWidget(scroll)
-            mw.stack.setCurrentWidget(scroll)
-            screen.set_staff(staff)
+            mw.show_screen("staff_detail")
+            scroll = mw._screens.get("staff_detail")
+            inner = (scroll.widget() if scroll is not None
+                     and hasattr(scroll, "widget") else None)
+            if inner is not None and hasattr(inner, "set_staff"):
+                inner.set_staff(staff)
         except Exception as e:
             modal.warning(self, "Staff",
                                 f"Could not open staff profile: {e}")

@@ -1615,6 +1615,9 @@ class FantasyDraftManager:
                                                   0.6) or 0.6),
                     'position_weights': dict(getattr(strat, 'position_weights',
                                                      None) or {}),
+                    'gm_archetype': str(getattr(strat, 'gm_archetype', '')
+                                        or ''),
+                    'gm_name': str(getattr(strat, 'gm_name', '') or ''),
                 }
             except Exception:
                 continue
@@ -1828,6 +1831,9 @@ class FantasyDraftManager:
                     youth_preference=float(s.get('youth_preference', 0.5)),
                     needs_vs_bpa=float(s.get('needs_vs_bpa', 0.6)),
                 )
+                for _f in ('gm_archetype', 'gm_name'):
+                    if s.get(_f):
+                        setattr(strat, _f, s[_f])
                 pw = s.get('position_weights')
                 if isinstance(pw, dict) and pw:
                     strat.position_weights = {str(k): float(v)

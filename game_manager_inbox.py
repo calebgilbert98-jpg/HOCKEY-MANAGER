@@ -173,7 +173,8 @@ class InboxMixin:
             # flat +-5 per call paid +5 roster morale per question
             # when bundle answers applied one at a time.
             for pl in (getattr(team, "roster", []) or []):
-                m = getattr(pl, "morale", 70) or 70
+                m = getattr(pl, "morale", 70)
+                m = 70 if m is None else m
                 pl.morale = max(1, min(100, m + _delta))
         if total_board:
             fn = getattr(getattr(getattr(self, "career", None), "board", None),

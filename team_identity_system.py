@@ -185,11 +185,11 @@ class NHLTeamIdentity:
                 text_on_secondary="#000000"
             ),
             "Utah Hockey Club": TeamColors(
-                primary="#69BE28",      # Rock Black
-                secondary="#154734",    # Salt Lake Blue
+                primary="#010101",      # Rock Black
+                secondary="#69B3E7",    # Salt Lake Blue
                 accent="#FFFFFF",       # White
-                text_on_primary="#000000",
-                text_on_secondary="#FFFFFF"
+                text_on_primary="#FFFFFF",
+                text_on_secondary="#000000"
             ),
             "Winnipeg Jets": TeamColors(
                 primary="#041E42",      # Navy Blue

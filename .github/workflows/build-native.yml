@@ -20,8 +20,30 @@ on:
 permissions:
   contents: write
 
+# One release at a time; a running one is never cancelled half way.
+concurrency:
+  group: release-native
+  cancel-in-progress: false
+
 jobs:
+  release-guard:
+    # Nothing is built or published from another branch, and a version
+    # that was already released from another commit is never reused.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - name: Check the branch and the version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ github.ref }}
+          SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+        run: python3 packaging/check_release_ref.py
+
   full-suite:
+    needs: release-guard
     uses: ./.github/workflows/tests.yml
 
   build-windows-native:
@@ -451,12 +473,13 @@ jobs:
     # every push to native-ui. The determinism test boots the real engine
     # twice (Small DB + fantasy draft, ~11 min per boot), hence the
     # generous timeout; the job runs in parallel with the native build.
+    needs: release-guard
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: native-ui
+          ref: ${{ github.sha }}  # the commit that ships, not the branch tip
 
       - name: Set up Python
         uses: actions/setup-python@v5

@@ -1139,11 +1139,12 @@ def apply_cap_fix_moves(team, moves, current_date=None):
             if _ahl is None or _ros is None or _arh is None:
                 raise RuntimeError("no ahl_roster/roster/cap accounting "
                                    "for paper transaction")
+            # Price it first: a failure here must not leave him moved.
+            _add = (int(_arh(_q) or 0) - int(_mlcc(_q) or 0))
             if _q in _ahl:
                 _ahl.remove(_q)
             if _q not in _ros:
                 _ros.append(_q)
-            _add = (int(_arh(_q) or 0) - int(_mlcc(_q) or 0))
             applied.append((_q, 'recall', -_add))
         except Exception as e:
             skipped.append((_q, f"recall failed: {e}"))

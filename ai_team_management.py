@@ -1648,7 +1648,11 @@ class AITeamManager:
                 _ask = int(_base_pct * _cap)
         except Exception:
             _ask = int(_base_pct * _cap)
-        _ask = max(_ask, 750_000)
+        try:
+            from salary_cap_system import league_minimum_salary as _lms
+            _ask = max(_ask, int(_lms(_season)))
+        except Exception:
+            _ask = max(_ask, 850_000)
         if _memo_key is not None:
             try:
                 self._ask_memo[_memo_key] = _ask
@@ -4706,7 +4710,12 @@ class AITeamManager:
     
     def get_recent_decisions(self, team_name: str = None, days: int = 30) -> List[AIDecision]:
         """Get recent AI decisions, optionally filtered by team"""
-        cutoff_date = date.today() - timedelta(days=days)
+        # Decisions are stamped with game dates; measure from the newest.
+        if not self.decision_history:
+            return []
+        today = (getattr(self, "_current_date", None)
+                 or max(d.timestamp for d in self.decision_history))
+        cutoff_date = today - timedelta(days=days)
         
         recent = [d for d in self.decision_history if d.timestamp >= cutoff_date]
         

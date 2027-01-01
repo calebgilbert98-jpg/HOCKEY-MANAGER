@@ -26,12 +26,9 @@ _D_POSITIONS = ("L", "R")
 def line_players(team: Any, unit: str = "F", num: int = 1) -> List[Any]:
     """Players on a numbered forward line (1-4) or D pair (1-3)."""
     try:
-        lineup = getattr(team, "lineup", None) or {}
-        if unit == "F":
-            keys = [f"F{num}_{p}" for p in _F_POSITIONS]
-        else:
-            keys = [f"D{num}_{p}" for p in _D_POSITIONS]
-        return [lineup[k] for k in keys if lineup.get(k) is not None]
+        from deployment_policy import _unit_players
+        return _unit_players(getattr(team, "lineup", None) or {},
+                             "F" if unit == "F" else "D", num)
     except Exception:
         return []
 

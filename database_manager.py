@@ -428,7 +428,8 @@ class DatabaseManager:
         """Generate a new draft class for the specified year."""
         print(f"Generating {year} draft class (quality: {quality})...")
         
-        draft_class = generate_draft_class(size, quality=quality)
+        draft_class = generate_draft_class(
+            size, quality=quality, draft_year=year)
         
         # Add to database
         for player in draft_class:

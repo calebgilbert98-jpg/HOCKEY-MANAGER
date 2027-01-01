@@ -3396,11 +3396,17 @@ class DraftScreen(BaseScreen):
                 self._avail_list.setCurrentItem(item)
         QTimer.singleShot(0, lambda: _sb.setValue(min(_pos, _sb.maximum())))
 
+    def _open_team(self, name):
+        opener = getattr(self.main_window, "open_team", None)
+        if callable(opener):
+            opener(name)
+
     def _on_avail_clicked(self, item):
         p = item.data(Qt.UserRole)
         self._selected = p
         for r in getattr(self, "_avail_rows", []):
-            r.set_selected(r._prospect is p)
+            r.set_selected(
+                str(r._prospect.get("id")) == str(p.get("id")))
         self._btn_draft.setEnabled(True)
         self._btn_short.setEnabled(True)
         if hasattr(self, "_btn_queue"):
@@ -3749,7 +3755,7 @@ class DraftScreen(BaseScreen):
                 tb.setCursor(Qt.PointingHandCursor)
                 style_text(tb, "accent_light", None, None, extra="text-align: left; padding: 0;")
                 tb.clicked.connect(
-                    lambda _=False: self._navigate("team"))
+                    lambda _=False, n=it["team"]: self._open_team(n))
                 top.addWidget(tb)
             top.addStretch()
             bl.addLayout(top)
@@ -3813,7 +3819,7 @@ class DraftScreen(BaseScreen):
                     tb.setCursor(Qt.PointingHandCursor)
                     style_text(tb, "accent_light", None, None, extra="padding: 0;")
                     tb.clicked.connect(
-                        lambda _=False: self._navigate("team"))
+                        lambda _=False, n=tn: self._open_team(n))
                     chips.addWidget(tb)
                 chips.addStretch()
                 bl.addLayout(chips)

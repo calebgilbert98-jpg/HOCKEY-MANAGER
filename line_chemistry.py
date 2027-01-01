@@ -1024,7 +1024,9 @@ def _display_name(p: Any) -> str:
 def _is_defenseman(p: Any) -> bool:
     """True if the player's position is a defense slot. Never raises."""
     try:
-        pos = getattr(p, "position", None)
+        pos = getattr(p, "primary_position", None)
+        if pos is None:
+            pos = getattr(p, "position", None)
         if pos is None:
             return False
         try:

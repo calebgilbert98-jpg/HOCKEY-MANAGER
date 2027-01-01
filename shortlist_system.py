@@ -99,6 +99,17 @@ class ShortlistManager:
     # global file is never deleted -- old saves keep working.
     GLOBAL_SAVE_FILE = "saves/shortlist.json"
 
+    @staticmethod
+    def _path(rel):
+        """The player's data folder in the installed game; the working
+        folder in a source checkout, as before."""
+        import sys
+        if os.path.isabs(rel) or not (getattr(sys, "frozen", False)
+                                      or os.environ.get("PD_USER_DATA")):
+            return rel
+        import user_paths
+        return os.path.join(user_paths.user_data_dir(), rel)
+
     def __init__(self, save_key=None):
         """save_key: stable per-save id (trade_market.league_shortlist_key).
         None keeps the legacy global file -- old callers keep working."""
@@ -111,10 +122,10 @@ class ShortlistManager:
         if save_key:
             import re as _re
             _safe = _re.sub(r"[^A-Za-z0-9_-]", "_", str(save_key))[:48] or "save"
-            self.save_file = os.path.join("saves", "shortlists",
-                                          f"{_safe}.json")
+            self.save_file = self._path(
+                os.path.join("saves", "shortlists", f"{_safe}.json"))
         else:
-            self.save_file = self.GLOBAL_SAVE_FILE
+            self.save_file = self._path(self.GLOBAL_SAVE_FILE)
         _fresh = not os.path.exists(self.save_file)
         self.load_shortlist()
         if _fresh and save_key:

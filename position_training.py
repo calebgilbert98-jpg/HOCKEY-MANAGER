@@ -146,8 +146,17 @@ def performance_modifier(player, position):
     return 0.70 + 0.30 * math.pow(max(0, fam) / 100.0, 0.7)
 
 
-def train_position(player, target_pos, coaching_quality=50):
+def trained_today(player, on_date=None):
+    """True when he already had his one position session this game day."""
+    return (on_date is not None
+            and getattr(player, "last_position_training", "")
+            == str(on_date)[:10])
+
+
+def train_position(player, target_pos, coaching_quality=50, on_date=None):
     """One training session toward a new position.
+
+    With on_date (the game date), one session per player per day.
     Returns (new_familiarity, gained_this_session).
     Gains scale with age (young faster), hockey IQ, coaching,
     and diminish as familiarity approaches 100."""
@@ -162,6 +171,8 @@ def train_position(player, target_pos, coaching_quality=50):
     current = get_familiarity(player, tk)
     if current >= 99.5:
         return 100.0, 0.0
+    if trained_today(player, on_date):
+        return current, 0.0
     try:
         age = int(getattr(player, 'age', 25) or 25)
     except Exception:
@@ -198,6 +209,8 @@ def train_position(player, target_pos, coaching_quality=50):
                 player.position_familiarity is None:
             player.position_familiarity = {}
         player.position_familiarity[tk] = new_fam
+        if on_date is not None:
+            player.last_position_training = str(on_date)[:10]
     except Exception:
         pass
     return new_fam, new_fam - current

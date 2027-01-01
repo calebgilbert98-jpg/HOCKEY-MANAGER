@@ -498,16 +498,17 @@ def room_state(team: Any) -> Dict[str, Any]:
 
 
 def rookie_minutes_share(team: Any) -> float:
-    """Share of team GP skated by U23 skaters (0..1). Never raises."""
+    """Average share of team games played by each U23 skater on the
+    roster (0..1). Goalies do not count. Never raises."""
     try:
+        from position_utils import is_goalie as _shared_is_goalie
         gp = team_games_played(team)
         if gp <= 0:
             return 0.0
         shares = []
         for p in getattr(team, "roster", None) or []:
             try:
-                if str(getattr(p, "primary_position", "")
-                       or getattr(p, "position", "")).upper() == "G":
+                if _shared_is_goalie(p):
                     continue
                 if float(getattr(p, "age", 30)) >= 23:
                     continue

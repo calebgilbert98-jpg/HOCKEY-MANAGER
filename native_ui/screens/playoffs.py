@@ -29,7 +29,7 @@ from native_ui.theme import TOKENS, style_text
 ROUND_LABELS = {
     "wild_card": "Round 1",
     "division_semifinals": "Round 2",
-    "division_finals": "Division Finals",
+    "division_finals": "Conference Finals",
     "conference_finals": "Conference Finals",
     "stanley_cup_final": "Stanley Cup Final",
 }

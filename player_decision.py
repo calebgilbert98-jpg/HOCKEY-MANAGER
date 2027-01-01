@@ -278,10 +278,11 @@ def _team_strength(team, league) -> float:
 
 
 def _position_group(player) -> str:
-    pos = str(getattr(player, "primary_position", "") or "").upper()
-    if "G" in pos and len(pos) <= 2:
+    pos = getattr(player, "primary_position", "") or ""
+    pos = str(getattr(pos, "value", pos)).upper()
+    if pos in ("G", "GOALIE"):
         return "G"
-    if pos.startswith("D"):
+    if pos in ("D", "LD", "RD", "DEFENSE"):
         return "D"
     return "F"
 

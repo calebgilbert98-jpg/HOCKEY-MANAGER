@@ -251,7 +251,7 @@ def _roll_incidents(home: Any, away: Any, home_score: int, away_score: int,
                 try:
                     from reputation_system import \
                         get_rivalry_heat as _gr_heat
-                    _rh = _gr_heat(rivalries, _ht, _vt)
+                    _rh = _gr_heat(rivalries, _ht, _vt).get("heat", 0)
                 except Exception:
                     _rh = 0.0
                 try:

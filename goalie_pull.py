@@ -133,9 +133,11 @@ def use_timeout(sim, team, reason):
                     TIMEOUT_RECOVERY as _W3_TR,
                     fatigue_recovery_mult as _w3_rec,
                     sync_game_energy as _w3_sync,
+                    energy_ceiling as _w3_ceil,
                 )
             except Exception:
                 _W3_TR, _w3_rec, _w3_sync = 8.0, None, None
+                _w3_ceil = None
             for p in sim._get_on_ice(team):
                 if _goalie is not None and \
                         getattr(p, "primary_position", None) == _goalie:
@@ -145,7 +147,8 @@ def use_timeout(sim, team, reason):
                     # W3: timeout breather scales with the stamina blend --
                     # high-stamina players get more out of the rest.
                     _rec = _W3_TR * (_w3_rec(p) if _w3_rec else 1.0)
-                    _new = min(100.0, float(pf.get(p.id, 80)) + _rec)
+                    _new = min(_w3_ceil(p) if _w3_ceil else 100.0,
+                               float(pf.get(p.id, 80)) + _rec)
                     pf[p.id] = _new
                     if _w3_sync is not None:
                         try:

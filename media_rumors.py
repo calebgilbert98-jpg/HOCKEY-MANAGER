@@ -303,6 +303,8 @@ def _b_rental_expiring(ctx):
                 yrs = getattr(c, "years_remaining", None)
                 if yrs is None or yrs > 1:
                     continue
+                if getattr(t, "team_name", "") not in bottom:
+                    continue  # a contender is not selling
                 ovr = _ovr(p)
                 if ovr < 76 or _pos_group(_pos_str(p)) == "G":
                     continue
@@ -912,7 +914,9 @@ def invalidate_cache():
 # ---------------------------------------------------------------------------
 def _team_code(team):
     try:
-        return str(getattr(team, "city", "") or "")[:3].upper() or "???"
+        from playoff_system import team_abbr
+        name = getattr(team, "team_name", "") or getattr(team, "city", "")
+        return team_abbr(name) or "???"
     except Exception:
         return "???"
 

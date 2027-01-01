@@ -1069,9 +1069,16 @@ class StatsScreen(BaseScreen):
             pairs, _ = _leader_players(self.game)
         pairs = _apply_leader_filters(pairs, "All", self.fmin_gp,
                                       self.fteam)
+        # Same floor as the Overview's save % leaders: one good night
+        # must not top the table. The Min GP box can only raise it.
+        max_gp = max((int(_pstat(p, "games_played") or 0)
+                      for p, _t in pairs if _is_goalie(p)), default=0)
+        min_gp = max(3, int(max_gp * 0.15)) if max_gp >= 10 else 0
         ranked = []
         for p, tname in pairs:
             if not _is_goalie(p):
+                continue
+            if int(_pstat(p, "games_played") or 0) < min_gp:
                 continue
             gsax = 0.0
             if am is not None:
@@ -2005,9 +2012,9 @@ class StatsScreen(BaseScreen):
                 if r.get("player") is not None:
                     nm_item.setData(Qt.UserRole + 7, r["player"])
                 t.setItem(i, 1, nm_item)
-            if r.get("player") is not None:
-                from .base import decorate_player_row
-                decorate_player_row(t, i, r["player"], 1, None, None)
+                if r.get("player") is not None:
+                    from .base import decorate_player_row
+                    decorate_player_row(t, i, r["player"], 1, None, None)
                 t.setItem(i, 2, QTableWidgetItem(r["record"]))
                 for j, k in enumerate(("current", "target", "needed"),
                                       start=3):

@@ -242,22 +242,24 @@ class UniversePackWizard(QWidget):
                     p.get("team_id"), 0) + float(p.get("salary") or 0)
                 if p.get("rating", 0) > best.get(p.get("team_id"), (0, ""))[0]:
                     best[p.get("team_id")] = (
-                        p["rating"],
+                        p.get("rating", 0),
                         f"{p.get('first_name', '')} {p.get('last_name', '')}")
         self._team_list.clear()
         self._team_combo.clear()
         for t in pack.get("teams") or []:
-            top = best.get(t["id"], (0, ""))
+            # A pack that failed validation may miss any of these.
+            tid, tname = t.get("id"), str(t.get("name") or "?")
+            top = best.get(tid, (0, ""))
             item = QListWidgetItem(
-                f"{t.get('abbr', ''):4} {t['name']} — {t['division']} · "
-                f"${payroll.get(t['id'], 0) / 1e6:.1f}M · "
+                f"{t.get('abbr', ''):4} {tname} — {t.get('division', '?')} · "
+                f"${payroll.get(tid, 0) / 1e6:.1f}M · "
                 f"star {top[1].split()[-1] if top[1] else ''} ({top[0]})")
             color = t.get("secondary_color") or t.get("primary_color")
             if color:
                 item.setForeground(QColor(color))
-            item.setData(Qt.UserRole, t["name"])
+            item.setData(Qt.UserRole, tname)
             self._team_list.addItem(item)
-            self._team_combo.addItem(t["name"])
+            self._team_combo.addItem(tname)
         lines = []
         if self.validation["ok"]:
             lines.append("✓ Validation passed — pack structure, rosters, "

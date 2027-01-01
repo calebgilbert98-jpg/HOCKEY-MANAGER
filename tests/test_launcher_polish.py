@@ -140,7 +140,7 @@ try:
     from PySide6.QtWidgets import QApplication
     _APP = QApplication.instance() or QApplication([])
     HAVE_QT = True
-except Exception:
+except ImportError:
     HAVE_QT = False
 
 

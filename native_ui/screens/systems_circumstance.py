@@ -45,7 +45,7 @@ class SystemsCircumstanceScreen(BaseScreen):
                 an = getattr(a, "team_name", a)
                 if my not in (hn, an):
                     continue
-                if today is not None and d is not None and d <= today:
+                if today is not None and d is not None and d < today:
                     continue
                 if best is None or (d is not None and d < best[0]):
                     best = (d, h, a)

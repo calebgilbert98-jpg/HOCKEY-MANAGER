@@ -236,8 +236,10 @@ def staff_morale_tick(team: Any, win_pct: Optional[float] = None,
             try:
                 # Float precision lives in _morale_float (display stays int);
                 # crossing detection needs the unrounded trajectory.
-                cur = float(getattr(stf, "_morale_float",
-                                    _num(stf, "morale", BASELINE)))
+                shown = _num(stf, "morale", BASELINE)
+                cur = float(getattr(stf, "_morale_float", shown))
+                if int(round(cur)) != int(round(shown)):
+                    cur = float(shown)  # something else moved his morale
                 tgt = morale_target(stf, team, win_pct, ctx)
                 new = _clamp(cur + (tgt - cur) * TICK_PULL, 1.0, 100.0)
                 stf._morale_float = new

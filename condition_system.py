@@ -121,6 +121,18 @@ def _set_condition(player, value):
     return get_condition(player)
 
 
+#: Condition of a player back from years out. Starts him at about 84 of
+#: 100 energy; normal rest and conditioning bring him back.
+LONG_LAYOFF_CONDITION = 55.0
+
+
+def return_from_long_layoff(player):
+    """A comeback after a very long absence starts out of game shape.
+    Only ever lowers condition; attributes are untouched. Never raises."""
+    return _set_condition(player,
+                          min(get_condition(player), LONG_LAYOFF_CONDITION))
+
+
 def seed_day_one_condition(players) -> int:
     """Day-one variance (P9): nobody arrives at camp at a flat 100.
 
@@ -678,9 +690,9 @@ def energy_drain_per_s(player, on_pk=False, on_pp=False, zone_mult=1.0):
         elif on_pp:
             rate *= 0.7
         try:
-            stamina = float(getattr(player, "stamina", 50) or 50)
+            stamina = float(getattr(player, "stamina", 70) or 70)
         except (TypeError, ValueError):
-            stamina = 50.0
+            stamina = 70.0
         rate *= (1.3 - stamina / 100.0)
         rate *= max(0.0, float(zone_mult or 1.0))
         return max(0.0, rate)

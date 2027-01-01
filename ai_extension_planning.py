@@ -369,7 +369,11 @@ def project_extension_cost(player, ask_fn: Callable, identity=None,
         factor = 1.0 + miss * 0.20
     try:
         from salary_cap_system import league_minimum_salary as _lms
-        floor = int(_lms())
+        # The next deal starts when this one runs out.
+        from salary_cap_system import _season_year_or_current as _sy
+        left = int(getattr(getattr(player, "contract", None),
+                           "years_remaining", 0) or 0)
+        floor = int(_lms(_sy(None) + max(0, left)))
     except Exception:
         floor = 775_000
     try:

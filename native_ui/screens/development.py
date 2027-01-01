@@ -29,6 +29,7 @@ from .base import (BaseScreen, clear_layout, cross_link_row, pos_pill,
 from .spice import (heatmap_panel, initials_disc, severity_pill,
                     sparkline_panel, tier_colour)
 from ..widgets.attribute_bar import AttributeBar
+from native_ui.safe import safe_call
 from native_ui.dialogs import modal
 from native_ui.theme import TOKENS, style_text
 
@@ -1065,9 +1066,18 @@ class DevelopmentScreen(BaseScreen):
             return
         gm, team = self._gm_team()
         try:
+            today = (getattr(self.game, "current_date", None)
+                     or getattr(gm, "current_date", None))
+            if _pt.trained_today(player, today):
+                modal.information(
+                    self, "Positional Training",
+                    f"{getattr(player, 'full_name', 'He')} already had a "
+                    "session today. Advance a day first.")
+                return
             old_fam = _pt.get_familiarity(player, target)
             cq = self._coaching_quality(team)
-            new_fam, gain = _pt.train_position(player, target, cq)
+            new_fam, gain = _pt.train_position(
+                player, target, cq, on_date=today)
             try:
                 player.position_training_target = target
             except Exception:
@@ -1370,6 +1380,14 @@ class DevelopmentScreen(BaseScreen):
             out.append(r)
         return out
 
+    def _shown_potential(self, p):
+        """Centre of the scouted range shown everywhere else; the true
+        ceiling stays hidden."""
+        from .fog_display import pot_band
+        _gm, team = self._gm_team()
+        return safe_call(lambda: float(pot_band(p, team=team)[1]), 50.0,
+                         context="development/potential")
+
     def _load_analytics(self):
         """Web parity: api_development_analytics payload."""
         roster, ahl, prospects = self._squads()
@@ -1380,7 +1398,7 @@ class DevelopmentScreen(BaseScreen):
             "avg_age": round(sum(getattr(p, "age", 0) or 0
                                  for p in all_players) / total, 1)
             if total else 0,
-            "avg_potential": round(sum(getattr(p, "potential", 50) or 50
+            "avg_potential": round(sum(self._shown_potential(p)
                                        for p in all_players) / total, 1)
             if total else 0,
         }
@@ -1394,7 +1412,7 @@ class DevelopmentScreen(BaseScreen):
                 continue
             positions.append({
                 "position": g, "count": len(ps),
-                "avg_potential": round(sum(getattr(p, "potential", 50) or 50
+                "avg_potential": round(sum(self._shown_potential(p)
                                            for p in ps) / len(ps), 1),
             })
         age_bands = []

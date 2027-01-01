@@ -147,8 +147,8 @@ def _weeks_owed(prog: dict, on_date: Optional[date]) -> int:
     elapsed week since max(Jul 1, assigned), so a date jump (bulk sim,
     auto-advance, save loaded in August) catches up instead of silently
     skipping the summer. Sessions for a future summer never run early;
-    a finished summer (Sep+) owes the remainder so camp reports are
-    complete even if nobody ticked in August.
+    a finished summer (Sep+) owes every week since he was assigned, so
+    camp reports are complete even if nobody ticked in August.
     """
     done = int(prog.get("weeks_done") or 0)
     if on_date is None:
@@ -158,10 +158,10 @@ def _weeks_owed(prog: dict, on_date: Optional[date]) -> int:
         return 0  # assigned ahead of time; summer hasn't started
     assigned = _as_date(prog.get("assigned")) or date(summer, 7, 1)
     start = max(date(summer, OFFSEASON_START_MONTH, 1), assigned)
-    if on_date >= date(summer, CAMP_REPORT_MONTH, 1):
-        target = MAX_WEEKS
-    else:
-        target = min(MAX_WEEKS, (on_date - start).days // 7 + 1)
+    until = min(on_date, date(summer, CAMP_REPORT_MONTH, 1))
+    target = (min(MAX_WEEKS, (until - start).days // 7 + 1)
+              if until > start or on_date < date(summer, CAMP_REPORT_MONTH, 1)
+              else 0)
     return max(0, target - done)
 
 

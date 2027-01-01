@@ -9,7 +9,7 @@ as first-class citizens that make systems visible on the ice.
 
 This module goes one step further: every category carries true NHL systems
 with real exemplars, an overall coach philosophy layer, and full power-play /
-penalty-kill catalogs. Minimum six options per playstyle, so every team can
+penalty-kill catalogs. Every category offers a real choice, so every team can
 be true to its identity — or copy what's working for someone else.
 
 Engine contract
@@ -1960,7 +1960,12 @@ def offseason_copycat(league: Any, rng=None) -> list:
                 fam = team_family(team)
                 # Weighted pick, then roll off categories the champ doesn't
                 # improve on — filtered by philosophy and personnel.
-                order = list(rng.choices(cats, weights=weights, k=len(cats)))
+                # Weighted order without repeats, so every category gets a
+                # look (Efraimidis-Spirakis keys).
+                order = [c for _key, c in sorted(
+                    ((rng.random() ** (1.0 / w), c)
+                     for c, w in zip(cats, weights) if w > 0),
+                    reverse=True)]
                 for cat in order:
                     want = champ_sys.get(cat)
                     if not want or mine.get(cat) == want:

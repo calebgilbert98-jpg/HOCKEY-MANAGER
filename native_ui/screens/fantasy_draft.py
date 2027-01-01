@@ -121,6 +121,16 @@ def _same_team(a, b):
     return na is not None and na == nb
 
 
+def _other_human(mgr, team):
+    """True when another person runs the club on the clock (a friend in
+    a multiplayer league). The computer never picks for them: the host
+    enters the pick they ask for."""
+    if team is None or _same_team(team, getattr(mgr, "user_team", None)):
+        return False
+    from game_classes import is_human_managed
+    return bool(is_human_managed(team))
+
+
 def _fmt_salary(v):
     try:
         return f"${int(v or 0):,}"
@@ -491,8 +501,9 @@ def _run_ai(mgr, max_picks=4000, live_rounds=40):
         if cur is None:
             break
         if _same_team(getattr(cur, "team", None),
-                      getattr(mgr, "user_team", None)):
-            break  # always pause on the user's pick (no auto phase)
+                      getattr(mgr, "user_team", None)) \
+                or _other_human(mgr, getattr(cur, "team", None)):
+            break  # always pause on a person's pick (no auto phase)
         try:
             ai_pick = mgr.make_ai_pick(cur.team)
         except Exception:
@@ -638,6 +649,9 @@ def advance_fantasy_draft(game, whole=False, step=False):
             return "the draft is already complete"
         if _same_team(cur.team, getattr(mgr, "user_team", None)):
             return "your pick -- draft a player, or Auto-pick"
+        if _other_human(mgr, cur.team):
+            return (f"{cur.team.team_name} is run by another player -- "
+                    "enter their pick, or Auto-pick")
         pick = mgr.make_ai_pick(cur.team)
         if pick is None or not mgr.make_pick(pick):
             return "pick failed"
@@ -647,7 +661,7 @@ def advance_fantasy_draft(game, whole=False, step=False):
         n = 0
         while not mgr.is_draft_complete() and n < 4000:
             cur = mgr.get_current_pick()
-            if cur is None:
+            if cur is None or _other_human(mgr, cur.team):
                 break
             try:
                 pick = mgr.make_ai_pick(cur.team)
@@ -686,7 +700,8 @@ def make_fantasy_pick(game, player_id):
             mgr.user_team = user_team
         except Exception:
             _logger.debug("suppressed exception", exc_info=True)
-    if not _same_team(getattr(cur, "team", None), user_team):
+    if not _same_team(getattr(cur, "team", None), user_team) \
+            and not _other_human(mgr, getattr(cur, "team", None)):
         tn = safe_call(lambda: getattr(cur.team, "team_name", "?"), "?", context="fantasy_draft/make_fantasy_pick")
         return f"not your turn -- {tn} is on the clock"
     player = None
@@ -797,18 +812,24 @@ def auto_pick_user(game):
     if mgr is None:
         return "No active draft."
     cur = mgr.get_current_pick()
-    if cur is None or not _same_team(cur.team, getattr(mgr, "user_team", None)):
+    if cur is None:
+        return "Not your pick."
+    other = _other_human(mgr, cur.team)
+    if not other and not _same_team(cur.team,
+                                    getattr(mgr, "user_team", None)):
         return "Not your pick."
     # Top queued LEGAL player (a queued target can become cap/quota
     # illegal as the roster fills; auto-pick must not stall on him).
-    for qp in mgr.queue_players():
+    # The queue is the host's own; never spend it on a friend's club.
+    for qp in ([] if other else mgr.queue_players()):
         try:
             legal, _why = mgr.pick_legality(cur.team, qp)
         except Exception:
             legal = True
         if legal:
             return make_fantasy_pick(game, str(getattr(qp, "id", "")))
-    team = getattr(mgr, "user_team", None) or _user_team(game)
+    team = (cur.team if other else
+            getattr(mgr, "user_team", None) or _user_team(game))
     recs = mgr.assistant_recommendations(team, 1) if team else []
     if not recs:
         return "No recommendation available."
@@ -1077,7 +1098,11 @@ def get_fantasy_status(game):
                 "round": safe_call(lambda: int(
                     getattr(cur, "round_num", 0) or 0), 0, context="fantasy_draft/get_fantasy_status"),
                 "team": cname,
-                "is_user_pick": _same_team(cteam, user_team),
+                # A person picks here: the user, or (in multiplayer) the
+                # host entering a friend's choice.
+                "is_user_pick": (_same_team(cteam, user_team)
+                                 or _other_human(mgr, cteam)),
+                "for_friend": _other_human(mgr, cteam),
             }
         try:
             status["draft_order"] = [
@@ -2262,10 +2287,13 @@ class FantasyDraftScreen(BaseScreen):
         self._count_lbl.setText(
             f"Pick {cur.get('overall', '?')} of {st.get('total_picks', '?')} "
             f"· Round {cur.get('round', '?')}")
-        self._kicker_lbl.setText("YOUR TURN" if mine else "ON THE CLOCK")
+        friend = bool(cur.get("for_friend"))
+        self._kicker_lbl.setText("FRIEND'S TURN" if friend else
+                                 "YOUR TURN" if mine else "ON THE CLOCK")
         self._big_lbl.setText(
             f"Pick #{cur.get('overall', '?')}: {cur.get('team', '')} "
-            + ("— you are up!" if mine else "selecting…"))
+            + ("— ask their GM, then draft for them" if friend else
+               "— you are up!" if mine else "selecting…"))
         _nd = st.get("needs") or {}
         self._dim_lbl.setText(
             f"{st.get('picks_made', 0)} of {st.get('total_picks', 0)} "
@@ -2277,7 +2305,7 @@ class FantasyDraftScreen(BaseScreen):
             f"of {_fmt_salary((st.get('needs') or {}).get('cap'))}")
 
         secs = (st.get("settings") or {}).get("timer_seconds", 0)
-        if mine and secs:
+        if mine and secs and not friend:
             if self._timer_left is None:
                 self._timer_left = secs
             self._count_base = self._count_lbl.text()

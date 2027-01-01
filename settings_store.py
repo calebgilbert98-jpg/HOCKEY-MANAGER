@@ -10,9 +10,12 @@ tests/test_struct5_laneD_architecture.py). settings.json path
 resolution is identical: this module lives beside settings_window.
 """
 import json
+import logging
 import os
 
 import user_paths
+
+_log = logging.getLogger(__name__)
 
 
 def default_settings():
@@ -95,8 +98,8 @@ def load_settings(path=None):
     settings = default_settings()
     try:
         if os.path.exists(settings_file):
-            with open(settings_file, 'r') as f:
+            with open(settings_file, 'r', encoding='utf-8') as f:
                 _merge_settings(settings, json.load(f))
     except Exception as e:
-        print(f"Error loading settings: {e}")
+        _log.warning("could not load settings, using defaults: %s", e)
     return settings

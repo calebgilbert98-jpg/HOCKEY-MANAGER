@@ -1196,6 +1196,8 @@ class ReplayScreen(BaseScreen):
                 a["playhead"] = max(a["playhead"], target)
             self._step_flight(dt)
             self._render_anim_chrome()
+            if len(self._anim_rows) != len(self._feed_anim_rows or []):
+                self._refresh_anim_feed()
             self._apply_camera()
             if (a["cursor"] >= len(evs)
                     and a["playhead"] >= a["t_max"]):
@@ -1497,8 +1499,15 @@ class ReplayScreen(BaseScreen):
         # the viewport has its real size or the rink stays tiny.
         QTimer.singleShot(0, lambda: self._apply_camera(fit=True))
 
+    def hideEvent(self, event):
+        # No 33 ms tick while another screen is open.
+        self._anim_timer.stop()
+        super().hideEvent(event)
+
     def showEvent(self, event):
         super().showEvent(event)
+        if self._mode == "animated" and self._playing:
+            self._anim_timer.start()
         QTimer.singleShot(0, lambda: self._apply_camera(fit=True))
 
     def _render_anim_chrome(self):

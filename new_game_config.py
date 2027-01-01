@@ -25,15 +25,15 @@ DATABASE_SIZES = {
     },
     "small": {
         "label": "Small",
-        "tagline": "~2,500 players \u2022 fastest",
+        "tagline": "~2,000 players \u2022 fastest",
         "desc": "Quick careers and low-spec machines. NHL + AHL generate "
-                "about 2,500 players.",
+                "about 2,000 players.",
         "total_players": 2000,
         "prospects_per_draft": 60,
     },
     "medium": {
         "label": "Medium",
-        "tagline": "~6,000 players \u2022 recommended",
+        "tagline": "~6,000 players \u2022 balanced",
         "desc": "Balanced depth for most players. NHL + AHL generate "
                 "about 6,000 players.",
         "total_players": 6000,
@@ -41,9 +41,9 @@ DATABASE_SIZES = {
     },
     "large": {
         "label": "Large",
-        "tagline": "~12,000 players \u2022 slowest",
+        "tagline": "~15,000 players \u2022 slowest",
         "desc": "Deep prospect pools and full farm systems. NHL + AHL "
-                "generate about 12,000 players; generation and simming "
+                "generate about 15,000 players; generation and simming "
                 "take noticeably longer.",
         "total_players": 15000,
         "prospects_per_draft": 400,

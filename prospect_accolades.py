@@ -324,7 +324,8 @@ def _bump_rep(player: Any, pts: int) -> None:
         import reputation_system as _rs
         _rs.ensure_reputation_fields(player)
         cur = int(getattr(player, "reputation", 0) or 0)
-        player.reputation = max(0, min(PROSPECT_REP_CAP, cur + int(pts)))
+        player.reputation = max(
+            cur, min(PROSPECT_REP_CAP, cur + int(pts)))
     except Exception:
         pass
 

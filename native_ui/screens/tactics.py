@@ -274,8 +274,9 @@ class TacticsScreen(BaseScreen):
         # changed (career switch in the same session), drop the pending
         # map rather than letting another career's stages leak onto it.
         team = self._team
-        marker = (id(team), getattr(team, "team_name", None)) \
-            if team is not None else None
+        # By name: a multiplayer sync swaps in a new object for the same club.
+        marker = (getattr(team, "team_name", None)
+                  if team is not None else None)
         if marker != self._pending_team_marker:
             self._pending.clear()
             # T6: legacy stages belong to the same team -- drop them too.

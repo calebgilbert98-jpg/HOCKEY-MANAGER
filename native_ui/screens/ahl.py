@@ -1102,6 +1102,7 @@ class AhIScreen(BaseScreen):
     def refresh(self):
         idx = self._tabs.currentIndex()
         name = ["standings", "scores", "calder", "team", "prospects"][idx]
-        self._loaded.pop(name, None)
+        # Every tab is stale now; the others reload when opened.
+        self._loaded.clear()
         self._loaded[name] = True
         self._load_tab(name)

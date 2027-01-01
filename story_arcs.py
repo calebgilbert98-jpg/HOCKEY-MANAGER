@@ -151,14 +151,15 @@ def _find_player(app, player_id) -> Tuple[Optional[Any], Optional[Any]]:
     try:
         want = str(player_id)
         for t in _iter_teams(app):
-            for p in getattr(t, "roster", None) or []:
-                try:
-                    pid = getattr(p, "id", None)
-                    if pid is None or str(pid) != want:
+            for squad in ("roster", "ahl_roster", "prospects"):
+                for p in getattr(t, squad, None) or []:
+                    try:
+                        pid = getattr(p, "id", None)
+                        if pid is None or str(pid) != want:
+                            continue
+                        return p, t
+                    except Exception:
                         continue
-                    return p, t
-                except Exception:
-                    continue
     except Exception:
         pass
     return None, None

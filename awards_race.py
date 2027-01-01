@@ -629,7 +629,8 @@ def adams_race(teams: List[Any]) -> List[Dict[str, Any]]:
         expected = 0.300 + (avg_ovr - 70) * 0.0175
         actual = _team_points_pct(t)
         over = actual - expected
-        coach = getattr(t, "coach", None)
+        from coach_checkins import get_head_coach
+        coach = get_head_coach(t) or getattr(t, "coach", None)
         coach_name = (getattr(coach, "full_name", None)
                       or getattr(coach, "name", None) or "Head Coach")
         out.append({"team": getattr(t, "team_name", "?"), "score": over,

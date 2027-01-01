@@ -230,11 +230,11 @@ def _record_first_star_moment(player: Any, star: Dict[str, Any],
     hs = game_result.get("home_score", 0) or 0
     aws = game_result.get("away_score", 0) or 0
     if tname == home_name:
-        mine, theirs, result = hs, aws, "W"
+        mine, theirs = hs, aws
     else:
-        mine, theirs, result = aws, hs, "L"
-        if tname == "":
-            result = ""
+        mine, theirs = aws, hs
+    result = "" if not tname or mine == theirs else (
+        "W" if mine > theirs else "L")
     score_str = f"{mine}-{theirs} {result}".strip()
     dstr = game_date.isoformat() if hasattr(game_date, "isoformat") \
         else str(game_date or "")

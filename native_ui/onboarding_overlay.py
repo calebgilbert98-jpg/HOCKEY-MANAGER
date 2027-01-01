@@ -128,6 +128,10 @@ def is_mp_game(game):
             return True
         if _as_bool(getattr(obj, "multiplayer", False)):
             return True
+        # A live LAN game, as host or as a joined client.
+        if (getattr(obj, "mp_host", None) is not None
+                or getattr(obj, "mp_client", None) is not None):
+            return True
     league = getattr(gm, "league", None) or getattr(game, "league", None)
     state = getattr(league, "revolutionary_state", None)
     if isinstance(state, dict):

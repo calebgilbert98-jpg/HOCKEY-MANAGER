@@ -161,9 +161,13 @@ class TacticalReportTab(QWidget):
         gm = _gm(self.game)
         user = safe_call(lambda: gm.user_team, context="why/team")
         name = getattr(user, "team_name", None)
-        rep = tr.report_from_game_result(self._results[idx],
-                                         focus_name=name)
+        rep = safe_call(lambda: tr.report_from_game_result(
+            self._results[idx], focus_name=name), context="why/report")
         self._report = rep
+        if not rep:
+            self._headline.setText("No report could be built for this game.")
+            self._strip.setText("")
+            return
         color = GOOD if rep["result"] == "W" else \
             BAD if rep["result"] == "L" else WARN
         self._headline.setText(

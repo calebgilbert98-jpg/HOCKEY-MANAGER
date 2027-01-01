@@ -126,8 +126,15 @@ def days_on_ir(player: Any, current_date: Any) -> int:
         if not raw:
             return 0
         placed = date.fromisoformat(str(raw)[:10])
-        today = current_date if hasattr(current_date, "year") else date.today()
-        return max(0, (today - placed).days)
+        if hasattr(current_date, "date"):
+            current_date = current_date.date()
+        if not hasattr(current_date, "year"):
+            # No game date given: the career's calendar, never the PC's.
+            import reputation_system as _rs
+            current_date = _rs._now()
+            if hasattr(current_date, "date"):
+                current_date = current_date.date()
+        return max(0, (current_date - placed).days)
     except Exception:
         return 0
 
@@ -279,7 +286,7 @@ def effective_cap_ceiling(team: Any) -> int:
         cap = int(getattr(team, "salary_cap", _scs.DEFAULT_CAP)
                   or _scs.DEFAULT_CAP)
     except Exception:
-        cap = 88_000_000
+        cap = 104_000_000
     try:
         return cap + ltir_relief(team)
     except Exception:
@@ -315,7 +322,7 @@ def can_activate_from_ltir(team: Any, player: Any) -> Tuple[bool, str]:
             cap = int(getattr(team, "salary_cap", _scs.DEFAULT_CAP)
                       or _scs.DEFAULT_CAP)
         except Exception:
-            cap = 88_000_000
+            cap = 104_000_000
         charge = int(_scs.gate_charge(team) or 0)  # fillers exempt
         if charge <= cap + pool_after:
             return True, ""
@@ -639,9 +646,8 @@ def resolve_ltir_decision(team: Any, player: Any, attempt_comeback: bool,
                           current_date: Any = None) -> Tuple[bool, str]:
     """Resolve the 3-year LTIR decision. Never raises.
 
-    attempt_comeback=True: player tries to return. Attributes decline from
-    the long layoff (age + rust), injury risk elevated. May still fail
-    physically and be forced to retire.
+    attempt_comeback=True: player tries to return. He comes back out of
+    game shape (low condition, which recovers) with a raised injury risk.
     attempt_comeback=False: player retires with dignity. Media story,
     fan farewell, Hall of Fame consideration begins.
     """
@@ -681,22 +687,12 @@ def resolve_ltir_decision(team: Any, player: Any, attempt_comeback: bool,
 
         # Attempt comeback: the hard road
         try:
-            # Rust: attributes decline from the layoff
-            import random
-            _rust = random.uniform(0.85, 0.95)  # 5-15% decline
-            for attr in ("overall", "skating", "shooting", "passing",
-                         "defense", "physical"):
-                try:
-                    _v = getattr(player, attr, None)
-                    if isinstance(_v, (int, float)) and _v > 0:
-                        setattr(player, attr, max(1, int(_v * _rust)))
-                except Exception:
-                    continue
-            # Elevated re-injury risk
-            try:
-                player.injury_prone = min(99, int(getattr(player, "injury_prone", 50) or 50) + 20)
-            except Exception:
-                pass
+            # Rust is conditioning, not lost talent: he starts short of
+            # energy and plays his way back. Attributes never change here.
+            import condition_system as _cond
+            _cond.return_from_long_layoff(player)
+            # Opens the same re-injury window as any other return.
+            player.games_since_return = 0
             # Back to IR (not LTIR) for the comeback attempt — shorter leash
             player.ir_status = "IR"
             player.ir_placed_date = _today_iso(current_date)

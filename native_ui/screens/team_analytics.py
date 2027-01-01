@@ -891,8 +891,12 @@ class TeamAnalyticsScreen(BaseScreen):
         gp = gw + gl + gotl
         if gp:
             pts = 2 * gw + gotl
-            pace = pts / gp * 82
+            league = safe_call(lambda: _resolve_gm(self.game).league,
+                               context="team_analytics/league")
+            season_games = int(getattr(league, "season_games_count", 0)
+                               or 84)
+            pace = pts / gp * season_games
             pl = _tile(page.layout(), "Season Pace")
             _big(pl, f"{pace:.0f} pts")
-            _line(pl, f"{pts} points in {gp} games — 82-game pace", dim=True)
+            _line(pl, f"{pts} points in {gp} games — {season_games}-game pace", dim=True)
         page.layout().addStretch()

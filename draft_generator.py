@@ -2,12 +2,15 @@
 # draft_generator.py
 # Creates a new class of draft-eligible players with realistic archetypes and tiered potential.
 
+import logging
 import random
 import math
 from datetime import (timedelta, date)
 from typing import (List, Tuple, Optional)
 from game_classes import Player, PlayerPosition, GameBalance
 import mesh_system
+
+_log = logging.getLogger(__name__)
 
 # Fresh-audit lane B: numeric potential range per grade.  The old map
 # defined only bare letters, so every +/- grade (the majority of a
@@ -1511,8 +1514,8 @@ def generate_draft_class(num_prospects: int = 224, quality: str = "Normal",
         _class_tilt = None
 
     # Ensure we have a minimum number of players at each position.
-    # Goalies keep a floor of 18 (real drafts take ~20-25 of 224); the 0.10
-    # share lands ~22 typically, the floor guards the low tail.
+    # Goalies keep a floor of 18 (real drafts take ~20-25 of 224); the 0.06
+    # share lands ~23 typically, the floor guards the low tail.
     position_counts = {pos: 0 for pos in PlayerPosition}
     # LD and RD are the real defence positions; the generic D is not one.
     min_per_position = {pos: 20 for pos in PlayerPosition
@@ -1633,7 +1636,7 @@ def generate_draft_class(num_prospects: int = 224, quality: str = "Normal",
                 and position_counts.get(PlayerPosition.GOALIE, 0) >= 25):
             forced_position = random.choice(_SKATER_POSITIONS)
 
-        # Age mix: mostly 18, some 19, a few 20, rare 21-24 Europeans.
+        # Age mix: mostly 18, some 19, a few 20, rare 21-22 Europeans.
         # (21+ is only legal for non-NA nationalities, so force one.)
         _age = _roll_prospect_age()
         _nat = _random_european_nationality() if _age >= 21 else None
@@ -1767,9 +1770,8 @@ def generate_draft_class(num_prospects: int = 224, quality: str = "Normal",
     # PERCEIVED-generational flag (the obvious McDavid everyone sees coming):
     # true ceiling generational AND perceived #1. Probabilistic, never
     # scheduled: the roll below is calibrated so the UNCONDITIONAL rate is
-    # ~14% (~once every 5-8 years). Only ~28% of classes have an A+
-    # consensus #1 at all, so the roll fires ~half the time such a class
-    # appears (0.50 x 0.28 ~= 0.14). A class whose top prospect isn't A+
+    # GENERATIONAL_CHANCE (0.75) of the classes that have an A+ consensus #1,
+    # and only a minority of classes have one. A class whose top prospect isn't A+
     # simply has no generational that year; some decades get two, some none.
     # Only a flagged prospect gets the #1 lock on all 32 team boards and the
     # wall-to-wall headline treatment. Everyone else -- even elite A+ names --
@@ -1777,8 +1779,8 @@ def generate_draft_class(num_prospects: int = 224, quality: str = "Normal",
     # freedom).
     crown_generational(prospects)
 
-    print(f"Generated a new draft class with {len(prospects)} prospects (quality: {quality}, draft year: {draft_year}).")
-    print(f"Potential distribution: {potential_counts}")
+    _log.info(f"Generated a new draft class with {len(prospects)} prospects (quality: {quality}, draft year: {draft_year}).")
+    _log.info(f"Potential distribution: {potential_counts}")
 
     # Prospect reputation + pre-draft junior stories: a light, one-pass
     # seeding (perceived potential only -- never hidden truth). Guarded so
@@ -1793,8 +1795,8 @@ def generate_draft_class(num_prospects: int = 224, quality: str = "Normal",
             rng=random.Random(_stable_seed(
                 'draft-class-accolades', draft_year,
                 getattr(prospects[0], 'id', '') if prospects else '')))
-        print(f"Prospect accolades: {int(_pa_stats.get('seeded', 0))} repped, "
-              f"{int(_pa_stats.get('storied', 0))} with junior stories.")
+        _log.info(f"Prospect accolades: {int(_pa_stats.get('seeded', 0))} repped, "
+                  f"{int(_pa_stats.get('storied', 0))} with junior stories.")
     except Exception:
         pass
 

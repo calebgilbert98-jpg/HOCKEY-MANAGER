@@ -1826,7 +1826,13 @@ class TradesScreen(BaseScreen):
     # -- evaluate ------------------------------------------------------------
 
     def _schedule_evaluate(self):
-        QTimer.singleShot(450, self._evaluate)
+        # One restartable timer: quick clicks evaluate once, at the end.
+        timer = getattr(self, "_eval_timer", None)
+        if timer is None:
+            timer = self._eval_timer = QTimer(self)
+            timer.setSingleShot(True)
+            timer.timeout.connect(self._evaluate)
+        timer.start(450)
 
     def _staged_values(self):
         """(give_pts, get_pts) priced directly from staged assets.

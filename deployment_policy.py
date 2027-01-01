@@ -888,10 +888,11 @@ def _fallback_lines(team: Any) -> Dict[str, List[Any]]:
     standalone (unit tests, harness games without resolution).
     """
     try:
+        from ir_system import dress_eligible
         roster = [p for p in (getattr(team, "roster", None) or [])
-                  if not _is_goalie(p)
-                  and not getattr(p, "injured", False)
-                  and not getattr(p, "suspended", False)]
+                  if not _is_goalie(p) and dress_eligible(p)
+                  and not int(getattr(p, "suspension_games_remaining", 0)
+                              or 0)]
         roster.sort(key=lambda p: _safe_tier_rep(p), reverse=True)
         fw = [p for p in roster if not _is_defenseman(p)]
         df = [p for p in roster if _is_defenseman(p)]

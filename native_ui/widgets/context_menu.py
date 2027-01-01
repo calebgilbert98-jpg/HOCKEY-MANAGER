@@ -1061,7 +1061,10 @@ class EntityContextMenu(QMenu):
         performance. Read-only; never raises."""
         try:
             import trade_engine as _te
-            total, comps = _te.player_trade_value_breakdown(player)
+            gm = getattr(main_window, "game", None)
+            gm = getattr(gm, "game_manager", None) or gm
+            total, comps = _te.player_trade_value_breakdown(
+                player, perceiver_team=getattr(gm, "user_team", None))
         except Exception:
             total, comps = None, []
         pname = getattr(player, "full_name", str(player))

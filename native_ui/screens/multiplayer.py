@@ -797,8 +797,9 @@ class MultiplayerScreen(BaseScreen):
             if pending_draft:
                 reply = modal.question(
                     self, "Fantasy Draft",
-                    "A fantasy draft is pending. Start the draft for all "
-                    "players?",
+                    "A fantasy draft is pending. Start it now? It runs on "
+                    "this computer: when a friend's club is up, the draft "
+                    "waits for you to enter the player they ask for.",
                     QMessageBox.Yes | QMessageBox.No)
                 if reply == QMessageBox.Yes:
                     self._start_mp_fantasy_draft()

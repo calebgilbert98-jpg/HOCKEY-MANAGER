@@ -2863,14 +2863,14 @@ class VisualizerEngine:
                 _playing=getattr(self,'playing',False)
                 with self._cp_lock:
                     before=len(self._checkpoints); self._build_checkpoints_budget(0.001 if _playing else 0.004)
-                    done=len(self._checkpoints)>=int(self.duration//self.CHECKPOINT_DT)
+                    done=len(self._checkpoints)>=int(self.duration//self.CHECKPOINT_DT)+1  # checkpoint 0 too
                 if done: return
                 stop.wait(0.009 if _playing else 0.002)
         self._prebuild_thread=threading.Thread(target=run,daemon=True,name='pd-cp-prebuild'); self._prebuild_thread.start(); return True
     def stop_checkpoint_prebuild(self):
         if self._prebuild_stop: self._prebuild_stop.set()
     def checkpoint_progress(self):
-        total=max(1,int(self.duration//self.CHECKPOINT_DT)); return min(1.0,len(self._checkpoints)/total)
+        total=int(self.duration//self.CHECKPOINT_DT)+1; return min(1.0,len(self._checkpoints)/total)
     def _state_at(self, t):
         # Nearest checkpoint at or before t; build checkpoints on the way.
         self._checkpoint0()
@@ -2906,10 +2906,11 @@ class VisualizerEngine:
         if not self._sorted or budget_s <= 0:
             return
         import time as _time
-        deadline = _time.process_time() + budget_s
+        # Wall clock: process_time adds up every thread.
+        deadline = _time.perf_counter() + budget_s
         self._checkpoint0()
         max_cp = int(self.duration // self.CHECKPOINT_DT)
-        while _time.process_time() < deadline:
+        while _time.perf_counter() < deadline:
             if self._builder_state is None:
                 # First missing checkpoint; start from its predecessor.
                 missing = None

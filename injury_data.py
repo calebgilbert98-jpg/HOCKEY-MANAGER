@@ -349,9 +349,18 @@ def roll_general_injury(team, base_prob=GENERAL_INJURY_BASE_RATE):
         if random.random() >= base_prob:
             return None, None
         candidates, weights = [], []
-        for p in getattr(team, "roster", []) or []:
+        # Only men who dressed can be hurt in the game. A club without a
+        # full lineup on file keeps the whole roster.
+        lineup = getattr(team, "lineup", None)
+        dressed = ({id(p) for p in lineup.values()
+                    if hasattr(p, "primary_position")}
+                   if isinstance(lineup, dict) else set())
+        roster = list(getattr(team, "roster", []) or [])
+        if sum(id(p) in dressed for p in roster) < 18:
+            dressed = {id(p) for p in roster}
+        for p in roster:
             try:
-                if getattr(p, "is_injured", False):
+                if getattr(p, "is_injured", False) or id(p) not in dressed:
                     continue
                 age = float(getattr(p, "age", 25) or 25)
                 age_factor = max(0.5, min(2.0, (age - 20.0) / 10.0))

@@ -497,7 +497,8 @@ def _fight_win_bonus(p: Any) -> float:
 def fight_outcome(a: Any, b: Any) -> Tuple[Any, Any, str]:
     """Decide a fight. Win score is multi-attribute -- strength,
     aggressiveness and determination, times the fighter's fight_win_mult
-    (enforcers know how to do this). Returns (winner, loser, method).
+    (enforcers know how to do this). Returns (winner, loser, method);
+    a draw has neither: (None, None, "draw").
     Never raises.
     """
     try:
@@ -516,7 +517,7 @@ def fight_outcome(a: Any, b: Any) -> Tuple[Any, Any, str]:
             method = "knockdown"
         elif r < 0.08:
             method = "draw"
-            return a, b, method
+            return None, None, method
         return winner, loser, method
     except Exception:
         return a, b, "decision"

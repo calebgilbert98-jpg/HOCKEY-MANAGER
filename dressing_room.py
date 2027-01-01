@@ -3532,7 +3532,14 @@ def resolve_captaincy_crisis(team: Any, choice: str,
                 successor = max(cands, key=lambda p: influence_of(p),
                                 default=None)
         try:
+            # Same rules as any other letter change: he loses the tenure
+            # and the room gets the 30-day cooldown.
             cap.captaincy = ""
+            cap.captain_tenure_years = 0
+            if successor is not None:
+                successor.alternate_tenure_years = 0
+            if date_str:
+                team._captaincy_last_change = str(date_str)[:10]
         except Exception:
             pass
         _d(cap, -8)
