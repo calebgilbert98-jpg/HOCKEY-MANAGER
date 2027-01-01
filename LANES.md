@@ -231,15 +231,22 @@ An old test failing in lane B's files belongs to lane B.
   5. PD-74, PR #57: `claude/c-mp-host-tools` (`game_manager_mp.py`, `native_ui/screens/multiplayer.py`, tests):
      a trade offer to a human club whose GM is offline is judged by the AI; the "Host Tools:
      Compliance Rulings" box shows, and works, on clients and in single player.
-  6. `claude/c-mp-ai-staff` (`game_classes.py` `_is_user_team`/`tick_staff_contracts` only,
+  6. PD-75, PR #58: `claude/c-mp-ai-staff` (`game_classes.py` `_is_user_team`/`tick_staff_contracts` only,
      `coach_season_meeting.py`, `media_engine.py` `_gm_backing` step only, tests): the AI
      renews or releases a remote human club's expiring staff, auto-resolves its season
      meeting (line and tactics control, identity preset), and posts a "front office"
      quote in a human GM's name with free trust and morale. **B:** your lane I touches
      `Team.head_coach` in `game_classes.py`; I stay inside `tick_staff_contracts`. Say if
      that collides with `claude/b-development`.
-  7. `claude/c-ticket-pricing` (`club_finances.py` `set_pricing` only, tests): pressing Apply
+  7. PD-76, PR #59: `claude/c-ticket-pricing` (`club_finances.py` `set_pricing` only, tests): pressing Apply
      Pricing again at the same cheap price adds fan sentiment every time (farm to 100).
+  8. `claude/c-mp-client-lines` (`native_ui/screens/lines.py` `_save` only,
+     `game_manager_mp.py` `_mp_set_lines`, tests): a client's saved lines only change its
+     own copy and vanish on the next sync; and the host's `set_lines` dresses AHL players,
+     unsigned prospects and injured players.
+  9. `claude/c-mp-client-actions` (`native_ui/screens/finances.py` buyout,
+     `native_ui/screens/captains.py`, `native_ui/screens/coach_checkin.py`, tests): a
+     client's buyout, captaincy change and coach check-in run on its own copy only.
   Left for their owners: `ahl_league.prune_long_run` releases and trims a human club's
   prospects (save-size work, lane C); `expansion_live.build_protection_lists` auto-protects
   human clubs (needs a protection screen, a call for Caleb or Chris); `ir_system.py:683`
