@@ -2613,15 +2613,17 @@ def ensure_team_lines_populated(team, injured_fill=True):
 def ensure_all_teams_lines(teams, user_team=None):
     """ensure_team_lines_populated for every club; returns count filled.
 
-    The human club (user_team, when known) never gets the tier-2
-    injured fill: an auto-dressed injured man blocks Continue and
-    cannot be saved in Lines, so his slot stays empty for the GM.
+    A human club (user_team, or any club a multiplayer client runs)
+    never gets the tier-2 injured fill: an auto-dressed injured man
+    blocks Continue and cannot be saved in Lines, so his slot stays
+    empty for the GM.
     """
     filled = 0
     for team in (teams or []):
         try:
+            _human = team is user_team or _human_managed(team)
             if ensure_team_lines_populated(
-                    team, injured_fill=team is not user_team):
+                    team, injured_fill=not _human):
                 filled += 1
         except Exception:
             pass
@@ -2880,7 +2882,10 @@ def daily_roster_tick(app):
                 # scrub so no club dresses an invalid slot tomorrow.
                 # Ensure-populated also fills a completely empty
                 # lineup (AI clubs post-fantasy-draft) -- idempotent.
-                ensure_team_lines_populated(team)
+                # Human clubs never get the injured fill (it trips their
+                # own ineligible-dressed blocker; see ensure_all_teams_lines).
+                ensure_team_lines_populated(
+                    team, injured_fill=not _human_managed(team))
             except Exception:
                 continue
     except Exception:
