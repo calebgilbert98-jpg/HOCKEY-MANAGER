@@ -371,6 +371,13 @@ def get_band(player: Any) -> Optional[Dict[str, Any]]:
         return None
 
 
+#: Highest peak a band may hold. Every band used to stop at 94 and an A+
+#: centred on 90, so nobody could ever be a 95 (Caleb, 2026-12-31:
+#: generational players reach 95+, superstars can pass 91).
+STAR_PEAK = 96.0
+GENERATIONAL_PEAK = 99.0
+
+
 def seed_band(player: Any, force: bool = False) -> Optional[Dict[str, Any]]:
     """Deal the band deterministically from the player's current state.
 
@@ -388,11 +395,15 @@ def seed_band(player: Any, force: bool = False) -> Optional[Dict[str, Any]]:
     age = _age(player)
     goalie = _is_goalie(player)
     center = max(grade_cap(_true_grade(player)), _overall(player))
+    peak = STAR_PEAK
+    if getattr(player, "generational", False):
+        peak = GENERATIONAL_PEAK
+        center = max(center, _f(getattr(player, "potential", 0)))
     half = band_half_width(age, goalie)
-    low = max(52.0, center - half)
-    high = min(94.0, center + half)
+    low = max(52.0, min(center, peak - 2.0) - half)
+    high = min(peak, center + half)
     if high - low < 2.0:                       # degenerate clamp guard
-        high = min(94.0, low + 2.0)
+        high = min(peak, low + 2.0)
     mu = _clamp((center - low) / (high - low), _MU_MIN, _MU_MAX)
     band = {
         "v": BAND_VERSION,
@@ -1020,7 +1031,10 @@ def scout_belief(player: Any, scout_quality: Any = None,
     age = _age(player)
     goalie = _is_goalie(player)
     band = get_band(player)
-    center = grade_cap(_displayed_grade(player))
+    center, peak = grade_cap(_displayed_grade(player)), 94.0
+    if getattr(player, "generational", False):
+        # Everyone knows who he is; nobody knows his exact ceiling.
+        center, peak = 97.0, GENERATIONAL_PEAK
     q = _scout_quality(scout_quality, scout, report)
     # Hub-footage lane C: the belief band was uselessly wide -- an A+
     # teenager read 85-94 (width ~10, a whole tier and a half) at a
@@ -1036,7 +1050,7 @@ def scout_belief(player: Any, scout_quality: Any = None,
     if views > 0:
         half *= _clamp(1.0 / math.sqrt(1.0 + views / 8.0), 0.70, 1.0)
     low = max(52.0, center - half)
-    high = min(94.0, center + half)
+    high = min(peak, center + half)
     pub_years = int(band.get("pub_years", 0)) if band else 0
     if band is not None and pub_years > 0:
         # Lean: public roll position, expressed on the public band

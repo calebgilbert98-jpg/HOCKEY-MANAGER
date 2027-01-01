@@ -751,8 +751,8 @@ def ovr_pill(ovr):
 def tier_label(ovr, player=None):
     """Tier wording for a rating: the same scale as the profile, the
     trade screens and the AI (attribute_composites.talent_tier)."""
-    from attribute_composites import talent_tier
-    return talent_tier(ovr, getattr(player, "primary_position", None))
+    from attribute_composites import talent_tier_at
+    return talent_tier_at(player, ovr)
 
 
 def initials(name):

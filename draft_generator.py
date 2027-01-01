@@ -1450,14 +1450,17 @@ def crown_generational(prospects, rng=random, chance=None):
     star.generational = True
     star.draft_hype = 100
     star.true_potential_grade = "A+"
-    star.potential = max(int(getattr(star, "potential", 0) or 0), 97)
-    star.peak_rating = max(int(getattr(star, "peak_rating", 0) or 0), 97)
+    # His ceiling. A season usually closes to within 2-3 points of it, so
+    # 97-99 gives him a real chance at 95+, not a promise.
+    star.potential = star.peak_rating = rng.randint(97, 99)
     target = rng.gauss(*GENERATIONAL_OVERALL)
     if star.overall_rating() < target:
         attrs = [a for a in _SKATER_SCALE_ATTRS
                  if star.primary_position == PlayerPosition.CENTER
                  or a not in ("faceoffs", "faceoff_wins")]
         _scale_prospect_to_target(star, target, attrs)
+    import potential_bands
+    potential_bands.seed_band(star, force=True)
     return star
 
 

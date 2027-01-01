@@ -1,3 +1,10 @@
+What's new in Puck Dynasty 0.26.108
+==================================
+0.26.108 (2026-12-31)
+- Generational players can now reach 95 and higher, and superstars can go past 91. Before, a hidden limit kept everyone at 90 to 92.
+- New leagues open with more height at the top: the best three players are 92 to 94, and most leagues already have one generational star.
+- Still a playtest build, not beta.
+
 What's new in Puck Dynasty 0.26.107
 ==================================
 0.26.107 (2026-12-31)

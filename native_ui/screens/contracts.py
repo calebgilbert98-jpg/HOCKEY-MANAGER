@@ -383,7 +383,7 @@ def _comparables(game, p):
     my_pos = safe_call(lambda: getattr(getattr(p, "primary_position", ""),
                                    "value", ""), "", context="contracts/_comparables")
     try:
-        from attribute_composites import talent_tier as _tt
+        from attribute_composites import talent_tier_at as _tt
     except Exception:
         _tt = None
     league = _user_league(game)
@@ -413,7 +413,7 @@ def _comparables(game, p):
                     "team": safe_call(lambda: getattr(t, "team_name", ""), "", context="contracts/_comparables"),
                     "position": qpos,
                     "overall": round(ovr, 1),
-                    "tier": safe_call(lambda: _tt(ovr, q.primary_position), "", context="contracts/_comparables") if _tt else "",
+                    "tier": safe_call(lambda: _tt(q, ovr), "", context="contracts/_comparables") if _tt else "",
                     "salary": sal,
                     "years_remaining": yrs,
                     "ovr_gap": round(abs(ovr - my_ovr), 1),
