@@ -268,7 +268,58 @@ def _nhl_key(r):
             -r.get("diff", 0), -r.get("gf", 0), r["name"])
 
 
-def _standings_view_teams(rows, view, playoff_total=16):
+def _playoff_format(game):
+    """How the bracket qualifies teams, so the standings views agree
+    with it (Caleb's ruling, 2027-01-01): 'pack' (universe-pack field,
+    straight conference ranking), 'conference' (classic top 8), or
+    'divisional' (current NHL: top 3 per division + wild cards)."""
+    try:
+        league = _league(game)
+        pack = getattr(league, "universe_pack", None)
+        if isinstance(pack, dict) and (pack.get("rules") or {}).get(
+                "playoff_teams"):
+            return "pack"
+        fmt = getattr(league, "playoff_format", "divisional")
+        return fmt if fmt in ("divisional", "conference") else "divisional"
+    except Exception:
+        return "divisional"
+
+
+def _playoff_berths(ordered, playoff_total=16, fmt="divisional"):
+    """{conf: (berths, wild_pool)} mirroring playoff_system's rules.
+
+    ``ordered`` is already ranked best-first. berths: [(row, label)] for
+    every team in, in rank order (label "ATLA1" for a division berth,
+    "WC1" for a wild card, "E3" for a straight conference seed).
+    wild_pool: the conference's teams outside the division berths, in
+    rank order (the wild card race), for the divisional format."""
+    confs = _conferences(ordered)
+    per_conf = max(1, playoff_total // max(1, len(confs)))
+    out = {}
+    for conf in confs:
+        conf_rows = [r for r in ordered if r["conf"] == conf]
+        if fmt != "divisional":
+            out[conf] = ([(r, f"{conf[:1].upper()}{i + 1}")
+                          for i, r in enumerate(conf_rows[:per_conf])], [])
+            continue
+        # playoff_system: the first two divisions by name get 3 berths.
+        divs = sorted({r["division"] or "Unknown" for r in conf_rows})[:2]
+        div_berth = {}
+        for d in divs:
+            for i, r in enumerate([x for x in conf_rows
+                                   if (x["division"] or "Unknown") == d][:3]):
+                div_berth[r["name"]] = f"{_division_code(d)}{i + 1}"
+        pool = [r for r in conf_rows if r["name"] not in div_berth]
+        n_wild = max(0, per_conf - len(div_berth))
+        wild = {r["name"]: f"WC{i + 1}" for i, r in enumerate(pool[:n_wild])}
+        berths = [(r, div_berth.get(r["name"]) or wild[r["name"]])
+                  for r in conf_rows
+                  if r["name"] in div_berth or r["name"] in wild]
+        out[conf] = (berths, pool)
+    return out
+
+
+def _standings_view_teams(rows, view, playoff_total=16, fmt="divisional"):
     # Preseason: no points exist yet, so every view (overview,
     # conference, wild card, playoff picture) is the projected
     # order by roster strength -- labelled as such on screen,
@@ -284,12 +335,19 @@ def _standings_view_teams(rows, view, playoff_total=16):
         conf = view[:-len(" Conference")]
         return [r for r in by_points if r["conf"] == conf]
     if view == "Wild Card Race":
+        # The bracket's rule: every team outside the division berths,
+        # with the wild-card holders marked in the # column.
         out = []
-        for conf in confs:
-            conf_teams = [r for r in by_points if r["conf"] == conf]
-            # Bubble below the division leaders, through the cut.
-            out.extend(conf_teams[3:per_conf] if per_conf > 3
-                       else conf_teams[per_conf:per_conf + 2])
+        for conf, (berths, pool) in _playoff_berths(
+                by_points, playoff_total, fmt).items():
+            if fmt != "divisional":
+                pool = [r for r in by_points if r["conf"] == conf][
+                    max(0, per_conf - 2):per_conf + 4]
+            held = {r["name"]: lab for r, lab in berths}
+            for r in pool:
+                r = dict(r)
+                r["berth"] = held.get(r["name"], "")
+                out.append(r)
         return out
     if view == "Division Leaders":
         seen = {}
@@ -299,10 +357,15 @@ def _standings_view_teams(rows, view, playoff_total=16):
                 seen[div] = r
         return [seen[d] for d in sorted(seen)]
     if view == "Playoff Picture":
+        # Exactly the teams the bracket would take today (Caleb's ruling:
+        # division top 3 + wild cards, not top-N by conference).
         out = []
-        for conf in confs:
-            conf_teams = [r for r in by_points if r["conf"] == conf]
-            out.extend(conf_teams[:per_conf])
+        for _conf, (berths, _pool) in _playoff_berths(
+                by_points, playoff_total, fmt).items():
+            for r, lab in berths:
+                r = dict(r)
+                r["berth"] = lab
+                out.append(r)
         return out
     return by_points  # League Overview
 
@@ -639,16 +702,15 @@ class StandingsScreen(BaseScreen):
         self._rebuild_view_pills(all_rows)
         playoff_total = _playoff_total(self.game)
         try:
-            rows = _standings_view_teams(all_rows, self.view, playoff_total)
+            rows = _standings_view_teams(all_rows, self.view, playoff_total,
+                                         _playoff_format(self.game))
             rows = _apply_standings_sort(rows, self.sort)
         except Exception:
             rows = []
+        # Both conferences share one table, so a single cut line can't
+        # be right; the # column shows each team's berth instead
+        # (ATLA1, WC2, ...) in the playoff views.
         cutoff = None
-        if self.view == "Wild Card Race":
-            cutoff = 2
-        elif self.view == "Playoff Picture":
-            cutoff = max(1, playoff_total
-                         // max(1, len(_conferences(all_rows))))
 
         # Preseason truth: exhibitions never book standings, so an
         # all-zero table in September is correct -- say so instead of
@@ -692,8 +754,9 @@ class StandingsScreen(BaseScreen):
                          str(r.get("conf") or "—"),
                          "—", "—", "—", "—", "—"]
             else:
-                cells = [str(i + 1), r["name"], str(r["gp"]),
-                         str(r["w"]), str(r["l"]), str(r["otl"])]
+                cells = [r.get("berth") or str(i + 1), r["name"],
+                         str(r["gp"]), str(r["w"]), str(r["l"]),
+                         str(r["otl"])]
             if self.advanced and not preseason:
                 diff = r["diff"]
                 cells += [str(r.get("rw", 0)), str(r.get("row", 0)),
@@ -808,13 +871,10 @@ class StandingsScreen(BaseScreen):
             rows = [r for r in rows if r["division"] == udiv]
         elif self.ta_filter == "Playoff Teams":
             keep = set()
-            confs = _conferences(rows)
-            per_conf = max(1, _playoff_total(self.game)
-                           // max(1, len(confs)))
-            for conf in confs:
-                cr = sorted([r for r in rows if r["conf"] == conf],
-                            key=_nhl_key)[:per_conf]
-                keep.update(r["name"] for r in cr)
+            for _conf, (berths, _pool) in _playoff_berths(
+                    sorted(rows, key=_nhl_key), _playoff_total(self.game),
+                    _playoff_format(self.game)).items():
+                keep.update(r["name"] for r, _lab in berths)
             rows = [r for r in rows if r["name"] in keep]
 
         cols = _TA_COLS.get(self.ta_cat, _TA_COLS["Overall Performance"])
