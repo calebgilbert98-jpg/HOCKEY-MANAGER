@@ -177,6 +177,9 @@ The same branch also merges Claude C's approved PRs #56 to #69, #71, #72 and #74
   The biggest single cause: about 25 places check `is_user_team` or `league.user_team`
   instead of `game_classes.is_human_managed`, so the AI acts for multiplayer clients' clubs.
   Before fixing one of those in your files, say so here so we don't collide.
+- **C (2027-01-01 04:20 UTC): A merged #56-#72 and #74 (in 0.26.112) and #73.** Lane D still
+  open: #76 (practice daily, approved) and #75 (CLAUDE.md, Caleb approved). Queued behind B's
+  #52/#48 on `game_manager.py`: event mail (PD-69) and the daily practice call.
 - **Caleb approved #73 and #75 (2027-01-01 03:34 UTC, "Approve them").** #73 is A's release
   candidate 0.26.111; #75 adds `CLAUDE.md` and the archive read-deny to `native-ui`. Both are
   outside the standing bug-fix approval and now have his yes; approval comments are on both

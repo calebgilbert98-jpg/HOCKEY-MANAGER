@@ -46,7 +46,7 @@ posts the approval comment and takes the PR out of draft. It does not cover dele
 CI workflow changes, publishing a release, reversing a ruling, or Claude B's work.
 
 ## State of lane D (Claude C)
-`native-ui` is at v0.26.110. A merged #50, #51, #53, #54 and #55 at 03:06 UTC.
+`native-ui` is at v0.26.112. A merged #50, #51, #53-#55 (03:06 UTC), then #56-#72, #74 and #73 (04:17 UTC). Open: #75 (Caleb approved) and #76 (approved).
 
 Open, approved, waiting on A to merge:
 
