@@ -213,6 +213,8 @@ class PracticeCenterScreen(BaseScreen):
             modal.warning(self, "Coach Runs Practice",
                                 "No game loaded.")
             return
+        if self._client_refuses("Coach Runs Practice"):
+            return
         try:
             from auto_resolve import auto_run_practice
         except Exception as e:
@@ -243,11 +245,42 @@ class PracticeCenterScreen(BaseScreen):
         self.refresh()
 
     # --- player selection ------------------------------------------------
+    def _client_refuses(self, title):
+        """True (and says so) on a multiplayer client for an action the
+        host has no network action for: running it here would change
+        only this machine's copy, and the next sync would undo it."""
+        try:
+            gm = getattr(self.game, "game_manager", None) or self.game
+            client = getattr(gm, "mp_client", None) or getattr(
+                self.game, "mp_client", None)
+            if client is None or getattr(gm, "mp_host", None) is not None:
+                return False
+        except Exception:
+            return False
+        modal.information(
+            self, title,
+            "In multiplayer this runs on the host, and the host can't "
+            "take it yet. Use Run Session or Start Schedule instead.")
+        return True
+
+    def _row_player(self, row):
+        """The player on a table row. The table sorts, so the row no
+        longer lines up with the list it was given; each row's name
+        cell keeps its player (PlayerTable stores it at UserRole + 1)."""
+        try:
+            item = self._table.item(row, 0)
+            p = item.data(Qt.UserRole + 1) if item is not None else None
+            if p is not None:
+                return p
+        except Exception:
+            pass
+        return None
+
     def _select_player(self, row):
         try:
-            players = getattr(self._table, "_players", [])
-            if 0 <= row < len(players):
-                self._selected_player = players[row]
+            p = self._row_player(row)
+            if p is not None:
+                self._selected_player = p
                 self._rebuild_controls()
         except Exception:
             pass
@@ -433,6 +466,21 @@ class PracticeCenterScreen(BaseScreen):
             return
         total = self._sessions_spin.value() * self._weeks_spin.value()
         try:
+            if self._mp_route("start_practice_plan", {
+                    "player_id": str(getattr(self._selected_player, "id", "")),
+                    "practice_type": drill.value,
+                    "intensity": intensity.value,
+                    "total_sessions": int(total)}, self._user_team()):
+                modal.information(
+                    self, "Practice Scheduled",
+                    "Sent to the host: "
+                    f"{getattr(self._selected_player, 'full_name', '?')}, "
+                    f"{self._drill_combo.currentText()}, {total} sessions.")
+                return
+        except Exception as e:
+            modal.warning(self, "Practice", f"Couldn't reach the host: {e}")
+            return
+        try:
             result = eng.schedule_practice(self._selected_player, drill,
                                            intensity, total)
         except Exception as e:
@@ -469,6 +517,22 @@ class PracticeCenterScreen(BaseScreen):
                                 "Select a drill type and intensity.")
             return
         try:
+            if self._mp_route("practice_session", {
+                    "player_id": str(getattr(self._selected_player, "id", "")),
+                    "practice_type": drill.value,
+                    "intensity": intensity.value,
+                    "duration": 60, "trainer_quality": 10},
+                    self._user_team()):
+                modal.information(
+                    self, "Practice",
+                    "Session sent to the host for "
+                    f"{getattr(self._selected_player, 'full_name', '?')}. "
+                    "The gain shows after the host runs it.")
+                return
+        except Exception as e:
+            modal.warning(self, "Practice", f"Couldn't reach the host: {e}")
+            return
+        try:
             can, reason = eng.can_practice(self._selected_player, drill,
                                            intensity)
         except Exception as e:
@@ -503,6 +567,8 @@ class PracticeCenterScreen(BaseScreen):
     def _stop_practice(self):
         if self._selected_player is None:
             return
+        if self._client_refuses("Practice"):
+            return
         eng = self._engine()
         if eng is None:
             return
@@ -531,7 +597,12 @@ class PracticeCenterScreen(BaseScreen):
                 self._selected_player = _top_player(roster)
                 sel = str(getattr(self._selected_player, "id", ""))
             if self._selected_player is not None and sel in ids:
-                self._table.selectRow(ids.index(sel))
+                # The table may be sorted: find the row that holds him.
+                for _r in range(self._table.rowCount()):
+                    _p = self._row_player(_r)
+                    if _p is not None and str(getattr(_p, "id", "")) == sel:
+                        self._table.selectRow(_r)
+                        break
             self._rebuild_controls()
             self._status.setText("")
         except Exception as e:
