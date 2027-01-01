@@ -368,12 +368,9 @@ class GameManager(MultiplayerMixin, CaptaincyMixin, InboxMixin):
         self._milestone_watches = {}
         self._milestone_watch_teams = set()
         self._draft_beats_posted = set()
-        try:
-            from trade_deadline_manager import get_deadline_manager
-            if hasattr(get_deadline_manager, '_instance'):
-                del get_deadline_manager._instance
-        except Exception:
-            _log.debug("suppressed exception", exc_info=True)
+        from trade_deadline_manager import get_deadline_manager
+        if hasattr(get_deadline_manager, '_instance'):
+            del get_deadline_manager._instance
 
     def _register_reputation_time_providers(self):
         """R21 verbatim extraction: reputation_system game-time providers."""

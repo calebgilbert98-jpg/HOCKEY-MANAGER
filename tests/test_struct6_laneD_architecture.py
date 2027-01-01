@@ -43,6 +43,7 @@ Update 2026-12-31 (PD-46): 359. visual_identity_system left the
 bundle with its last import, a broken call in watch.py; allowlist
 synced, closure == allowlist still exact.
 Then 360 with trade_reaction (PD-52), allowlist synced.
+Then 361 with save_references (split from save_load_system, v0.26.110).
 
 Packaging beta25/26 attempted local-only and halted on
 execution-risk (VERSION mismatch + tree mutating under concurrent
@@ -183,14 +184,14 @@ def _imported_names(path):
 
 
 class TestBundleClosure(unittest.TestCase):
-    def test_closure_equals_allowlist_360(self):
+    def test_closure_equals_allowlist_361(self):
         _mods, closure, _imp = _census()
         allow = set(_spec_allowlist())
         self.assertEqual(
             closure, allow,
             f"missing={sorted(closure - allow)[:10]} "
             f"extra={sorted(allow - closure)[:10]}")
-        self.assertEqual(len(closure), 360)  # see header census
+        self.assertEqual(len(closure), 361)  # see header census
 
     def test_quarantined_stay_out_and_excluded(self):
         _mods, closure, importers = _census()
