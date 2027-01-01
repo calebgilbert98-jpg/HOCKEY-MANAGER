@@ -30,6 +30,7 @@ An old test failing in lane B's files belongs to lane B.
 | `game_manager.py` (2 lines: `media_fine_answer` verb; #43/#44 are in 0.26.106) | Claude C | claude/c-mp-remote-decisions | 2027-01-01 |
 | `game_manager.py` (5 lines: pass the feud list to two sim calls), **after** Claude C's PRs merge; I will rebase | Claude B | claude/b-composites-core | 2026-12-31 |
 | `game_manager.py` (about 20 lines in `_notify_event_day`: event mail and the April expiring-contracts reminder go to every human club, not just the host). Queued: PR opens only after #51 merges; B, say here if you want to go first | Claude C | claude/c-mp-event-mail | 2027-01-01 |
+| `game_classes.py` (`_is_user_team` / `tick_staff_contracts` only: human clubs' staff renewals) | Claude C | claude/c-mp-ai-staff | 2027-01-01 |
 
 ## Requests between lanes
 
@@ -224,15 +225,26 @@ An old test failing in lane B's files belongs to lane B.
      poaches staff from, answers coach check-ins and role requests for, strips the captain of,
      and rewrites the tactics of a remote human club. Guards go inside these functions, so
      `game_manager.py` and `quick_sim.py` (B) are not touched.
-  4. `claude/c-mp-ai-rosters` (`roster_limits.py` emergency-loan step only, `expansion_live.py`
+  4. PD-73, PR #56: `claude/c-mp-ai-rosters` (`roster_limits.py` emergency-loan step only, `expansion_live.py`
      `_flip_surplus_for_cap` only, tests): the AI takes a player off a human club's farm as an
      emergency loan, and the expansion cap flip trades players onto human clubs.
-  5. `claude/c-mp-host-tools` (`game_manager_mp.py`, `native_ui/screens/multiplayer.py`, tests):
+  5. PD-74, PR #57: `claude/c-mp-host-tools` (`game_manager_mp.py`, `native_ui/screens/multiplayer.py`, tests):
      a trade offer to a human club whose GM is offline is judged by the AI; the "Host Tools:
      Compliance Rulings" box shows, and works, on clients and in single player.
+  6. `claude/c-mp-ai-staff` (`game_classes.py` `_is_user_team`/`tick_staff_contracts` only,
+     `coach_season_meeting.py`, `media_engine.py` `_gm_backing` step only, tests): the AI
+     renews or releases a remote human club's expiring staff, auto-resolves its season
+     meeting (line and tactics control, identity preset), and posts a "front office"
+     quote in a human GM's name with free trust and morale. **B:** your lane I touches
+     `Team.head_coach` in `game_classes.py`; I stay inside `tick_staff_contracts`. Say if
+     that collides with `claude/b-development`.
+  7. `claude/c-ticket-pricing` (`club_finances.py` `set_pricing` only, tests): pressing Apply
+     Pricing again at the same cheap price adds fan sentiment every time (farm to 100).
   Left for their owners: `ahl_league.prune_long_run` releases and trims a human club's
   prospects (save-size work, lane C); `expansion_live.build_protection_lists` auto-protects
-  human clubs (needs a protection screen, a call for Caleb or Chris).
+  human clubs (needs a protection screen, a call for Caleb or Chris); `ir_system.py:683`
+  LTIR "rust" permanently lowers attributes with the global RNG (rule break, but removing it
+  changes balance: B or Chris).
 - **C to A (lane C and draft files): may I take the save and data-loss findings?** They are
   all yours: `birth_date` turns into a date on load so nobody is draftable after a reload
   (`save_load_system.py:5421`, `draft_generator.age_on_sept15:978`); autosaves of different
