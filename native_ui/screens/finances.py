@@ -1421,6 +1421,22 @@ class FinancesScreen(BaseScreen):
         if reply != QMessageBox.Yes:
             return
         team = self._team
+        # Multiplayer client: the host runs the buyout (window, dead cap,
+        # re-sign ban). A local buyout only changed this machine's copy.
+        try:
+            routed = self._mp_route("buyout_player", {
+                "player_id": str(getattr(player, "id", ""))}, team=team)
+        except Exception as e:
+            modal.critical(
+                self, "Buyout",
+                f"Couldn't reach the host ({e}). Nothing changed.")
+            return
+        if routed:
+            modal.information(
+                self, "Buyout",
+                f"Buyout of {c['name']} sent to the host. It shows here "
+                f"after the next sync.")
+            return
         league = safe_call(lambda: getattr(_resolve_gm(self.game), "league",
                                        None), context="finances/get_league")
         try:
