@@ -2810,15 +2810,24 @@ def _ai_backfill_roster(team, league, r, target: int = 21) -> None:
     market_value calls in one rollover profile). Market signings
     belong to the Jul 2 daily tick (floor/depth/emergency), with the
     human in the market. Never spends more than the cap room.
+
+    Only prospects above replacement level get the jump. This pass runs
+    days after the draft and used to promote whoever was next on the
+    list: 170 of 224 fresh draftees (57 overall on average, all seven
+    rounds) opened July on NHL rosters while 70+ free agents sat
+    unsigned. Holes left here belong to the farm recalls and the open
+    market, which both run after this.
     """
     roster = getattr(team, "roster", None)
     if roster is None:
         return
+    from prospect_development import callup_readiness
     try:
         import roster_limits as _rl
     except Exception:
         _rl = None
-    prospects = sorted(getattr(team, "prospects", []) or [],
+    prospects = sorted((p for p in getattr(team, "prospects", []) or []
+                        if callup_readiness(p) > 0),
                        key=_ovr, reverse=True)
     for p in prospects:
         if len(roster) >= target:

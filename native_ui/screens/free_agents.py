@@ -471,7 +471,7 @@ def _frenzy_data(game):
                     "name": _player_name(p),
                     "position": _fa_pos_label(p),
                     "age": safe_call(lambda: int(getattr(p, "age", 0) or 0), 0, context="free_agents/frenzy_card_age"),
-                    "tier": safe_call(lambda: _tt(ovr), "", context="free_agents/frenzy_talent_tier") if _tt else "",
+                    "tier": safe_call(lambda: _tt(ovr, p.primary_position), "", context="free_agents/frenzy_talent_tier") if _tt else "",
                     "season_line": _frenzy_season_line(p),
                     "ask": _fa_ask(game, p),
                     "fa_type": _fa_type(p),

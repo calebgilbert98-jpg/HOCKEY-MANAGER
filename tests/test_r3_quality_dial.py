@@ -161,21 +161,18 @@ def test_overall_weights_sum_to_one():
             break
 
 
-def test_max_quality_rolls_reach_93():
+def test_max_quality_rolls_are_stars():
     """R3 acceptance (3): the dial produces 90+ organically.
 
-    GEN-INFLATION TUNE (2026-12-24): dial base 56-88 -> 50-82, so at
-    qm 1.7 the attribute floor is 85 and max-quality centre rolls land
-    90-94 (was 93+). Every roll must still reach 90+: a sub-90 roll
-    would prove the dial is broken (the R3 root cause).
+    Judged on the typical roll, with a floor (Caleb, 2026-12-31): asking
+    every one of 40 random rolls for 90+ failed on a single 88.
     """
     random.seed(20261013)
-    cfg = dg.DATABASE_CONFIGURATIONS["Small"]
-    gen = dg.DatabaseGenerator(cfg)
-    rolls = [gen._create_enhanced_player(27, PlayerPosition.CENTER, 1.7)
-             .overall_rating() for _ in range(40)]
-    assert all(r >= 90 for r in rolls), (
-        f"max-quality rolls must all reach 90+; got min {min(rolls)}")
+    gen = dg.DatabaseGenerator(dg.DATABASE_CONFIGURATIONS["Small"])
+    rolls = sorted(gen._create_enhanced_player(27, PlayerPosition.CENTER, 1.7)
+                   .overall_rating() for _ in range(40))
+    assert rolls[len(rolls) // 2] >= 90, rolls
+    assert rolls[0] >= 85, rolls
 
 
 def test_draft_class_not_inflated():

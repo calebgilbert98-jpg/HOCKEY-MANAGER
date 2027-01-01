@@ -1,3 +1,31 @@
+What's new in Puck Dynasty 0.26.107
+==================================
+0.26.107 (2026-12-31)
+- New player labels that say what a player is: Generational, Superstar, Elite, NHL 1st line, NHL top 6, NHL middle 6, NHL bottom 6, AHL top 6, AHL bottom 6, ECHL and Junior. Defencemen and goalies get their own, like NHL top pair or AHL starter. Every screen now uses the same ones.
+- Signed 20-year-old prospects move up to the AHL when they are good enough.
+- Good free agents sign through July and August instead of all on July 15.
+- Trade screens show where a pick is projected to land.
+- Still a playtest build, not beta.
+
+What's new in Puck Dynasty 0.26.106
+==================================
+0.26.106 (2026-12-31)
+- Trades: fans, the dressing room, the board and the other GM react to who moved and why, not just to value. Trades are judged again after their first season.
+- You get mail on draft day, deadline day and when free agency opens, and a reminder in April about players who can leave.
+- GM reputation, respect and feuds now work as intended. Your name affects what free agents ask for.
+- Fictional universes use invented prospect leagues and clubs. The normal game keeps the real names.
+- Watched games: saves and rebounds depend on how dangerous the shot was, and commentary is easier to follow in busy stretches.
+- Starting a second career without closing the game no longer carries over data from the first.
+- Still a playtest build, not beta.
+
+What's new in Puck Dynasty 0.26.105
+==================================
+0.26.105 (2026-12-31)
+- Freshly drafted kids no longer flood NHL rosters. Only the ones who are ready make the jump.
+- Free agency is a real market: the best players take bids for the first two weeks of July instead of all signing on day one, and AI teams chase stars instead of only bargains.
+- Save files should grow more slowly.
+- Still a playtest build, not beta.
+
 What's new in Puck Dynasty 0.26.104
 ==================================
 0.26.104 (2026-12-31)

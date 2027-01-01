@@ -1894,8 +1894,12 @@ class AITeamManager:
             if offer <= available_budget:
                 suitable_fas.append((fa, offer, ovr, boldness))
 
-        # Sort by priority (overall rating vs cost)
-        suitable_fas.sort(key=lambda x: x[2] / (x[1] / 1_000_000), reverse=True)
+        # Best affordable player at a need first: talent tier, then this
+        # club's own scouting (one tier spans 54-75), then price. Ranking by rating per dollar sent every club to
+        # the bargain bin: on Jul 1 a team with $27.8M of room bid on a
+        # 59 while no 70+ free agent in the league drew an offer.
+        suitable_fas.sort(key=lambda x: (
+            -x[2], -self._fa_valuation_ovr(x[0], team), x[1]))
 
         # Interest threshold moves with the GM's seat: a hot-seat GM chases
         # more targets -- but only as far as his personality bends under
@@ -3541,6 +3545,7 @@ class AITeamManager:
             from salary_cap_system import total_cap_charge
         except Exception:
             return 0
+        from exploit_rulings_pd21 import market_first_blocks as _market_first
         league = getattr(self, "_league_ref", None)
         if league is None:
             return 0
@@ -3612,6 +3617,8 @@ class AITeamManager:
                     continue
                 if getattr(fa, "id", None) in _live_bids:
                     continue  # open bid: BPA upgrade must not preempt
+                if _market_first(_perceived(fa), current_date, player=fa):
+                    continue  # still taking bids
                 from draft_generator import player_locked_by_draft as _locked
                 if _locked(fa):
                     continue
@@ -3647,6 +3654,8 @@ class AITeamManager:
                 # worst_salary - $1.225M per upgrade.
                 try:
                     fa_salary = _ask(fa)
+                    if _market_first(fa_ovr, current_date, fa_salary, fa):
+                        continue
                     from salary_cap_system import (
                         cap_headroom as _hr, player_aav as _aav,
                         minor_league_cap_charge as _buried)
@@ -3715,6 +3724,7 @@ class AITeamManager:
             from salary_cap_system import total_cap_charge
         except Exception:
             return 0
+        from exploit_rulings_pd21 import market_first_blocks as _market_first
         league = getattr(self, "_league_ref", None)
         if league is None:
             return 0
@@ -3761,6 +3771,8 @@ class AITeamManager:
                                 or getattr(_p, "is_injured", False) \
                                 or getattr(_p, "id", None) in _live_bids:
                             continue
+                        if _market_first(_perc(_p), current_date, player=_p):
+                            continue
                         _fa_best = max(_fa_best, _perc(_p))
                     except Exception:
                         continue
@@ -3797,6 +3809,9 @@ class AITeamManager:
                     continue
                 if getattr(p, "id", None) in _live_bids:
                     continue  # open bid: depth signing must not preempt
+                if _rl is not None and _market_first(_perc(p), current_date,
+                                                     player=p):
+                    continue  # still taking bids
                 from draft_generator import player_locked_by_draft as _locked
                 if _locked(p):
                     continue
@@ -3826,6 +3841,8 @@ class AITeamManager:
                              850_000)
             except Exception:
                 salary = 850_000
+            if _market_first(0, current_date, salary, p):
+                continue
             # Don't exceed the cap (gate headroom: buried/dead spent,
             # LTIR relief honored).
             try:

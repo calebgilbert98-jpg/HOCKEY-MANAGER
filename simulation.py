@@ -11395,14 +11395,6 @@ class GameSim:
         for pos in ['LW', 'C', 'RW']:
             if len(on_ice) >= num_skaters:
                 break
-            pos_enum = None
-            if pos == 'LW':
-                pos_enum = PlayerPosition.LEFT_WING
-            elif pos == 'C':
-                pos_enum = PlayerPosition.CENTER
-            elif pos == 'RW':
-                pos_enum = PlayerPosition.RIGHT_WING
-
             player = self._lineup_player(team, f"F{current_line}_{pos}")
             if player and player.id not in penalized_ids and player.id not in on_ice_ids \
                     and player.id not in _st_excluded:
@@ -11413,12 +11405,6 @@ class GameSim:
         for pos in ['L', 'R']:
             if len(on_ice) >= num_skaters:
                 break
-            pos_enum = None
-            if pos == 'L':
-                pos_enum = PlayerPosition.LEFT_DEFENSE
-            elif pos == 'R':
-                pos_enum = PlayerPosition.RIGHT_DEFENSE
-
             player = self._lineup_player(team, f"D{current_d_pair}_{pos}")
             if player and player.id not in penalized_ids and player.id not in on_ice_ids \
                     and player.id not in _st_excluded:

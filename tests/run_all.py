@@ -72,8 +72,8 @@ def main():
             print(f"\n{title}:")
             print("\n".join("  " + r for r in rows))
     for name, bad, why in details:
-        if bad - known:
-            print(f"\n--- {name}")
+        if bad:
+            print(f"\n--- {name}" + ("" if bad - known else " (known)"))
             print("\n".join(why))
     return 1 if new else 0
 

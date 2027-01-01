@@ -738,6 +738,111 @@ def create_fictional_pack(name="Northern Lights League",
 # Building a playable league
 # ---------------------------------------------------------------------------
 
+# ---------------------------------------------------------------------------
+# Prospect leagues for a fictional universe (Chris, 2026-12-31): the
+# normal game keeps the real junior/college/European names; a fictional
+# universe gets invented ones, the same way it gets invented clubs.
+# ---------------------------------------------------------------------------
+
+_PLACE_HEAD = (
+    "Alder", "Amber", "Ash", "Birch", "Black", "Bram", "Brine", "Bright",
+    "Cedar", "Cinder", "Clay", "Cold", "Copper", "Crow", "Dusk", "Elder",
+    "Ember", "Fern", "Flint", "Fox", "Frost", "Gale", "Glass", "Granite",
+    "Hawk", "Hazel", "Hollow", "Iron", "Ivory", "Kestrel", "Lark", "Loon",
+    "Maple", "Marrow", "Mist", "Moon", "Moss", "Night", "North", "Oaken",
+    "Osprey", "Pine", "Quarry", "Raven", "Ridge", "Rime", "Sable", "Salt",
+    "Silver", "Slate", "Snow", "Stone", "Storm", "Thorn", "Tide", "Umber",
+    "Vale", "Willow", "Winter", "Wolf")
+_PLACE_TAIL = (
+    "barrow", "brook", "burn", "cairn", "cliff", "cove", "crest", "dale",
+    "fell", "ford", "gate", "glen", "harrow", "haven", "holt", "hurst",
+    "mere", "moor", "ness", "reach", "shore", "stead", "vik", "wick")
+_NICKNAMES = (
+    "Anvils", "Auroras", "Avalons", "Badgers", "Beacons", "Bobcats",
+    "Boulders", "Breakers", "Cannons", "Caribou", "Cobras", "Corsairs",
+    "Drifters", "Dynamos", "Emberwings", "Falconers", "Ferrymen",
+    "Firebrands", "Foxes", "Frostbite", "Goshawks", "Griffons",
+    "Harriers", "Herons", "Highlanders", "Hounds", "Icebreakers",
+    "Ironmen", "Kestrels", "Kodiaks", "Lamplighters", "Lancemen",
+    "Loggers", "Longboats", "Lynx", "Mariners", "Marmots", "Millers",
+    "Narwhals", "Nighthawks", "Northstars", "Orcas", "Outriders",
+    "Pathfinders", "Pikes", "Polars", "Prospectors", "Quakes",
+    "Rangemen", "Rapids", "Razorbills", "Riveters", "Sabrewings",
+    "Sawyers", "Snowcats", "Spartans", "Stags", "Stokers", "Summits",
+    "Talons", "Tempest", "Timberjacks", "Trappers", "Wayfarers",
+    "Whalers", "Wolverines", "Wranglers", "Yetis")
+_REGIONS = (
+    "Alderlands", "Aurora", "Borderland", "Boreal", "Cascadia Reach",
+    "Coastal", "Driftwater", "Eastmark", "Fjordland", "Frontier",
+    "Glacier", "Great Pines", "Highland", "Inland", "Lakeshore",
+    "Lowmarch", "Midland Vale", "Northfold", "Outer Isles", "Polar",
+    "Ridgeline", "Saltcoast", "Southmere", "Stormcoast", "Sunset Range",
+    "Timberline", "Upland", "Westmark", "Whitewater", "Winterlands")
+_LEAGUE_KIND = {"juniors": ("Junior League", "JL"),
+                "college": ("Collegiate League", "CL"),
+                "europe": ("Elite League", "EL"),
+                "minor": ("Developmental League", "DL")}
+_TROPHY_KIND = ("Cup", "Trophy", "Shield", "Chalice", "Banner")
+
+
+def fictional_prospect_leagues(seed_text, leagues):
+    """Invented identity for every prospect league.
+
+    ``leagues`` maps internal code -> {"route", "clubs": [{"id"}...]}
+    (the shape of pipeline_leagues.LEAGUES). Codes and club ids stay the
+    engine's internal keys, because draft-rights rules, schedules and
+    saves use them; only what the player reads changes. Returns
+    {code: {"name", "short", "trophy", "clubs": {id: {"city", "name",
+    "full"}}}}, the same for the same seed. Uses its own random stream,
+    so building a universe never shifts the game's.
+    """
+    rng = random.Random("fictional-prospect-leagues|%s" % seed_text)
+    places = [h + t for h in _PLACE_HEAD for t in _PLACE_TAIL]
+    rng.shuffle(places)
+    regions = list(_REGIONS)
+    rng.shuffle(regions)
+    trophy_places = [places.pop() for _ in leagues]
+    out, shorts = {}, set()
+    for code in sorted(leagues):
+        spec = leagues[code]
+        kind, suffix = _LEAGUE_KIND.get(
+            spec.get("route"), _LEAGUE_KIND["minor"])
+        region = regions.pop()
+        initials = "".join(w[0] for w in region.split())
+        short, n = initials + suffix, 2
+        while short in shorts or short in leagues:
+            word = region.replace(" ", "")
+            short = word[:n].upper() + suffix
+            n += 1
+        shorts.add(short)
+        nicknames = rng.sample(_NICKNAMES, len(spec["clubs"]))
+        clubs = {}
+        for club, nickname in zip(spec["clubs"], nicknames):
+            city = places.pop()
+            clubs[club["id"]] = {"city": city, "name": nickname,
+                                 "full": "%s %s" % (city, nickname)}
+        out[code] = {
+            "name": "%s %s" % (region, kind), "short": short,
+            "trophy": "%s %s" % (trophy_places.pop(),
+                                 rng.choice(_TROPHY_KIND)),
+            "clubs": clubs}
+    return out
+
+
+def prospect_league_seed(league):
+    """What a fictional universe's prospect names grow from, or None for
+    the real-world game.
+
+    Built from the pack id and start year, so nothing extra goes into
+    the save and older fictional careers pick the names up too."""
+    pack = getattr(league, "universe_pack", None)
+    if not isinstance(pack, dict) or not pack:
+        return None
+    manifest = pack.get("manifest") or {}
+    era = pack.get("era") or {}
+    return "%s|%s" % (manifest.get("id", ""), era.get("start_year", ""))
+
+
 def _jitter(seed_text, spread=6):
     digest = hashlib.md5(seed_text.encode("utf-8")).digest()
     return (digest[0] / 255.0 * 2 - 1) * spread

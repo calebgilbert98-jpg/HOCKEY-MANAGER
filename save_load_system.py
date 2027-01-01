@@ -2546,6 +2546,7 @@ class GameSaveManager:
                  "player_fatigue", "lines", "player_ratings",
                  "notable_events", "events", "pbp_events",
                  "shift_chart", "shot_map", "detail")
+        from game_manager import REPORT_DETAIL_KEYS, _human_game
         try:
             from bulk_event_model import compact_event_log
         except Exception:
@@ -2621,8 +2622,10 @@ class GameSaveManager:
         for r in results[:-keep] if len(results) > keep else []:
             # Any heavy key, not just game_stats: a result carrying
             # event_log alone used to keep it forever.
-            if isinstance(r, dict) and any(k in r for k in heavy):
-                r = {k: v for k, v in r.items() if k not in heavy}
+            if isinstance(r, dict):
+                drop = heavy if _human_game(r) else heavy + REPORT_DETAIL_KEYS
+                if any(k in r for k in drop):
+                    r = {k: v for k, v in r.items() if k not in drop}
             out.append(_refs(r))
         out.extend(_compact(r) for r in results[-keep:])
         return out

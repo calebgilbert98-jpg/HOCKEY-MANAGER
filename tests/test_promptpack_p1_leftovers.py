@@ -190,7 +190,8 @@ def test_assist_ledger_faceoff_dump_rebound_turnover():
     sim._last_touch = f
     g = next(a for a in home if a not in (d, f, winner))
     sim._gain(g, kind="loose")
-    assert sim._assist_chain == [d, f]
+    # The ledger keeps six touches; the goal credits the last two.
+    assert sim._assist_chain[-2:] == [d, f]
     # Opponent gain restarts the ledger (solo turnover = unassisted).
     sim._gain(away[0], kind="loose")
     assert sim._assist_chain == [] and sim._chain_side == "away"
@@ -199,10 +200,10 @@ def test_assist_ledger_faceoff_dump_rebound_turnover():
     assert sim._assist_chain == [away[0]]
     sim._last_touch = away[1]           # away[1] dumps it in
     sim._gain(away[2], kind="dump")
-    assert sim._assist_chain == [away[0], away[1]]
+    assert sim._assist_chain[-2:] == [away[0], away[1]]
     # Regaining your own loose puck does not wipe or duplicate.
     sim._gain(away[2], kind="loose")
-    assert sim._assist_chain == [away[0], away[1]]
+    assert sim._assist_chain[-2:] == [away[0], away[1]]
 
 
 def test_goal_credits_primary_then_secondary():

@@ -181,8 +181,9 @@ def test_watch_screen_accounts_in_fast_forward_source():
         os.path.abspath(__file__))), "native_ui", "screens",
         "watch.py")
     src = open(path, encoding="utf-8").read()
-    ff = src.split("if self._fast_forward and et not in")[1][:600]
-    assert "_account_event(ev)" in ff
+    ff = src.split("if self._fast_forward and not _is_highlight_ev(ev)")[1]
+    ff = ff[:ff.index("continue")]
+    assert "self._account_event(ev)" in ff
     assert "WatchLedger" in src and "_ledger_reconcile" in src
 
 

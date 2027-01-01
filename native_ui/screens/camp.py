@@ -271,7 +271,7 @@ class CampScreen(BaseScreen):
             from attribute_composites import talent_tier_for_player
             return talent_tier_for_player(player)
         except Exception:
-            return "Decent"
+            return "?"
 
     # --- timeline ---------------------------------------------------------
     def _clear_timeline(self):

@@ -3,6 +3,26 @@
 All notable changes to Puck Dynasty are documented here. Dates are in
 America/Halifax time.
 
+## [0.26.107] - 2026-12-31
+- Player labels (Caleb): 11 role-based tiers replace five (Generational, Superstar, Elite, NHL 1st line, NHL top 6, NHL middle 6, NHL bottom 6, AHL top 6, AHL bottom 6, ECHL, Junior), with defence and goalie wording. One table for every screen and the AI; the roster, captains and shortlist screens had their own. AI star cutoffs (88/84/80/76) are unchanged; 54-75 is no longer one lump for the AI either. Draft boards still rank teenagers on potential.
+- Projected picks showed "proj. Decent" because the draft slot was read as a rating; they show the slot. Trades read from a save no longer invent a tier.
+- Prospects: a signed 20-year-old turns pro once he can hold an AHL job (56+). The gate used the NHL call-up bar of 68.
+- Free agency: after Jul 14 good free agents sign on their own day through Aug 31. Same seed: 41 of 47 left on Jul 15, 26 on Aug 1, 21 on Aug 10 (all used to go by Jul 16).
+- Tests (Caleb): screen tests check behaviour instead of exact wording and pixels; the quality dial is judged on the typical roll (90+, none under 85); payroll target tolerance $1M -> $2M. One known failure left (hub needs scrolling at 1600x1000).
+
+## [0.26.106] - 2026-12-31
+- Merged Claude B's PRs #43-#48: audit wiring fixes, relationships (PD-50), invented prospect leagues and clubs in fictional universes (PD-45), shot danger in watched games (PD-18), 11 old test failures, trade reactions (PD-52).
+- Career isolation: five module caches survived a career, keyed by league address or team name. A second career in one session could be handed the first one's tracked prospects, and always inherited its clubs' buyer/seller stance. Creating a league now clears them.
+- Releases wait for the full test suite. The "Legacy quarantine guard" build step, lost in an old-copy push, is back, and 22 unused Tk files that were still in the root are gone (copies stay in `archive/`).
+- Tests: 2,016 passed before the last fixes; known failures 40 -> 25.
+
+## [0.26.105] - 2026-12-31
+- Rookies: the July roster backfill promoted any prospect. 170 of 224 new draftees (all seven rounds, 57 overall on average) opened July on NHL rosters; now only NHL-ready ones go up (16 on the same seed, 18 in November).
+- Free agency: on the first market day AI clubs' upgrade, depth and emergency passes signed all 47 free agents rated 70+ without bidding. Jul 1-14 is now bidding only for good or expensive players (extends PD-21 ruling 4); 36 of 47 were still unsigned on Jul 15 on the same seed. AI clubs also bid on the best player they can afford at a need instead of the best rating per dollar.
+- Saves: tactical reports, matchup rows and commentary were kept for every stored game. Outside the latest 256 games only human-managed clubs' games keep them.
+- Same seed, same season: the prospect world chose which depth prospects to develop with a per-launch salted hash, so identical careers split on the first simulated day (since v0.26.102). Now identical over 26 days in four separate launches.
+- Known: most free agents left on Jul 15 still sign one-year deals that day.
+
 ## [0.26.104] - 2026-12-31
 - Restored v0.26.83-87 work overwritten by pushes from a stale tree (PR #42, Claude B): hub pre-draft gate, Analytics Team tab, lobby ready flags, rivalry variety, panels on ten screens. Fixed: Free Agents listed 0 of 1,200 players; entry-level offers use Sept 15 age. Guards: `tests/test_live_work_guard.py`, `packaging/check_push_base.py`.
 - Generational prospects: v0.26.102's prospect world never created one (0 in 60 simulated classes). They return at about 1 in 7 classes and arrive at 83-90 overall. No rating cap on 18-year-olds (Caleb).

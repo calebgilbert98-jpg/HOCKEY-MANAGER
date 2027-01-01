@@ -9,7 +9,7 @@ Fresh Small seed 20261230 census (before): _start_offseason signed
 After: 0 market signings in the rollover, best FA still on the
 board (~89-90), every AI club dressable 18+2 from within
 (recalls/waivers/loans/fillers/own prospects), floor deferred and
-healed by the Jul 2 daily tick (24 signings, floor 24 -> 0 clubs).
+healed from Jul 15 (PD-21: Jul 1-14 is bidding only).
 
 Also pinned: instant-signing paths (emergency/floor/depth) refuse
 players with a live UFA consideration bid, so compliance backstops
@@ -179,9 +179,14 @@ def test_rollover_defers_floor_and_signs_nobody():
     assert summary["still_short"] == [], summary
     assert rl.can_dress_lineup(ai)
     assert len(lg.free_agents) == len(fas), "rollover drained the pool"
-    # Jul 2 daily tick heals the floor in the open market.
+    # Jul 1-14 is bidding only (PD-21 ruling 4): no instant $6M deals.
     mgr._player_ask = lambda p, overall=None, league=None: 6_000_000
     mgr.daily_compliance([ai], lg.free_agents, date(2027, 7, 2))
+    assert len(lg.free_agents) == len(fas), "instant signing in the window"
+    assert rl.can_dress_lineup(ai)
+    # From Jul 15 the hard heal signs the club back over the floor.
+    mgr._player_ask = lambda p, overall=None, league=None: 6_000_000
+    mgr.daily_compliance([ai], lg.free_agents, date(2027, 7, 15))
     from salary_cap_system import cap_breakdown
     assert not cap_breakdown(ai).get("under_floor"), cap_breakdown(ai)
     assert rl.can_dress_lineup(ai)
@@ -217,9 +222,9 @@ def test_depth_signing_refuses_live_consideration_bid():
     mgr.team_strategies = {}
     mgr._league_ref = lg
     mgr._cap_system = None
-    mgr._current_date = date(2027, 7, 2)
+    mgr._current_date = date(2027, 7, 20)
     mgr._player_ask = lambda p, overall=None, league=None: 2_000_000
-    made = mgr._ensure_roster_depth(ai, lg.free_agents, date(2027, 7, 2))
+    made = mgr._ensure_roster_depth(ai, lg.free_agents, date(2027, 7, 20))
     assert made > 0, "depth signing made no progress"
     assert fas[0] in lg.free_agents, "live-bid FA depth-signed"
     assert fas[0] not in ai.roster

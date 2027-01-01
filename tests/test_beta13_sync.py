@@ -119,9 +119,9 @@ def test_clock_never_freezes_or_rewinds_under_queue():
 
 
 def test_clock_rate_trade_constants():
-    # Beta13 sweep choice: hotter than beta12's 4.0 (footage eff.
-    # 4.37 vs ~6 old design), short of 5.2 (lag p95 blowout).
-    assert 4.4 <= PRESENT_BASE_RATE <= 4.8
+    # Caleb's beta15 pacing call set 5.0 (test_beta14_visualizer pins
+    # the same band). Still short of 5.2, where lag p95 blew out.
+    assert 4.8 <= PRESENT_BASE_RATE < 5.2
 
 
 def test_pass_and_save_text_varied_and_named():

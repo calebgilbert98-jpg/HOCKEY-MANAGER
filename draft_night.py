@@ -100,7 +100,8 @@ def drafted_player_value(player, team=None) -> int:
         from attribute_composites import tier_proxy_overall as _tpo_dv
         from scouting_profiles import belief_overall_fail_closed
         _bel = belief_overall_fail_closed(player, team=team)
-        base += max(0, (_tpo_dv(_bel) - 35) * 8)
+        # Same floor as the public board (calculate_draft_ranking).
+        base += (max(66, _tpo_dv(_bel)) - 35) * 8
     except Exception:
         pass
     return int(base)

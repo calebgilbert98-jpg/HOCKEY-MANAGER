@@ -5547,6 +5547,25 @@ def bank_final_table(standings):
         return {}
 
 
+#: Module-level caches holding one career's data. They are keyed by
+#: id(league) or by team name, so they must not outlive the career: a new
+#: league can get a dead one's address, and its pools start the same size.
+_CAREER_CACHES = (
+    ("deployment_policy", "_DIRECTION_CACHE"),
+    ("dressing_room", "_CLIQUE_CACHE"),
+    ("pipeline_leagues", "_TRACKED_CACHE"),
+    ("trade_market", "_perception_cache"),
+    ("trade_storylines", "_STANCE_CACHE"),
+)
+
+
+def _clear_career_caches() -> None:
+    import sys
+    for module, name in _CAREER_CACHES:
+        if module in sys.modules:
+            getattr(sys.modules[module], name).clear()
+
+
 @dataclass
 class League:
     """Represents the entire league, structured like the NHL."""
@@ -5670,6 +5689,7 @@ class League:
         self._game_manager = game_manager
     
     def __post_init__(self):
+        _clear_career_caches()
         self.setup_nhl_teams()
         # Pin the draft-pick future discount to this save's upcoming draft
         # (season_year+1 -- this season's draft was already held in June,

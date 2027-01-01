@@ -196,7 +196,7 @@ class CaptainsScreen(BaseScreen):
                 hlabel, ok = health_text(p)
                 meta_lbl.setText(
                     f"{player_pos(p)} · Age {getattr(p, 'age', '?')} · "
-                    f"{self._overall(p)} OVR {tier_label(self._overall(p))} · "
+                    f"{self._overall(p)} OVR {tier_label(self._overall(p), p)} · "
                     f"Leadership {leadership_word(self._leadership(p))}"
                     + ("" if ok else f" · ⚠ {hlabel}"))
 

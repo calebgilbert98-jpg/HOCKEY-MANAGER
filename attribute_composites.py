@@ -664,91 +664,85 @@ COMPOSITE_KEYS = tuple(_COMPOSITES.keys())
 
 
 # ---------------------------------------------------------------------------
-# TALENT TIERS (Muck's directive 2026-10-01): the numeric overall rating is
-# NEVER shown to the user. talent_tier() maps a player's numeric overall to
-# one of five talent bands for ALL user-facing display. Boundaries are
-# Muck-adjustable; the table lives HERE AND ONLY HERE -- do not copy these
-# ranges anywhere else, import and call talent_tier() instead.
+# TALENT TIERS: what an overall rating means, in hockey words (Caleb,
+# 2026-12-31). One table for every screen and for the AI -- do not copy
+# these ranges anywhere else, call talent_tier() instead.
 #
-#   88+        -> Generational
-#   84-87      -> Elite
-#   80-83      -> Very good
-#   76-79      -> Good
-#   below 76   -> Decent
+# Cutoffs follow the roles players really hold. Fresh league, average by
+# line: forwards 84 / 79 / 71 / 66, defence pairs 82 / 76 / 68, goalies
+# 79 / 70; the AHL median is 64 and its best are 67-70. The table before
+# this one called everyone from 54 to 75 "Decent".
 #
-# RE-ANCHOR 2026-12-24 (post-deflation): generation deflated ~5 pts
-# (fresh 90+ 7-9, 85+ 35-40, median 73). Every boundary -4 preserves
-# tier populations vs the old curve (fresh seeds 101/202/303:
-# Generational 17-23, Elite+ 81-89, Very-good+ 213-222, Good+ 310-313
-# of 736 -- old curve ~20/~90/~258/330). Representatives -4 with them
-# so tier-proxy valuation keeps rank, not absolute points.
-#
-# Ranges are inclusive and gapless: every int in [0, 99] maps to exactly
-# one tier. The tier is the shared quick gauge for human AND AI (Muck
-# 2026-10-01: "AI sees tiers too, equal playing field"). AI value-proxy
-# decisions (trade valuation, lineup sorting, FA/draft targeting,
-# comparators) go through tier_index()/tier_proxy_overall()/ai_perceived_tier()
-# below -- never the raw 1-point overall. The attribute-vs-attribute engine
-# core never used overalls and stays precise.
+# ``index`` is the AI's coarse ordinal. 0-3 keep the cutoffs every AI
+# threshold was written against (88 / 84 / 80 / 76); Generational and
+# Superstar share 0 so "index <= 1" still means 84 and up.
+# ``rep`` is the number AI value math uses for the whole band (Muck
+# 2026-10-01: the AI must not act on 1-point gaps the human can't see).
 # ---------------------------------------------------------------------------
 
-#: (tier label, min overall inclusive, max overall inclusive), top to bottom.
-TALENT_TIERS = (
-    ("Generational", 88, 99),
-    ("Elite",        84, 87),
-    ("Very good",    80, 83),
-    ("Good",         76, 79),
-    ("Decent",       0,  75),
+#: floor, index, rep, colour, forward / defence / goalie label.
+_GOLD, _GREEN, _WHITE, _GREY = "#e8b34b", "#22c55e", "#f1f5f9", "#94a3b8"
+_TIER_TABLE = (
+    (92, 0, 94, _GOLD, "Generational", "Generational", "Generational"),
+    (88, 0, 89, _GOLD, "Superstar", "Superstar", "Superstar"),
+    (84, 1, 86, _GOLD, "Elite", "Elite", "Elite"),
+    (80, 2, 82, _GREEN, "NHL 1st line", "NHL top pair", "NHL No. 1"),
+    (76, 3, 78, _GREEN, "NHL top 6", "NHL top 4", "NHL starter"),
+    (70, 4, 72, _WHITE, "NHL middle 6", "NHL 3rd pair", "NHL tandem"),
+    (66, 5, 67, _WHITE, "NHL bottom 6", "NHL depth D", "NHL backup"),
+    (62, 6, 64, _GREY, "AHL top 6", "AHL top 4", "AHL starter"),
+    (56, 7, 59, _GREY, "AHL bottom 6", "AHL 3rd pair", "AHL backup"),
+    (48, 8, 52, _GREY, "ECHL", "ECHL", "ECHL"),
+    (0, 9, 44, _GREY, "Junior", "Junior", "Junior"),
 )
 
-#: Tier label -> index (0 = top). Used for tier-change indicators.
-_TIER_INDEX = {name: i for i, (name, _, _) in enumerate(TALENT_TIERS)}
-
-#: Tasteful tier accent colors (dark-theme safe, no rainbow). Generational
-#: gold matches ctk_theme.GOLD; the rest step down in prominence.
-# Same ramp as attribute bars (red/white/green/gold, no light blue):
-# 84+ gold, 76-83 green, <=75 white.
-TALENT_TIER_COLORS = {
-    "Generational": "#e8b34b",  # gold
-    "Elite":        "#e8b34b",  # gold
-    "Very good":    "#22c55e",  # green
-    "Good":         "#22c55e",  # green
-    "Decent":       "#f1f5f9",  # white
-}
+#: Tier label -> index (0 = top) and accent colour (dark-theme safe).
+_TIER_INDEX = {name: row[1] for row in _TIER_TABLE for name in row[4:]}
+TALENT_TIER_COLORS = {name: row[3] for row in _TIER_TABLE
+                      for name in row[4:]}
 
 
-def talent_tier(overall) -> str:
-    """Return the user-facing talent tier label for a numeric overall.
-
-    Single source of truth for the overall->tier mapping. Out-of-range or
-    non-numeric input falls back to "Decent" rather than raising.
-    """
+def _tier_row(overall):
+    """Table row for a rating. Unreadable input reads as the bottom."""
     try:
         ovr = int(overall)
     except (TypeError, ValueError):
-        return "Decent"
-    for name, lo, hi in TALENT_TIERS:
-        if lo <= ovr <= hi:
-            return name
-    return "Decent"
+        return _TIER_TABLE[-1]
+    return next((r for r in _TIER_TABLE if ovr >= r[0]), _TIER_TABLE[-1])
+
+
+def talent_tier(overall, position=None) -> str:
+    """Tier label for a rating. ``position`` (enum, "LD", "G", ...) picks
+    the defence or goalie wording; without it the forward wording is used.
+    """
+    text = str(getattr(position, "value", position) or "").upper()
+    if text in ("D", "LD", "RD") or "DEFEN" in text:
+        column = 5
+    elif text == "G" or "GOALIE" in text:
+        column = 6
+    else:
+        column = 4
+    return _tier_row(overall)[column]
 
 
 def talent_tier_color(tier: str) -> str:
     """Accent color for a tier label (dark-theme safe)."""
-    return TALENT_TIER_COLORS.get(tier, TALENT_TIER_COLORS["Good"])
+    return TALENT_TIER_COLORS.get(tier, _WHITE)
 
 
 def talent_tier_for_player(player) -> str:
     """Tier label for a player object (calls player.overall_rating())."""
-    try:
-        return talent_tier(player.overall_rating())
-    except Exception:
-        return "Decent"
+    return talent_tier(player.overall_rating(),
+                       getattr(player, "primary_position", None))
 
 
 def tier_index(tier: str) -> int:
-    """Ordinal of a tier label (0 = Generational). Unknown -> bottom."""
-    return _TIER_INDEX.get(tier, len(TALENT_TIERS) - 1)
+    """AI ordinal of a tier label (0 = best). Unknown -> bottom."""
+    return _TIER_INDEX.get(tier, _TIER_TABLE[-1][1])
+
+
+def is_talent_tier(text) -> bool:
+    return text in _TIER_INDEX
 
 
 def tier_change_arrow(old_overall, new_overall) -> str:
@@ -757,8 +751,8 @@ def tier_change_arrow(old_overall, new_overall) -> str:
     Returns "▲" if the tier improved, "▼" if it dropped, "–" if the tier is
     unchanged (even when the underlying number moved within the band).
     """
-    old_i = tier_index(talent_tier(old_overall))
-    new_i = tier_index(talent_tier(new_overall))
+    old_i = _TIER_TABLE.index(_tier_row(old_overall))
+    new_i = _TIER_TABLE.index(_tier_row(new_overall))
     if new_i < old_i:
         return "\u25b2"   # tier up
     if new_i > old_i:
@@ -779,18 +773,6 @@ def tier_change_arrow(old_overall, new_overall) -> str:
 # The attribute-vs-attribute engine core never used overalls and is untouched.
 # ---------------------------------------------------------------------------
 
-#: Tier -> representative overall for AI value-proxy math. Midpoints; Decent
-#: compresses to 66 by design (the human's gauge can't split 75 from 58
-#: either -- both read "Decent").
-TIER_REPRESENTATIVE_OVR = {
-    "Generational": 91,
-    "Elite": 86,
-    "Very good": 82,
-    "Good": 78,
-    "Decent": 66,
-}
-
-
 def tier_proxy_overall(overall) -> int:
     """Quantized overall for AI value math: the tier's representative number.
 
@@ -798,7 +780,7 @@ def tier_proxy_overall(overall) -> int:
     go through here instead of the raw overall -- no 1-point decisions the
     human can't see.
     """
-    return TIER_REPRESENTATIVE_OVR.get(talent_tier(overall), 66)
+    return _tier_row(overall)[2]
 
 
 def ai_perceived_tier(player, perceiver_team=None) -> str:
@@ -811,18 +793,19 @@ def ai_perceived_tier(player, perceiver_team=None) -> str:
     become a sealed-value leak. The AI never peeks at a true numeric
     overall the human can't see.
     """
+    return talent_tier(_perceived_overall(player, perceiver_team),
+                       getattr(player, "primary_position", None))
+
+
+def _perceived_overall(player, perceiver_team):
     try:
         from scouting_profiles import displayed_overall as _do
-        return talent_tier(_do(player, perceiver_team))
+        return _do(player, perceiver_team)
     except Exception:
-        try:
-            return talent_tier_for_player(player)
-        except Exception:
-            return "Decent"
+        return player.overall_rating()
 
 
 def ai_perceived_proxy_ovr(player, perceiver_team=None) -> int:
     """Quantized numeric overall the AI may use for a player: the tier
     representative of what it perceives (fogged for other teams' players)."""
-    return TIER_REPRESENTATIVE_OVR.get(
-        ai_perceived_tier(player, perceiver_team), 70)
+    return tier_proxy_overall(_perceived_overall(player, perceiver_team))

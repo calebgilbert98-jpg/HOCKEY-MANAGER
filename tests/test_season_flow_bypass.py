@@ -29,7 +29,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import sys
 import time
-from datetime import date
+from datetime import date, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -82,6 +82,7 @@ class FakeGame:
 
     def simulate_day(self):
         self.sim_days += 1
+        self.current_date += timedelta(days=1)
 
 
 def make_screen():

@@ -148,10 +148,11 @@ def test_waivers_screen_disabled_buttons_and_priority_chips(app):
     btns = [b for b in scr.findChildren(QPushButton)
             if b.text() in ("Waive", "Demote")]
     assert len(btns) == 5
-    assert sum(1 for b in btns if not b.isEnabled()) == 4
+    # Off: the no-move clause and the injured player. A no-trade clause
+    # does not stop waivers.
+    assert sum(1 for b in btns if not b.isEnabled()) == 2
     assert all(b.toolTip() for b in btns if not b.isEnabled())
     text = " | ".join(w.text() for w in scr.findChildren(QLabel))
-    assert "[NTC]" in text and "clause blocks" in text
     assert "#1" in text and "(you)" in text  # priority chips
 
 

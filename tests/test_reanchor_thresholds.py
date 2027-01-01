@@ -13,31 +13,58 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import scoring_balance as sb
-from attribute_composites import (TALENT_TIERS, TIER_REPRESENTATIVE_OVR,
-                                  talent_tier, tier_proxy_overall)
+from attribute_composites import (talent_tier, tier_index,
+                                  tier_proxy_overall)
+from game_classes import PlayerPosition
 
 
-def test_talent_tiers_reanchored():
-    assert [lo for _, lo, _ in TALENT_TIERS] == [88, 84, 80, 76, 0]
-    assert talent_tier(88) == "Generational"
-    assert talent_tier(84) == "Elite"
-    assert talent_tier(80) == "Very good"
-    assert talent_tier(76) == "Good"
-    assert talent_tier(75) == "Decent"
-    # Representative of a tier reads back as that tier (proxy coherence).
-    for name, lo, hi in TALENT_TIERS:
-        assert talent_tier(TIER_REPRESENTATIVE_OVR[name]) == name
-    assert tier_proxy_overall(85) == 86
-    assert tier_proxy_overall(70) == 66
+def test_talent_tiers_name_real_roles():
+    """Caleb, 2026-12-31: more labels, in hockey words."""
+    forward = [(92, "Generational"), (88, "Superstar"), (84, "Elite"),
+               (80, "NHL 1st line"), (76, "NHL top 6"),
+               (70, "NHL middle 6"), (66, "NHL bottom 6"),
+               (62, "AHL top 6"), (56, "AHL bottom 6"), (48, "ECHL"),
+               (47, "Junior")]
+    for ovr, label in forward:
+        assert talent_tier(ovr) == label
+    assert talent_tier(82, "LD") == "NHL top pair"
+    assert talent_tier(72, PlayerPosition.RIGHT_DEFENSE) == "NHL 3rd pair"
+    assert talent_tier(64, PlayerPosition.GOALIE) == "AHL starter"
+    assert talent_tier(None) == "Junior"
 
 
-def test_trade_engine_mirror_matches():
-    import trade_engine as te
+def test_ai_star_cutoffs_did_not_move():
+    # Every AI threshold is written against these four steps.
+    for ovr, index in ((99, 0), (88, 0), (87, 1), (84, 1), (83, 2),
+                       (80, 2), (79, 3), (76, 3), (75, 4)):
+        assert tier_index(talent_tier(ovr)) == index, ovr
+        assert tier_index(talent_tier(ovr, "D")) == index, ovr
+        assert tier_index(talent_tier(ovr, "G")) == index, ovr
+
+
+def test_value_math_reads_back_as_the_same_tier():
+    for ovr in range(0, 100):
+        assert talent_tier(tier_proxy_overall(ovr)) == talent_tier(ovr)
+    # Better players never price below worse ones.
+    reps = [tier_proxy_overall(o) for o in range(100)]
+    assert reps == sorted(reps)
+
+
+def test_every_screen_uses_the_shared_scale():
     from types import SimpleNamespace
-    for ovr, want in ((90, "Generational"), (85, "Elite"),
-                      (81, "Very good"), (77, "Good"), (70, "Decent")):
-        p = SimpleNamespace(overall_rating=lambda o=ovr: o)
-        assert te.tier_label(p) == want
+    import trade_engine as te
+    for pos in ("LW", "LD", "G"):
+        p = SimpleNamespace(overall_rating=lambda: 77,
+                            primary_position=pos)
+        assert te.tier_label(p) == talent_tier(77, pos)
+
+
+def test_projected_pick_shows_its_slot_not_a_rating():
+    import trade_engine as te
+    from game_classes import DraftPick
+    pick = DraftPick(2027, 1, "Boston Bruins", "Boston Bruins")
+    pick.projected_overall = 5
+    assert "proj. #5" in te.asset_label(pick)
 
 
 def test_lightweight_anchors_at_fresh_means():

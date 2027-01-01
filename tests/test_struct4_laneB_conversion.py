@@ -174,7 +174,7 @@ def test_legacy_path_reproducible_when_flags_off():
         setattr(sim, flag, False)
     import math
     # Legacy formula by hand: dist20 angle0.2 screen_all3, PP+rebound.
-    xg = 0.23 * math.exp(-20.0 / 34.0) * (1.0 - 0.2 * 0.50)
+    xg = sim.XG_BASE * math.exp(-20.0 / 34.0) * (1.0 - 0.2 * 0.50)
     xg *= 0.82 + (78 - 70) * 0.008
     xg *= 1.0 + max(0, 3 - 2) * 0.08
     xg *= 1.50 * 1.9

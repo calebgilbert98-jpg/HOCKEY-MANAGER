@@ -61,6 +61,7 @@ from __future__ import annotations
 
 import math
 import random
+import zlib
 from collections import Counter
 from datetime import date, timedelta
 from typing import Any, Dict, List, Optional, Tuple
@@ -295,7 +296,7 @@ def stamp_player(league, player, code: Optional[str] = None,
         counter[code] = n + 1
         by_league[code] = club
     st["club"] = club
-    st["club_name"] = next(c["full"] for c in clubs if c["id"] == club)
+    st["club_name"] = plg._club(league, code, club)["full"]
     if changed or not st.get("minutes"):
         # Role from displayed grade + age vs league par (the same
         # current-ability target create_prospect deals to), avoiding
@@ -573,8 +574,10 @@ def weekly_batch(league, on_date: date, app=None,
             if not st.get("manual") and track == "core" \
                     and epoch % 4 == 0:
                 pl._stamp_role(p, st, pl._role_for(p, st["route"], code))
-            if track == "core" or (epoch + (hash(str(
-                    getattr(p, "id", ""))) & 1)) % 2 == 0:
+            # crc32, never hash(): str hashes are salted per launch, so
+            # the same seed developed different kids every time.
+            if track == "core" or (epoch + (zlib.crc32(str(
+                    getattr(p, "id", "")).encode()) & 1)) % 2 == 0:
                 before = int(st.get("dev_bumps", 0))
                 pl._weekly_development(rng, p, st, fake_state,
                                        {"dev_bumps": 0})

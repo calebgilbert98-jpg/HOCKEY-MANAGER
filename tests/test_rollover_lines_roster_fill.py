@@ -167,7 +167,7 @@ def test_rollover_fill_ai_dress_floor_deferred_and_lines():
         [ai], league.free_agents, date(2027, 7, 1), league=league)
     assert summary["still_short"] == [], summary
     # No market signings inside the rollover: the FA pool the human
-    # GM is about to bid on is intact, floor deferred to Jul 2.
+    # GM is about to bid on is intact, floor deferred to Jul 15.
     assert summary["signings"] == 0, summary
     assert summary["floor_signings"] == 0, summary
     assert summary["floor_deferred"] == ["AI Club"], summary
@@ -183,9 +183,12 @@ def test_rollover_fill_ai_dress_floor_deferred_and_lines():
         [p.full_name for p in slots if not rl.is_available(p)]
     ev = [p for row in ai.lineup["Forwards"] for p in row if p]
     assert len(ev) == 12 and len(ai.lineup["Goalies"]) == 2
-    # Jul 2 daily tick heals the deferred floor in the open market.
+    # Jul 1-14 is bidding only (PD-21 ruling 4): still nobody signed.
     mgr._player_ask = lambda p, overall=None, league=None: 6_000_000
     mgr.daily_compliance([ai], league.free_agents, date(2027, 7, 2))
+    assert len(league.free_agents) == len(fas), "signed in the window"
+    # From Jul 15 the deferred floor heals.
+    mgr.daily_compliance([ai], league.free_agents, date(2027, 7, 15))
     assert not cap_breakdown(ai).get("under_floor"), cap_breakdown(ai)
     assert rl.can_dress_lineup(ai)
 

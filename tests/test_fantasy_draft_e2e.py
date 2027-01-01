@@ -28,6 +28,11 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
 
 
+def mgr_name(mgr, pid):
+    return next(p.full_name for p in mgr.get_available_players()
+                if str(p.id) == str(pid))
+
+
 def test_fantasy_draft_real_new_game_path():
     try:
         from PySide6.QtWidgets import QApplication, QMessageBox
@@ -121,9 +126,10 @@ def test_fantasy_draft_real_new_game_path():
     fd._toggle_compare(recs[0]["id"]); app.processEvents()
     fd._toggle_compare(recs[1]["id"]); app.processEvents()
     assert len(fd._compare_ids) == 2
-    from PySide6.QtWidgets import QTableWidget as _QTW
-    tables = fd._compare_inner.findChildren(_QTW)
-    assert tables and tables[0].columnCount() == 3 and tables[0].rowCount() >= 10
+    fd._goto_tab("Compare"); app.processEvents()  # drawn when opened
+    shown = " ".join(w.text() for w in fd._compare_inner.findChildren(_QL))
+    for rec in recs[:2]:
+        assert mgr_name(mgr, rec["id"]) in shown, shown[:400]
     assert st["my_picks"] and st["my_picks"][0]["position"]
     assert st["projected"]["picks"] >= 1
 

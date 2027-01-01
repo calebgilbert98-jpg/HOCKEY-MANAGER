@@ -1595,6 +1595,9 @@ def ensure_legal_lineup(team, league=None, app=None, rng=None,
         if allow_fa_signings and not _dressable() \
                 and league is not None and _can_fit_real:
             _live_bids = live_ufa_consideration_ids(league)
+            from exploit_rulings_pd21 import market_first_blocks
+            _mkt_day = (getattr(app, "current_date", None)
+                        or getattr(league, "current_date", None))
             pool = []
             for p in list(getattr(league, "free_agents", None) or []):
                 try:
@@ -1608,6 +1611,9 @@ def ensure_legal_lineup(team, league=None, app=None, rng=None,
                         continue
                     if getattr(p, "id", None) in _live_bids:
                         continue  # open bid: never preempt it
+                    if market_first_blocks(perceived_overall(p, team),
+                                           _mkt_day):
+                        continue  # Jul 1-14: bid for him instead
                     # Signing legality the cascade used to skip
                     # (lane2 round 3): Dec-1 ineligibility, the
                     # buyout re-sign ban, and the draft lock all
@@ -1658,6 +1664,8 @@ def ensure_legal_lineup(team, league=None, app=None, rng=None,
                             position=_pos)))
                     except Exception:
                         pass
+                    if market_first_blocks(0, _mkt_day, ask):
+                        continue
                     pool.append((max(_league_min_salary(), ask), p))
                 except Exception:
                     continue

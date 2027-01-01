@@ -71,6 +71,20 @@ def _matchup_rows_of(sim):
         return []
 
 
+# Post-game report keys dropped with the box score once a game leaves the
+# detail window -- except for human-managed clubs, whose report tab lists
+# their last 20 games (further back than the league-wide window reaches).
+REPORT_DETAIL_KEYS = ("tactical_report", "matchup_rows", "commentary")
+
+
+def _human_game(result):
+    """True when a human-managed club played in this stored result."""
+    from game_classes import is_human_managed
+    return any(is_human_managed(result.get(k))
+               for k in ("home_team", "away_team")
+               if result.get(k) is not None)
+
+
 def _set_blockers_app(app):
     global _BLOCKERS_APP
     _BLOCKERS_APP = app
@@ -281,6 +295,7 @@ class GameManager(MultiplayerMixin, CaptaincyMixin, InboxMixin):
             board=_SN(
                 sacked=False,
                 record_result=_noop,
+                record_trade=_noop,
                 on_hired=_noop,
                 last_crisis=None,
                 season_wins=0,
@@ -7052,6 +7067,12 @@ NHL League Office""",
                                    "pbp_events", "shift_chart",
                                    "shot_map", "detail"):
                             _r.pop(_k, None)
+                        # The why-report (17 KB a game) was missing from
+                        # that list. Only a human GM's Post-Game Why
+                        # tab reads an old one, so only his games keep it.
+                        if not _human_game(_r):
+                            for _k in REPORT_DETAIL_KEYS:
+                                _r.pop(_k, None)
             except Exception:
                 _log.debug("suppressed exception", exc_info=True)
             if len(self.game_results) > \
@@ -17069,6 +17090,10 @@ NHL League Office""",
             import reputation_system as rs
         except ImportError:
             return
+        # Trades made this past year: did they turn out as they looked?
+        from trade_reaction import review_trades
+        review_trades(self.league, self.current_date.isoformat(),
+                      {self.user_team.team_name: self.career.board})
         # Resolve the Cup champion from the playoff window, if one was played.
         champion_name = None
         bracket = None
@@ -17696,16 +17721,16 @@ def _tier_label(player):
         from attribute_composites import talent_tier_for_player
         return talent_tier_for_player(player)
     except Exception:
-        return "Decent"
+        return "?"
 
 
 def _tier_sort_value(val):
     """Sort key for a tier cell: tier order (Generational first), with a
     numeric fallback for anything that isn't a tier label."""
     try:
-        from attribute_composites import TALENT_TIERS, tier_index
+        from attribute_composites import is_talent_tier, tier_index
         _tv = str(val).strip().removesuffix(' \u2b50').strip()
-        if any(_tv == _name for _name, _lo, _hi in TALENT_TIERS):
+        if is_talent_tier(_tv):
             return (0, tier_index(_tv))
     except Exception:
         _log.debug("suppressed exception", exc_info=True)

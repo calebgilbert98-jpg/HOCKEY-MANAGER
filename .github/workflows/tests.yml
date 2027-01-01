@@ -9,6 +9,7 @@ on:
   pull_request:
     branches: [native-ui]
   workflow_dispatch:
+  workflow_call:   # build-native.yml: no release without the full suite
 
 permissions:
   contents: read

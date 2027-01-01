@@ -1991,23 +1991,17 @@ def asset_label(asset) -> str:
         except Exception:
             _proj = 0
         if _proj:
-            try:
-                from attribute_composites import talent_tier as _tier_fn2
-                _ptier = _tier_fn2(_proj)
-            except Exception:
-                _ptier = "Decent"
-            label += f" [proj. {_ptier}]"
+            # projected_overall is the draft slot, not a rating.
+            label += f" [proj. #{_proj}]"
         return label
     # Talent tier (Muck's directive 2026-10-01: the numeric overall is
     # never shown to the user -- this label appears in AI dialogue and
     # trade summaries).
+    # Trades read back from a save keep only name and position.
+    _atier = (f", {tier_label(asset)}" if hasattr(asset, "overall_rating")
+              else "")
     try:
-        from attribute_composites import talent_tier_for_player as _ttfp4
-        _atier = _ttfp4(asset)
-    except Exception:
-        _atier = "Decent"
-    try:
-        label = f"{asset.full_name} ({asset.primary_position.value}, {_atier})"
+        label = f"{asset.full_name} ({asset.primary_position.value}{_atier})"
     except Exception:
         return str(asset)
     try:
@@ -2364,50 +2358,16 @@ class AIResponse:
 # ---------------------------------------------------------------------------
 
 def tier_label(player) -> str:
-    """Talent-tier label for a player ("Generational"/"Elite"/"Very good"/
-    "Good"/"Decent").
-
-    Cross-stream shim for the talent-tiers branch: prefers
-    attribute_composites.talent_tier_for_player() when available; until that
-    branch merges, mirrors its TALENT_TIERS thresholds exactly
-    (Generational 88+, Elite 84-87, Very good 80-83, Good 76-79, Decent <76;
-    RE-ANCHOR 2026-12-24 post-deflation, -4 with attribute_composites).
-    Never raises.
-    """
-    try:
-        from attribute_composites import talent_tier_for_player as _ttfp
-        return _ttfp(player)
-    except Exception:
-        pass
-    try:
-        ovr = int(player.overall_rating())
-    except Exception:
-        return "Decent"
-    if ovr >= 88:
-        return "Generational"
-    if ovr >= 84:
-        return "Elite"
-    if ovr >= 80:
-        return "Very good"
-    if ovr >= 76:
-        return "Good"
-    return "Decent"
+    """Talent-tier label for a player (attribute_composites table)."""
+    from attribute_composites import talent_tier_for_player
+    return talent_tier_for_player(player)
 
 
 def tier_index_of(player) -> int:
-    """Ordinal of the player's talent tier (0 = Generational .. 4 = Decent).
+    """AI ordinal of the player's talent tier (0 = best)."""
+    from attribute_composites import tier_index
+    return tier_index(tier_label(player))
 
-    Prefers attribute_composites.tier_index() once the talent-tiers branch
-    merges; mirrors its ordering until then. Never raises.
-    """
-    try:
-        from attribute_composites import tier_index as _ti
-        from attribute_composites import talent_tier_for_player as _ttfp
-        return int(_ti(_ttfp(player)))
-    except Exception:
-        pass
-    return {"Generational": 0, "Elite": 1, "Very good": 2,
-            "Good": 3}.get(tier_label(player), 4)
 
 
 #: franchise_score at/above this: the franchise tier -- untouchable
@@ -3917,7 +3877,7 @@ def clause_demand_score(player, team=None, league=None):
         _p_tidx = 4
     age = getattr(player, "age", 27)
     # Tier-based star bands (was 85/80/75 raw): a player knows his own
-    # standing coarsely -- Generational/Elite/Very good, Good, Decent.
+    # standing coarsely: 80 and up, 76-79, the rest.
     if _p_tidx <= 2:
         score += 0.45
     elif _p_tidx == 3:
@@ -4371,6 +4331,22 @@ def execute_trade(user_team, partner_team, user_assets, partner_assets,
             if pick not in dst_team.draft_picks[pick.year]:
                 dst_team.draft_picks[pick.year].append(pick)
             pick.current_team = dst_team.team_name
+    # Fans, room and board read the deal before anyone changes sweaters.
+    _ev = evaluate_trade(user_assets, partner_assets,
+                         user_team=user_team, partner_team=partner_team)
+    user_ratio = _ev.partner_value / max(1, _ev.user_value)
+    partner_ratio = _ev.user_value / max(1, _ev.partner_value)
+    _today = str(date_str)[:10]
+    _reactions = {}
+    if league is not None and _today:
+        import trade_reaction as _tr
+        _reactions = {
+            user_team.team_name: _tr.read_trade(
+                user_team, user_assets, partner_assets, _ev.partner_value,
+                _ev.user_value, league, _today, board=board),
+            partner_team.team_name: _tr.read_trade(
+                partner_team, partner_assets, user_assets, _ev.user_value,
+                _ev.partner_value, league, _today)}
     for a in user_assets:
         if isinstance(a, DraftPick):
             _move_pick(a, user_team, partner_team)
@@ -4478,20 +4454,23 @@ def execute_trade(user_team, partner_team, user_assets, partner_assets,
                 summary += " " + _note
     except Exception:
         pass
-    # GM stature fallout: the league saw this deal. A fleece builds the
-    # winner's "shark" reputation but the loser holds a personal grudge;
-    # getting worked costs stature; fair dealing builds trust both ways.
-    # Additive -- asset movement above is untouched.
-    partner_ratio = user_ratio = 1.0
-    try:
-        from reputation_system import record_trade_outcome
-        ev = evaluate_trade(user_assets, partner_assets)
-        partner_ratio = float(ev.ratio) if ev.ratio else 1.0
-        user_ratio = (1.0 / partner_ratio) if partner_ratio > 0 else 1.0
-        record_trade_outcome(league, user_team, partner_team, user_ratio,
-                             board_a=board)
-    except Exception:
-        pass
+    # Between the GMs: respect and grudges.
+    if _reactions:
+        try:
+            from reputation_system import record_trade_outcome
+            record_trade_outcome(
+                league, user_team, partner_team, user_ratio,
+                upset_a=_tr.is_upset(_reactions[user_team.team_name]),
+                upset_b=_tr.is_upset(_reactions[partner_team.team_name]))
+            _tr.apply_reaction(user_team, partner_team.team_name,
+                               _reactions[user_team.team_name], _today, board)
+            _tr.apply_reaction(partner_team, user_team.team_name,
+                               _reactions[partner_team.team_name], _today)
+        except Exception:
+            # The players have already moved: a reaction must never leave
+            # a trade half done. Print it so the crash log shows it.
+            import traceback
+            traceback.print_exc()
     # Revolutionary hub: trade-brain grudges + league memory learn from
     # every completed deal (both sides; fleecing severity only when the
     # ratio is genuinely lopsided). Previously hub-only, never called.
@@ -4522,33 +4501,6 @@ def execute_trade(user_team, partner_team, user_assets, partner_assets,
                                       user_ratio, date_str)
     except Exception:
         pass
-    # D4: trading away a star is a board headline (star_leaves fuel).
-    # One headline per trade, even in a multi-star blockbuster.
-    try:
-        from game_classes import DraftPick as _DP4
-        from reputation_system import note_star_departure as _nsd4
-        for _a4 in list(user_assets or []):
-            if isinstance(_a4, _DP4):
-                continue
-            if _nsd4(board, _a4):
-                break
-    except Exception:
-        pass
-    # D4: acquiring a star is a board headline too (star_signing fuel).
-    # Mirror of the give side: the headline belongs on the receiving side's
-    # board -- `board` is the user_team-side board on user deals, None on
-    # AI-AI trades (the note no-ops there, same as the give side).
-    # One headline per trade, even in a multi-star blockbuster.
-    try:
-        from game_classes import DraftPick as _DP4
-        from reputation_system import note_star_signing as _nss4
-        for _a4 in list(partner_assets or []):
-            if isinstance(_a4, _DP4):
-                continue
-            if _nss4(board, _a4):
-                break
-    except Exception:
-        pass
     # Authoritative post-trade integration point: EVERY completed trade
     # path (user deals, AI deadline deals) flows through here.
     #  - Fresh start: rescued players get their morale payoff.
@@ -4558,45 +4510,6 @@ def execute_trade(user_team, partner_team, user_assets, partner_assets,
     try:
         _post_trade_effects(user_team, partner_team, user_assets,
                             partner_assets, date_str, league)
-    except Exception:
-        pass
-    # Bucket-5 fan sentiment: the home crowd reacts to the deal -- but
-    # ONLY for human-run clubs (local user or an MP client). AI-vs-AI
-    # deals (deadline/market/draft paths through this same choke point)
-    # nudge nobody, so sentiment never spams from simmed dealing. Grade
-    # per side from face value received/given (fan_sentiment.
-    # trade_grade_for_ratio documents the bands); a fair deal is
-    # "neutral" and moves nothing. Blocked deals returned above, so a
-    # vetoed/frozen trade never reaches the fans either.
-    try:
-        from fan_sentiment import nudge_for_trade, trade_grade_for_ratio
-        try:
-            from game_classes import is_human_managed as _is_human
-        except Exception:
-            def _is_human(t):
-                return bool(getattr(t, "is_user_team", False))
-        _ev = evaluate_trade(user_assets, partner_assets,
-                             user_team=user_team, partner_team=partner_team)
-        for _side, _incoming, _received, _given in (
-                (user_team, partner_assets,
-                 _ev.partner_value, _ev.user_value),
-                (partner_team, user_assets,
-                 _ev.user_value, _ev.partner_value)):
-            if not _is_human(_side):
-                continue
-            _best_in = 0
-            for _a in _incoming or []:
-                if _is_pick(_a):
-                    continue
-                try:
-                    _best_in = max(_best_in, float(_a.overall_rating()))
-                except Exception:
-                    pass
-            _ratio = (_received / _given) if _given else 0.0
-            _grade = trade_grade_for_ratio(_ratio, _best_in)
-            if _grade != "neutral":
-                nudge_for_trade(_side, _grade,
-                                current_date=date_str or None)
     except Exception:
         pass
     try:
@@ -4624,10 +4537,13 @@ def execute_trade(user_team, partner_team, user_assets, partner_assets,
                     _legs_ctx[str(getattr(_a, "id", ""))] = _legs
         except Exception:
             _legs_ctx = {}
-        _dj.record_trade(league, user_team, partner_team, user_assets,
+        _entry = _dj.record_trade(
+                         league, user_team, partner_team, user_assets,
                          partner_assets, date_str=date_str,
                          summary=summary, retention=retention,
                          retention_legs=_legs_ctx or None)
+        if _entry is not None and _reactions:
+            _entry["context"]["reactions"] = _reactions
     except Exception:
         pass
     return CompletedTrade(date_str, user_team.team_name, partner_team.team_name,

@@ -101,7 +101,7 @@ def test_fair_deals_build_respect_and_a_fleece_builds_heat(clock):
     for _ in range(4):
         rs.record_trade_outcome(league, a, b, 1.0)
     assert rs.gm_gm_respect(league, a, b) > 55
-    rs.record_trade_outcome(league, a, b, 1.6)
+    rs.record_trade_outcome(league, a, b, 1.6, upset_b=True)
     assert rs.gm_gm_heat(league, a, b) == 40
     assert rs.gm_trade_greed_mult(league, a, b)[0] > 1.0
 

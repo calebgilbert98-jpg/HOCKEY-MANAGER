@@ -17,7 +17,8 @@ import scoring_balance as sb
 
 
 def test_shared_targets_are_bulk_prices():
-    assert sb.PP_CONVERSION_TARGET_P == sb.LIGHTWEIGHT_PP_BASE_P == 0.225
+    assert sb.PP_CONVERSION_TARGET_P == sb.LIGHTWEIGHT_PP_BASE_P == 0.235
+    # 0.225 -> 0.235 in v0.26.90 (toward NHL PP 21.6%).
     # Bulk SH allocation 0.032/tg over ~2.85 opps ~= 0.011/opp.
     assert 0.008 <= sb.SH_GOALS_PER_PK_OPP_TARGET <= 0.016
 

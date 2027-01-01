@@ -101,6 +101,8 @@ __all__ = [
 
 VERSION = 1
 CATCHUP_CAP_DAYS = 200
+#: Floor of the AHL bottom six (attribute_composites tier table).
+AHL_JOB_OVERALL = 56
 MOVE_COOLDOWN_DAYS = 14
 LOAN_MIN_DAYS = 30
 
@@ -1218,12 +1220,18 @@ def _ai_weekly_team(league, team, current_date, state, app, report):
         if promoted >= 2 or len(farm) >= 32:
             break
         st = player_state(p, _season_of(current_date))
-        if not _signed(p) or st.get("route") == "juniors":
+        # At 20 a signed prospect turns pro once he can hold an AHL job.
+        # Everyone used to need the NHL call-up bar (68, above the AHL
+        # median of 64): two years on, 2 of 224 draftees were in the AHL.
+        turning_pro = (int(getattr(p, "age", 0) or 0) >= 20
+                       and _overall(p) >= AHL_JOB_OVERALL)
+        if not _signed(p) or (st.get("route") == "juniors"
+                              and not turning_pro):
             continue
         ok, _ = validate_assignment(p, "ahl")
         if not ok or not _cooldown_ok(st, current_date):
             continue
-        if _readiness(p, st) < 40 and _overall(p) < 68:
+        if not turning_pro and _readiness(p, st) < 40 and _overall(p) < 68:
             continue
         done, _msg = assign_player(league, team, p, "ahl",
                                    current_date, actor="ai")

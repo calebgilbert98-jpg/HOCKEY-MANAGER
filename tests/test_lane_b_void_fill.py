@@ -149,7 +149,8 @@ def test_profile_tabs_filled_no_bottom_void(app):
         "Health": ("MEDICAL STATUS", "MEDICAL READ"),
         "Analytics": ("FORM & SEASON LINE", "ANALYTICS READ"),
         "Personality": ("STATE OF MIND", "PERSONALITY READ"),
-        "Scout Report": ("PERCEIVED COMPOSITES", "SCOUT READ"),
+        # Composites are hidden unless switched on in Settings.
+        "Scout Report": ("SCOUT READ",),
         "Dynamics": ("DRESSING ROOM HIERARCHY", "ROOM READ"),
         "History": ("SEASON HISTORY", "CAREER READ"),
     }
