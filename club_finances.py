@@ -448,6 +448,20 @@ def set_pricing(team: Any, ticket_price: float,
         delta -= min(3.0, (idx - 1.25) * 8.0)
     elif idx < 0.85:
         delta += 1.0
+    # Fans react to a change, not to the button. Re-applying the same
+    # prices moves nothing, and the fan-friendly lift lands at most once
+    # a month: pressing Apply again (or bouncing between two cheap
+    # prices) used to add it every time, up to 100 sentiment.
+    unchanged = (round(price, 2) == round(old_price, 2)
+                 and round(idx, 3) == round(old_idx, 3))
+    period = str(when)[:7] if when else ""
+    if unchanged and fin.get("price_log"):
+        delta = 0.0
+    elif delta > 0:
+        if fin.get("friendly_pricing_period") == period:
+            delta = 0.0
+        else:
+            fin["friendly_pricing_period"] = period
     if delta:
         try:
             from fan_sentiment import nudge_fan_sentiment
