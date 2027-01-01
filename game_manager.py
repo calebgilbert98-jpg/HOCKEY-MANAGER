@@ -278,65 +278,12 @@ class GameManager(MultiplayerMixin, CaptaincyMixin, InboxMixin):
         # UI-compat shims: HockeyManagerGUI sets these; on a bare GameManager
         # they are safe no-ops so moved methods don't AttributeError.
         self.open_windows = {}
-        # Career shim: headless has no GM career object; provide safe defaults
-        # so self.career.prompts_enabled and self.career.board.sacked work.
-        # Includes no-op record_result/on_hired so post-game career updates
-        # don't AttributeError headless (2026-10-08: sim logged
-        # "'SimpleNamespace' object has no attribute 'record_result'").
-        # Note: on_hired lives on career.board (call sites use
-        # career.board.on_hired), not on career directly. The board attrs
-        # (last_crisis, season_wins/losses/otl, expectation, confidence)
-        # let the monthly board review and first-run blocks run cleanly
-        # headless instead of AttributeError-ing into the outer except.
-        from types import SimpleNamespace as _SN
-        _noop = _career_noop
-        self.career = _SN(
-            prompts_enabled=False,
-            board=_SN(
-                sacked=False,
-                record_result=_noop,
-                record_trade=_noop,
-                on_hired=_noop,
-                last_crisis=None,
-                season_wins=0,
-                season_losses=0,
-                season_otl=0,
-                expectation="playoffs",
-                confidence=60,
-                # Item 9: the shim board lacked consequence_terms, so
-                # the fail-closed staff/player signing gates rejected
-                # EVERY hire in headless/shim careers. Neutral terms
-                # mirror BoardSystem at confidence 60.
-                consequence_terms=lambda: {
-                    "spending_multiplier": 1.0,
-                    "approval_required": True,
-                    "morale_tick": 0.0, "frozen": False},
-                owner=_SN(label="Board"),
-            ),
-            profile=_SN(record_result=_noop),
-            # Training plain-data: weekly_effects() callers (development
-            # rate, weekly tick) AttributeError'd x59 headless because
-            # the shim had no training at all. Neutral effects = the
-            # Balanced Week defaults TrainingSystem would return.
-            training=_SN(
-                schedule={},
-                preset_name="Balanced Week",
-                weekly_effects=lambda: {
-                    "development_mult": 1.0,
-                    "injury_risk_mult": 1.0,
-                    "morale_delta": 0,
-                    "notes": [],
-                },
-                set_preset=_noop,
-                set_unit=_noop,
-            ),
-            press_history=[],
-            youth_history=[],
-            last_intake_year=0,
-            intake_preview_sent=0,
-            career_start_date="",
-            sack_announced=False,
-        )
+        # The manager's career: board, training, reputation, press. This was
+        # a stand-in whose methods did nothing, and nothing replaced it until
+        # a save was loaded, so a new career's first session had a board that
+        # never reacted and training choices that were thrown away.
+        self.career = manager_career.CareerState()
+        self.career.prompts_enabled = False  # no Tk talk windows here
         self.dashboard = None  # UI shim: headless has no dashboard
         self._season_end_handled_year = None
         self.game_manager = self  # self-reference for gm.X compatibility
@@ -2529,6 +2476,19 @@ NHL League Office""",
         except Exception:
             _log.debug("suppressed exception", exc_info=True)
 
+    def _development_pace(self, team, roster_name, player):
+        """Growth multiplier from choices the manager made: the weekly
+        training schedule (his NHL club) and the Rookie Development
+        setting (everyone 23 and under, in every organization)."""
+        pace = 1.0
+        if team is self.user_team and roster_name == 'roster':
+            pace *= float(self.career.training.weekly_effects()[
+                "development_mult"])
+        if int(getattr(player, "age", 30) or 30) <= 23:
+            pace *= float(getattr(self, "rookie_development_rate", 1.0)
+                          or 1.0)
+        return pace
+
     def _process_monthly_development(self):
         """Run monthly player development for all players league-wide.
         
@@ -2578,12 +2538,19 @@ NHL League Office""",
             # train monthly too; excluding them taxed exactly the
             # farm path the pipeline routes prospects through.
             for roster_name in ('roster', 'ahl_roster', 'prospects'):
+                # The farm learns from the farm's bench. Prospects play
+                # for junior, college and European coaches.
+                _coach = (None if roster_name == 'prospects' else
+                          team.bench_boss("ahl") or team.head_coach
+                          if roster_name == 'ahl_roster' else
+                          team.head_coach)
                 for player in getattr(team, roster_name, []) or []:
                     # team= enables the archetype/system coaching
                     # dimensions (additive; legacy formula unchanged).
                     changes = self._dev_engine.process_monthly_development(
-                        player, coach=getattr(team, 'head_coach', None),
-                        team=team)
+                        player, coach=_coach, team=team,
+                        pace=self._development_pace(
+                            team, roster_name, player))
                     # Item 8: season star counts nudge development -- young
                     # players starring break out, starring veterans resist
                     # decline. Additive wrapper around the engine (its
@@ -6372,7 +6339,6 @@ NHL League Office""",
 
             # Process player development weekly (during off days or end of week)
             if self.current_date.weekday() == 6:  # Sunday - weekly development processing
-                self._process_player_development()
                 self._process_training_programs()
                 self._process_room_politics_weekly()
 
@@ -8725,6 +8691,9 @@ NHL League Office""",
                         is_important=True))
                 # 2. Weekly update: happiness, concerns, training effects
                 if self.current_date.weekday() == 0:
+                    career.board.can_be_sacked = bool(
+                        (self.get_settings().get('career') or {}).get(
+                            'gm_can_be_sacked', True))
                     self._career_weekly_update()
                 # 3. Monthly board review (first Monday of month)
                 if self.current_date.weekday() == 0 and self.current_date.day <= 7:
@@ -8733,136 +8702,6 @@ NHL League Office""",
                 self._career_matchday_pre()
             except Exception as e:
                 print(f"Career daily error (non-fatal): {e}")
-
-    def _process_player_development(self):
-            """Process weekly player development for all teams"""
-            if not hasattr(self, 'development_engine') or self.development_engine is None:
-                return
-
-            try:
-                development_events = []
-                # Per-tick cache: (player, drill) -> coaching multiplier, so
-                # the breakdown is priced once per player per drill.
-                _coach_cache = {}
-
-                for team in self.league.teams:
-                    for roster_type, roster_list in (('roster', team.roster),
-                                                       ('ahl', team.ahl_roster),
-                                                       ('prospects', team.prospects)):
-                        for player in roster_list:
-                            try:
-                                # Skip if player has no potential info
-                                if not hasattr(player, 'potential_info') or player.potential_info is None:
-                                    continue
-
-                                # Get player's development stage
-                                stage = self.development_engine.get_development_stage(player)
-
-                                # Calculate base development rate
-                                base_rate = self.development_engine.calculate_base_development_rate(player)
-
-                                # Apply training modifier based on roster type
-                                training_modifier = 1.0
-                                if roster_type == 'ahl':
-                                    training_modifier = 1.15  # AHL provides more development time
-                                elif roster_type == 'prospects':
-                                    training_modifier = 1.25  # Prospects focus on development
-                                elif roster_type == 'roster':
-                                    training_modifier = 0.9  # NHL focuses on performance, less development
-
-                                # Calculate weekly development (scaled from annual to weekly)
-                                weekly_rate = (base_rate * training_modifier) / 52.0
-
-                                # FM training schedule: user's weekly schedule modifies development
-                                try:
-                                    if team == self.user_team:
-                                        weekly_rate *= self.career.training.weekly_effects()["development_mult"]
-                                except Exception:
-                                    _log.debug("suppressed exception", exc_info=True)
-
-                                # Apply development to attributes based on player age and stage.
-                                # The age gates slide with the player's development arc
-                                # (late bloomers develop longer, early peaks decline
-                                # sooner) -- the gates themselves are untouched.
-                                try:
-                                    from game_classes import arc_peak_shift as _arc_shift
-                                    _shift = _arc_shift(player)
-                                except Exception:
-                                    _shift = 0
-                                if player.age <= 27 + _shift:  # Only develop younger players
-                                    import random
-
-                                    # Determine which attributes can develop
-                                    developable_attrs = self._get_developable_attributes(player)
-                                    # Coaching parity: this club's staff shapes the
-                                    # weekly tick exactly the way they shape a
-                                    # practice session (same model, all 32 teams).
-                                    # D8: bench quality splits by roster -- AHL
-                                    # skaters learn from the AHL bench, prospects
-                                    # from their junior/college/Euro program.
-                                    _asg8 = ("nhl" if roster_type == "roster"
-                                             else ("ahl" if roster_type == "ahl"
-                                                   else "overseas"))
-                                    coach_mults = self._weekly_coaching_mults(
-                                        team, player, developable_attrs,
-                                        _coach_cache, assignment=_asg8)
-
-                                    for attr in developable_attrs:
-                                        if hasattr(player, attr):
-                                            current_val = getattr(player, attr)
-                                            # Potential and attributes are on the native 1-100 scale.
-                                            # (potential_info fields are generated 60-100).
-                                            try:
-                                                ceiling_raw = player.potential_info.get_potential_for_attribute(attr)
-                                            except Exception:
-                                                ceiling_raw = 75
-                                            max_val = ceiling_raw
-
-                                            # Check if there's room to grow
-                                            if current_val < max_val and current_val < 100:
-                                                # Small chance of improvement each week
-                                                improvement_chance = (weekly_rate * 0.15
-                                                                      * coach_mults.get(attr, 1.0))
-
-                                                if random.random() < improvement_chance:
-                                                    new_val = min(current_val + 1, max_val, 100)
-                                                    setattr(player, attr, new_val)
-
-                                                    # Track significant improvements
-                                                    if team == self.user_team and new_val >= 75:
-                                                        development_events.append({
-                                                            'player': player,
-                                                            'attribute': attr,
-                                                            'old_value': current_val,
-                                                            'new_value': new_val
-                                                        })
-
-                                # Age-related decline for older players (arc slides the gate)
-                                elif player.age >= 33 + _shift:
-                                    import random
-                                    decline_chance = (player.age - 32) * 0.02  # 2% per year over 32
-
-                                    if random.random() < decline_chance:
-                                        physical_attrs = ['skating', 'strength', 'speed']
-                                        decline_attr = random.choice([a for a in physical_attrs if hasattr(player, a)])
-                                        if decline_attr:
-                                            current_val = getattr(player, decline_attr)
-                                            if current_val > 5:  # Don't go below 5
-                                                setattr(player, decline_attr, current_val - 1)
-
-                            except Exception as e:
-                                continue  # Skip player on error
-
-                # Notify user of significant developments on their team
-                if development_events:
-                    for event in development_events[:3]:  # Limit to 3 notifications per week
-                        player = event['player']
-                        attr_display = event['attribute'].replace('_', ' ').title()
-                        story = f"DEVELOPMENT: {player.full_name}'s {attr_display} has improved to {event['new_value']}!"
-                        self.news_log.append({'date': self.current_date, 'story': story})
-
-            except Exception as e:
-                print(f"Error processing player development: {e}")
 
     def _process_room_politics_weekly(self):
             """Weekly room-politics tick (module 03, Wave 2): practice plans are
@@ -14246,6 +14085,8 @@ NHL League Office""",
                 date_sent=self.current_date, category="Contracts",
                 is_important=getattr(player, "transfer_requested", False),
                 related_player_id=str(getattr(player, "id", ""))))
+            if getattr(player, "ahl_wants_callup", False):
+                player.ahl_buzz_note_sent = True  # once a season is enough
         for note in noteworthy[:3]:
             self.add_news(f"📋 {note}")
         # Occasional assistant coach advice
@@ -14502,26 +14343,6 @@ NHL League Office""",
                 action_data={"screen": screen, "label": button}))
             sent.append((event, year))
         league.event_day_prompted = [list(p) for p in sent]
-
-    def _get_developable_attributes(self, player):
-        """Get list of attributes that can develop for a player"""
-        from game_classes import PlayerPosition
-        
-        # Core attributes that all players can develop
-        core_attrs = ['skating', 'checking', 'positioning', 'hockey_iq']
-        
-        # Position-specific developable attributes
-        if hasattr(player, 'primary_position'):
-            if player.primary_position == PlayerPosition.GOALIE:
-                return core_attrs + ['goaltending', 'reflexes', 'rebound_control', 'composure']
-            elif player.primary_position in [PlayerPosition.CENTER]:
-                return core_attrs + ['passing', 'faceoffs', 'shooting', 'vision']
-            elif player.primary_position in [PlayerPosition.LEFT_WING, PlayerPosition.RIGHT_WING]:
-                return core_attrs + ['shooting', 'shooting_accuracy', 'speed', 'puck_protection']
-            else:  # Defense
-                return core_attrs + ['blocking', 'stick_checking', 'strength', 'passing']
-        
-        return core_attrs
 
     def _league_sim_detail(self, league_key):
         """Return the configured sim detail for a league ('full' | 'quick' | 'scores').
@@ -16522,6 +16343,17 @@ NHL League Office""",
                     _spm(_row["player"])
             except Exception:
                 _log.debug("suppressed exception", exc_info=True)
+            # Momentum: the same form tracker full-sim games feed.
+            from mesh_system import record_performance as _form
+            for _row in _side.stats.values():
+                _note = _form(_row["player"], _row["goals"],
+                              _row["assists"], team=_team)
+                if _note and _team is self.user_team:
+                    self.news_log.append(
+                        {'date': self.current_date, 'story': _note})
+            if _goalie is not None:
+                _form(_goalie, 0, 0, team=_team, saves=_gl["saves"],
+                      shots_against=_gl["shots_against"])
         self._last_lightweight_team_stats = _pp
         try:
             _stash = getattr(self, "_lightweight_stats_by_game", None)
@@ -17114,24 +16946,12 @@ NHL League Office""",
         # Cup wins buy goodwill; missing playoffs extends the losing streak.
         try:
             from fan_narratives import apply_season_memory
-            playoff_teams = set()
-            try:
-                if bracket is not None:
-                    # Collect playoff participants from the bracket
-                    for rnd in getattr(bracket, 'rounds', []) or []:
-                        for series in getattr(rnd, 'series', []) or []:
-                            for t in (getattr(series, 'home_team', None),
-                                     getattr(series, 'away_team', None)):
-                                tn = getattr(t, 'team_name', getattr(t, 'name', None))
-                                if tn:
-                                    playoff_teams.add(str(tn))
-            except Exception:
-                _log.debug("suppressed exception", exc_info=True)
+            from coach_records import playoff_result_for_team
             for _t in getattr(getattr(self, 'league', None), 'teams', []) or []:
                 try:
-                    _tn = str(getattr(_t, 'name', ''))
-                    _won = bool(champion_name and _tn == str(champion_name))
-                    _po = _tn in playoff_teams or _won
+                    _res = playoff_result_for_team(_t, bracket, champ)
+                    _won = _res == "Won Stanley Cup"
+                    _po = _res != "Missed playoffs"
                     apply_season_memory(_t, won_cup=_won, made_playoffs=_po)
                 except Exception:
                     _log.debug("suppressed exception", exc_info=True)
@@ -17185,6 +17005,7 @@ NHL League Office""",
                     team, bracket, champ)
                 playoff_rounds_won = {
                     "Won Stanley Cup": 4, "Lost Stanley Cup Final": 3,
+                    "Lost Conference Finals": 2,
                     "Lost Division Finals": 2, "Lost Division Semifinals": 1,
                 }.get(playoff_result, 0)
             except Exception:
@@ -17466,41 +17287,6 @@ NHL League Office""",
             return True
         except Exception:
             return True  # never block the transition on a guard failure
-
-    def _weekly_coaching_mults(self, team, player, attrs, _cache,
-                               assignment="nhl"):
-        """Per-attribute coaching multipliers for the weekly all-team
-        development tick. Same practice_breakdown math as practice
-        sessions (drill knowledge, archetype affinity, attitude, fit,
-        system) -- one mechanic for all 32 clubs, user and AI alike.
-        D8: `assignment` ("nhl" | "ahl" | "overseas") splits the quality
-        behind the bench by roster. Additive: returns 1.0 for anything it
-        can't price. Never raises.
-        """
-        try:
-            import coach_practice as _cp
-        except Exception:
-            return {}
-        out = {}
-        for attr in attrs:
-            drill = _cp.attribute_drill(attr)
-            if drill is None or not hasattr(player, attr):
-                continue
-            # Keyed by team AND assignment too: the same player object must
-            # never borrow another club's staff pricing or another
-            # roster's bench quality.
-            key = (id(team), id(player), drill, assignment)
-            mult = _cache.get(key)
-            if mult is None:
-                try:
-                    mult = float(_cp.practice_breakdown(
-                        team, player, drill,
-                        assignment=assignment).get("total_mult", 1.0))
-                except Exception:
-                    mult = 1.0
-                _cache[key] = mult
-            out[attr] = mult
-        return out
 
     def generate_trade_package(self, team, player_wanted, target_value):
         """Generate a trade package from the specified team targeting the given value.

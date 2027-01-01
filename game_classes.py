@@ -3222,16 +3222,22 @@ def _staff_season_score(staff, team_name, stories, results):
         _seg = "ahl" if (getattr(staff, "assignment", "nhl")
                          or "nhl") == "ahl" else "nhl"
         seg = st.get(_seg) or {}
-        tw = float(seg.get("weight", 0.0) or 0.0)
         gw = float(seg.get("goalie_weight", 0.0) or 0.0)
+        # Everybody's kids improve. Credit is for doing it better than the
+        # other benches at the same level (see _grade_staff_stories):
+        # 1.0 is a clearly better year than most, 2.0 among the best.
+        edge = float(seg.get("edge", 0.0) or 0.0)
         if role == StaffRole.GOALIE_COACH:
-            score += gw * 1.5 + max(0.0, tw - gw) * 0.25
-        elif role == StaffRole.HEAD_COACH:
-            score += tw * 0.5
-        elif role in (StaffRole.ASSOCIATE_COACH, StaffRole.ASSISTANT_COACH):
-            score += tw * 0.75
+            score += gw * 1.5
+            if _seg == "nhl" and not st.get("farm_goalie_coach"):
+                # Nobody else teaches the farm's goalies: half credit.
+                score += 0.75 * float((st.get("ahl") or {}).get(
+                    "goalie_weight", 0.0) or 0.0)
+        elif role in (StaffRole.HEAD_COACH, StaffRole.ASSOCIATE_COACH,
+                      StaffRole.ASSISTANT_COACH):
+            score += edge * 2.0
         else:
-            score += tw * 0.25
+            score += edge
         r = (results or {}).get(team_name) or {}
         if r:
             if role == StaffRole.HEAD_COACH:
@@ -3255,6 +3261,29 @@ def _staff_season_score(staff, team_name, stories, results):
     except Exception:
         pass
     return score
+
+
+def _grade_staff_stories(league, stories):
+    """Grade each club's development year against its peers, in place."""
+    for seg in ("nhl", "ahl"):
+        rows = [s[seg] for s in stories.values() if s.get(seg)
+                and s[seg].get("headline")]
+        if len(rows) < 2:
+            continue
+        weights = [float(r["weight"]) for r in rows]
+        mean = sum(weights) / len(weights)
+        spread = max(1.0, (sum((w - mean) ** 2 for w in weights)
+                           / len(weights)) ** 0.5)
+        for row in rows:
+            row["edge"] = max(-1.0, min(
+                2.5, (float(row["weight"]) - mean) / spread))
+    for team in getattr(league, "teams", []) or []:
+        story = stories.get(getattr(team, "team_name", ""))
+        if story is not None:
+            story["farm_goalie_coach"] = any(
+                s.role == StaffRole.GOALIE_COACH
+                and getattr(s, "assignment", "nhl") == "ahl"
+                for s in team.staff or [])
 
 
 def roll_staff_breakthrough(staff, team_name, stories=None, results=None):
@@ -3400,6 +3429,7 @@ def roll_staff_breakthroughs(league):
     """
     stories = getattr(league, "_staff_stories", None) or {}
     results = getattr(league, "_staff_results_cache", None) or {}
+    _grade_staff_stories(league, stories)
     news = []
     try:
         for team in getattr(league, "teams", []) or []:
@@ -5227,6 +5257,29 @@ class Team:
         
         return issues
     
+    def bench_boss(self, assignment: str = "nhl") -> Optional[Staff]:
+        """Who runs the bench: the head coach of the big club ("nhl"), or
+        the farm's boss ("ahl"), who is an associate coach assigned there
+        because a club has exactly one HEAD_COACH."""
+        role = (StaffRole.ASSOCIATE_COACH if assignment == "ahl"
+                else StaffRole.HEAD_COACH)
+        return next((s for s in self.staff or [] if s.role == role
+                     and (getattr(s, "assignment", "nhl") or "nhl")
+                     == assignment), None)
+
+    @property
+    def head_coach(self) -> Optional[Staff]:
+        """The NHL head coach, read from the staff list.
+
+        About twenty systems read ``team.head_coach`` (monthly
+        development, morale, parity, media), but only a hire or a firing
+        ever set it, so most clubs looked as if nobody coached them."""
+        return self.bench_boss() or self.__dict__.get("_head_coach")
+
+    @head_coach.setter
+    def head_coach(self, coach: Optional[Staff]) -> None:
+        self.__dict__["_head_coach"] = coach
+
     def get_staff_by_role(self, role: StaffRole) -> List[Staff]:
         """Get all staff members with a specific role"""
         return [staff for staff in self.staff if staff.role == role]

@@ -1050,6 +1050,12 @@ def check_squad_concerns(team) -> List[Tuple]:
             concerns.append((p, f"{p.first_name} {p.last_name} ({getattr(p, 'squad_status', 'Rotation')}) is concerned about his lack of playing time."))
         elif happiness <= 30:
             concerns.append((p, f"{p.first_name} {p.last_name} is unhappy. His agent hints he may seek a move."))
+    for p in getattr(team, "ahl_roster", []) or []:
+        # Set weekly by ahl_system.weekly_farm_confidence.
+        if (getattr(p, "ahl_wants_callup", False)
+                and not getattr(p, "ahl_buzz_note_sent", False)
+                and (getattr(p, "happiness", 70) or 70) <= 45):
+            concerns.append((p, f"{p.first_name} {p.last_name} is producing on the farm at {p.age} and wants to know why nobody has called."))
     return concerns
 
 

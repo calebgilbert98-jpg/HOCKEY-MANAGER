@@ -29,7 +29,8 @@ corner-origin positions for watch compatibility.
 """
 import composite_events as _ce
 from mesh_system import (consistency_conversion_mult, goalie_skill_composite,
-                         roll_consistency_factors, shooter_skill_composite)
+                         record_performance, roll_consistency_factors,
+                         shooter_skill_composite)
 import math, random
 from dataclasses import dataclass, field
 
@@ -3808,6 +3809,14 @@ class SpatialHockeySim:
                     st.power_play_assists = int(
                         getattr(st,"power_play_assists",0) or 0) \
                         + gs["power_play_assists"]
+                # Momentum: the same form tracker full-sim games feed.
+                _note = record_performance(
+                    a.player, gs["goals"], gs["assists"],
+                    team=self._team(a.side), is_playoff=self.is_playoff,
+                    saves=gs["saves"], shots_against=gs["shots_against"])
+                if _note:
+                    self.notable_events.append(
+                        {"player": a.player, "event": _note})
                 st.penalties_in_minutes = int(
                     getattr(st,"penalties_in_minutes",0) or 0) \
                     + gs["penalty_minutes"]

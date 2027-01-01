@@ -1757,6 +1757,7 @@ class DatabaseGenerator:
         ahl_positions = [
             (StaffRole.ASSOCIATE_COACH, 1, 200_000),
             (StaffRole.ASSISTANT_COACH, 2, 120_000),
+            (StaffRole.GOALIE_COACH, 1, 110_000),
             (StaffRole.ASSISTANT_GENERAL_MANAGER, 1, 150_000),
         ]
 
@@ -3218,6 +3219,7 @@ def backfill_team_staff(league):
         ahl_backfill = [
             (StaffRole.ASSOCIATE_COACH, 1, 200_000),
             (StaffRole.ASSISTANT_COACH, 2, 120_000),
+            (StaffRole.GOALIE_COACH, 1, 110_000),
             # Farm GM = AGM+ahl, never a second GENERAL_MANAGER.
             (StaffRole.ASSISTANT_GENERAL_MANAGER, 1, 150_000),
         ]
@@ -3379,6 +3381,7 @@ def verify_all_teams_staffed(league):
     ahl_expected = {
         StaffRole.ASSOCIATE_COACH: 1,
         StaffRole.ASSISTANT_COACH: 2,
+        StaffRole.GOALIE_COACH: 1,
         # Farm GM is AGM+ahl: exactly one GENERAL_MANAGER per club.
         StaffRole.ASSISTANT_GENERAL_MANAGER: 1,
     }
