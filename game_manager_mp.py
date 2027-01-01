@@ -599,7 +599,7 @@ class MultiplayerMixin:
             if c is not None:
                 c.salary = aav
                 c.years_remaining = term
-        with self._mp_swapped_user_team(team):
+        with self._mp_acting_as(team):
             try:
                 res = _rfa.apply_walk_away(
                     self, self.league, team,
@@ -1816,6 +1816,9 @@ class MultiplayerMixin:
             return False, "That player isn't an RFA."
         if original_team is team:
             return False, "You can't offer-sheet your own player."
+        if getattr(player, "offer_sheet_pending", False):
+            return False, (f"{player.full_name} already has an offer sheet "
+                           f"waiting on {original_team.team_name}.")
         try:
             aav = int(params.get("aav", 0))
             years = int(params.get("years", 0))
@@ -1883,7 +1886,24 @@ class MultiplayerMixin:
         if not willing:
             _why_txt = f" {reasons[0]}" if reasons else ""
             return False, f"{player.full_name} won't sign.{_why_txt}"
-        # 5. Match or decline -- the same ai_match_decision July uses.
+        # 5. Match or decline. A human original club (the host's or
+        # another client's) decides for itself: the same 7-day match
+        # message July sends, in that club's inbox. Only an AI club
+        # uses ai_match_decision.
+        try:
+            from game_classes import is_human_managed as _human
+            _orig_human = bool(_human(original_team))
+        except Exception:
+            _orig_human = False
+        if _orig_human:
+            try:
+                _rfa._queue_offer_sheet_match(
+                    self, league, team, original_team, player, aav, years,
+                    label, player_reasons=reasons)
+            except Exception as e:
+                return False, f"Offer sheet failed: {e}"
+            return True, (f"Offer sheet sent. {original_team.team_name} "
+                          f"have 7 days to match or take {label}.")
         try:
             if _rfa.ai_match_decision(original_team, player, aav, label):
                 mres = _rfa.apply_offer_sheet_matched(
@@ -1917,7 +1937,7 @@ class MultiplayerMixin:
         if self._mp_inbox_decision_spent(
                 team, params.get("message_id", ""), "offer_sheet_match"):
             return False, "That offer-sheet decision was already made."
-        with self._mp_swapped_user_team(team):
+        with self._mp_acting_as(team):
             try:
                 res = _rfa.apply_offer_sheet_match(
                     self, self.league,
@@ -1946,7 +1966,7 @@ class MultiplayerMixin:
                 team, params.get("message_id", ""),
                 "offer_sheet_trade_alt"):
             return False, "That trade-alternative decision was already made."
-        with self._mp_swapped_user_team(team):
+        with self._mp_acting_as(team):
             try:
                 res = _rfa.apply_offer_sheet_trade_alt(
                     self, self.league,
@@ -2807,7 +2827,7 @@ class MultiplayerMixin:
                 team, params.get("message_id", ""), "rfa_qualifying",
                 getattr(person, "id", None), qualify) is None:
             return False, "That qualifying decision was already made."
-        with self._mp_swapped_user_team(team):
+        with self._mp_acting_as(team):
             try:
                 res = _rfa.apply_qualifying_decision(
                     self, self.league, team,
@@ -3903,9 +3923,13 @@ class MultiplayerMixin:
                 "pick_protection": dict(proposal.get("pick_protection")
                                         or {})}
 
-    def _mp_swapped_user_team(self, team):
+    def _mp_acting_as(self, team):
         """Context manager: run a block with the acting team as user_team
-        (for machinery that addresses app.user_team), then restore."""
+        (for machinery that addresses app.user_team), then restore.
+
+        Was named _mp_swapped_user_team, which GameManager.__init__ also
+        sets to None as an instance attribute; the attribute hid this
+        method, so every caller raised TypeError on a real host."""
         import contextlib as _cl
 
         @ _cl.contextmanager

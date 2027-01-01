@@ -2091,13 +2091,14 @@ def _queue_offer_sheet_trade_alt(app, league, offering_team, original_team,
         pass
 
 
-def _retire_offer_copies(app, action_type, player_id):
+def _retire_offer_copies(app, action_type, player_id, team=None):
     """One-shot: mark EVERY copy of a resolved offer-sheet decision
     done. The finders below only skip done copies, so retiring just
     the resolved copy would leave a duplicate live to re-execute the
     signing/compensation (e.g. via the deadline sweep)."""
     try:
-        inbox = getattr(getattr(app, "user_team", None), "inbox", None)
+        owner = team if team is not None else getattr(app, "user_team", None)
+        inbox = getattr(owner, "inbox", None)
         for m in getattr(inbox, "messages", None) or []:
             if (getattr(m, "action_type", None) == action_type
                     and str((m.action_data or {}).get("player_id"))
@@ -2107,9 +2108,10 @@ def _retire_offer_copies(app, action_type, player_id):
         pass
 
 
-def _find_trade_alt_message(app, player_id):
+def _find_trade_alt_message(app, player_id, team=None):
     try:
-        inbox = getattr(getattr(app, "user_team", None), "inbox", None)
+        owner = team if team is not None else getattr(app, "user_team", None)
+        inbox = getattr(owner, "inbox", None)
         messages = getattr(inbox, "messages", None) or []
     except Exception:
         return None
@@ -2122,7 +2124,7 @@ def _find_trade_alt_message(app, player_id):
 
 
 def apply_offer_sheet_trade_alt(app, league, player_id, accept: bool,
-                                rng=None) -> Dict[str, Any]:
+                                rng=None, team=None) -> Dict[str, Any]:
     """Apply the user's accept/decline on a queued trade alternative.
 
     Accept: run the sign-and-trade (falls back to the pick compensation
@@ -2130,7 +2132,7 @@ def apply_offer_sheet_trade_alt(app, league, player_id, accept: bool,
     executes exactly as today. Either way the queued message is closed.
     """
     r = rng or random  # career stream (rng_state.py)
-    msg = _find_trade_alt_message(app, player_id)
+    msg = _find_trade_alt_message(app, player_id, team=team)
     if msg is None:
         return {"ok": False, "reason": "no_pending_trade_alt"}
     data = msg.action_data or {}
@@ -2184,7 +2186,7 @@ def apply_offer_sheet_trade_alt(app, league, player_id, accept: bool,
         msg.action_done = True
     except Exception:
         pass
-    _retire_offer_copies(app, "offer_sheet_trade_alt", player_id)
+    _retire_offer_copies(app, "offer_sheet_trade_alt", player_id, team=team)
     return {"ok": True, "accepted": bool(accept), "story": story}
 
 
@@ -2581,13 +2583,25 @@ def process_offer_sheet_deadlines(app, league) -> int:
     """
     if app is None or league is None:
         return 0
+    # Every human club's inbox: the host's user and any multiplayer
+    # client (a client's unanswered sheet used to stay pending forever).
+    clubs = [getattr(app, "user_team", None)]
     try:
-        inbox = getattr(getattr(app, "user_team", None), "inbox", None)
-        messages = list(getattr(inbox, "messages", None) or [])
+        for _t in getattr(league, "teams", None) or []:
+            if _t is not clubs[0] and _is_user_team(_t):
+                clubs.append(_t)
     except Exception:
-        return 0
+        pass
+    pending = []
+    for club in clubs:
+        try:
+            for _m in list(getattr(getattr(club, "inbox", None),
+                                   "messages", None) or []):
+                pending.append((club, _m))
+        except Exception:
+            continue
     resolved = 0
-    for m in messages:
+    for club, m in pending:
         if getattr(m, "action_type", None) == "offer_sheet_trade_alt":
             if getattr(m, "action_done", False):
                 continue
@@ -2595,7 +2609,7 @@ def process_offer_sheet_deadlines(app, league) -> int:
                 continue
             data = getattr(m, "action_data", None) or {}
             res = apply_offer_sheet_trade_alt(
-                app, league, data.get("player_id"), False)
+                app, league, data.get("player_id"), False, team=club)
             if res.get("ok"):
                 resolved += 1
                 if app is not None:
@@ -2615,7 +2629,8 @@ def process_offer_sheet_deadlines(app, league) -> int:
             continue
         data = getattr(m, "action_data", None) or {}
         res = apply_offer_sheet_match(app, league,
-                                      data.get("player_id"), False)
+                                      data.get("player_id"), False,
+                                      team=club)
         if res.get("ok"):
             resolved += 1
             if app is not None:
@@ -2630,7 +2645,7 @@ def process_offer_sheet_deadlines(app, league) -> int:
 
 
 def apply_offer_sheet_match(app, league, player_id, match: bool,
-                            rng=None) -> Dict[str, Any]:
+                            rng=None, team=None) -> Dict[str, Any]:
     """Apply the user's match/take-picks decision on an offer sheet.
 
     Finds the pending offer-sheet inbox message for the player to recover
@@ -2639,7 +2654,7 @@ def apply_offer_sheet_match(app, league, player_id, match: bool,
     goes to the offering club at the sheet terms), exactly the real rule.
     """
     r = rng or random  # career stream (rng_state.py)
-    msg = _find_offer_sheet_message(app, player_id)
+    msg = _find_offer_sheet_message(app, player_id, team=team)
     if msg is None:
         return {"ok": False, "reason": "no_pending_offer_sheet"}
     expired = _offer_sheet_expired(msg, app)
@@ -2682,7 +2697,7 @@ def apply_offer_sheet_match(app, league, player_id, match: bool,
         msg.action_done = True
     except Exception:
         pass
-    _retire_offer_copies(app, "offer_sheet_match", player_id)
+    _retire_offer_copies(app, "offer_sheet_match", player_id, team=team)
     return {"ok": True, "matched": match, "expired": expired, "story": story}
 
 
@@ -2778,9 +2793,10 @@ def _find_team(teams, team_id=None, team_name=None):
     return None
 
 
-def _find_offer_sheet_message(app, player_id):
+def _find_offer_sheet_message(app, player_id, team=None):
     try:
-        inbox = getattr(getattr(app, "user_team", None), "inbox", None)
+        owner = team if team is not None else getattr(app, "user_team", None)
+        inbox = getattr(owner, "inbox", None)
         messages = getattr(inbox, "messages", None) or []
     except Exception:
         return None
