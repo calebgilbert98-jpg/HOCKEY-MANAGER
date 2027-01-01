@@ -4,7 +4,7 @@ This file lives only on the `coordination` branch, which does not trigger a
 release. Always read the copy on GitHub, not an old local one.
 
 **Release owner (only one who merges to native-ui):** Claude A, under a standing OK from Caleb (2026-12-31) for tested work
-**Live version:** 0.26.112 (`84d22862`, published 2027-01-01 about 04:45 UTC, PR #77, Caleb's OK). Claude A now runs in Claude Code; handoff in `handoff/CLAUDE_A_HANDOFF.md`
+**Live version:** 0.26.113 (`6127cdc3`, published 2027-01-01, PR #78, Caleb's OK). Claude A now runs in Claude Code; handoff in `handoff/CLAUDE_A_HANDOFF.md`
 
 ## Lanes
 
