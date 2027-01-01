@@ -1398,7 +1398,7 @@ def _tick_team_context(team, roster):
     try:
         w = getattr(team, "wins", 0) or 0
         l = getattr(team, "losses", 0) or 0
-        otl = getattr(team, "otl", 0) or 0
+        otl = getattr(team, "ot_losses", 0) or 0
         gp = w + l + otl
         ctx["win_pct"] = (w / gp) if gp else 0.5
         try:

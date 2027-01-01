@@ -3285,10 +3285,13 @@ class AITeamManager:
             on success, 0 on failure (pool/roster untouched on failure --
             the caller decides what to do)."""
             try:
-                _old_deal = (pl.salary, pl.contract_years)
+                _old_deal = (getattr(pl, "salary", 0),
+                             getattr(pl, "contract_years", 0))
                 _c0 = getattr(pl, "contract", None)
-                _old_c = (_c0.salary, _c0.signing_bonus,
-                          _c0.years_remaining) if _c0 is not None else None
+                _old_c = (getattr(_c0, "salary", 0),
+                          getattr(_c0, "signing_bonus", 0),
+                          getattr(_c0, "years_remaining", 0)) \
+                    if _c0 is not None else None
                 pl.salary = sal
                 pl.contract_years = 1
                 try:

@@ -44,7 +44,7 @@ def normalize_level(value):
 def normalize_detail(detail):
     """Normalize a {league: level} dict; non-dict -> {}.
 
-    Playable leagues (NHL/AHL/ECHL/KHL) use full/quick; prospect
+    Playable leagues (NHL/AHL) use full/quick; prospect
     leagues (below) use enhanced/view_only/background and must NOT be
     clobbered to 'quick' by the playable normalizer -- that was the
     lying-choice bug class this module exists to prevent.

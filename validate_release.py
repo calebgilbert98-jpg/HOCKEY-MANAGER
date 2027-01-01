@@ -305,7 +305,7 @@ def main():
                     help="only run the Linux source smoke test")
     ap.add_argument("--work-dir", default="/tmp/release_validation",
                     help="working directory for downloads")
-    ap.add_argument("--repo", default=os.path.expanduser("~/workspace/hockey-manager"),
+    ap.add_argument("--repo", default=REPO_DIR,
                     help="local repo path for the smoke test")
     args = ap.parse_args()
 

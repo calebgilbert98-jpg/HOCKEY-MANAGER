@@ -47,7 +47,7 @@ BANDS = {
 }
 
 def build_league():
-    league = League("National Hockey League", "NHL")
+    league = League("National Hockey League")
     gen = PlayerGenerator()
     for team in list(league.teams):
         for _ in range(14):

@@ -438,7 +438,10 @@ def month_production(player: Any) -> Tuple[Dict[str, int], bool]:
 
 def stamp_monthly_baselines(teams: List[Any]) -> None:
     for team in teams or []:
-        for p in getattr(team, "roster", None) or []:
+        # Farm players and prospects too: a mid-month call-up must not
+        # count his whole season as one month.
+        for p in [q for pool in ("roster", "ahl_roster", "prospects")
+                  for q in (getattr(team, pool, None) or [])]:
             try:
                 p.month_baseline = _current_ledger(p)
             except Exception:

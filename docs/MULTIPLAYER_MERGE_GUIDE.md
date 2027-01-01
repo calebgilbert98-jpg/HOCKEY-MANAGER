@@ -1,5 +1,10 @@
 # Multiplayer Phase 1 — Merge Guide for Collaborators
 
+> Historical. The launcher and test files named here are gone, and the
+> `pickle.loads` example must not be used: saves now travel as signed PDSS
+> envelopes read by `multiplayer/protocol.py`. The code in `multiplayer/` is
+> the reference.
+
 **Purpose:** if you're building on a separate branch/machine, this is
 the exact list of what Phase 1 adds and what it touches, so you can
 merge without guesswork. Read this before rebasing.

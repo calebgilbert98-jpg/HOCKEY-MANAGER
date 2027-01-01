@@ -61,7 +61,18 @@ _WEIGHTS = {
 # Field seeding (old-save safe)
 # ---------------------------------------------------------------------------
 
-def _roll_ambition(player) -> str:
+def _own_dice(player, what):
+    """His own stream: opening a profile must not move the game's dice."""
+    return random.Random(f"{what}-{getattr(player, 'id', '')}")
+
+
+def _stat(player, name, default):
+    """A stored 0 is a real 0, not "missing"."""
+    value = getattr(player, name, None)
+    return default if value is None else value
+
+
+def _roll_ambition(player, rng=None) -> str:
     """Seed ambition from career stage + personality, the way real players
     sort themselves: kids want ice, primes want money/cups, vets chase.
 
@@ -77,7 +88,7 @@ def _roll_ambition(player) -> str:
     """
     age = int(getattr(player, "age", 27) or 27)
     controversy = int(getattr(player, "controversy", 0) or 0)
-    loyalty = int(getattr(player, "loyalty", 50) or 50)
+    loyalty = int(_stat(player, "loyalty", 50))
     try:
         ovr = float(player.overall_rating())
     except Exception:
@@ -121,22 +132,24 @@ def _roll_ambition(player) -> str:
         w[AMBITION_STABILITY] *= 1.4; w[AMBITION_HOME] *= 1.2
     elif loyalty <= 35:
         w[AMBITION_MONEY] *= 1.2; w[AMBITION_STABILITY] *= 0.7
-    return random.choices(list(w), weights=list(w.values()))[0]
+    return (rng or _own_dice(player, "ambition")).choices(
+        list(w), weights=list(w.values()))[0]
 
 
-def ensure_decision_fields(player) -> None:
+def ensure_decision_fields(player, rng=None) -> None:
     """Stamp loyalty + ambition if missing (new saves seed at generation;
     old saves pick them up lazily here)."""
     if getattr(player, "loyalty", None) is None:
         teamwork = int(getattr(player, "teamwork", 50) or 50)
         leadership = int(getattr(player, "leadership", 50) or 50)
         base = 0.6 * 50 + 0.25 * teamwork + 0.15 * leadership
-        player.loyalty = max(1, min(99, int(random.gauss(base, 15))))
+        player.loyalty = max(1, min(99, int(
+            (rng or _own_dice(player, "loyalty")).gauss(base, 15))))
     if getattr(player, "ambition", None) not in AMBITIONS:
         # staff also carry an 'ambition' attr with different values; only
         # stamp players (they lack 'control_need').
         if getattr(player, "control_need", None) is None:
-            player.ambition = _roll_ambition(player)
+            player.ambition = _roll_ambition(player, rng)
 
 
 def seed_identity_fields(players) -> int:
@@ -453,8 +466,8 @@ def contract_appeal(player, team, aav: int, years: int, *,
         ambition = AMBITION_STABILITY
     w = _WEIGHTS[ambition]
     age = int(getattr(player, "age", 27) or 27)
-    loyalty = float(getattr(player, "loyalty", 50) or 50)
-    happiness = float(getattr(player, "happiness", 70) or 70)
+    loyalty = float(_stat(player, "loyalty", 50))
+    happiness = float(_stat(player, "happiness", 70))
     market = int(_market_value(player) * max(0.5, market_mult))
 
     reasons: List[str] = []
@@ -602,8 +615,8 @@ def player_accepts_offer_sheet(player, offering_team, aav: int, years: int,
 def wants_out(player) -> bool:
     """Disgruntled enough to force his way out (the holdout path)."""
     ensure_decision_fields(player)
-    happiness = float(getattr(player, "happiness", 70) or 70)
-    loyalty = float(getattr(player, "loyalty", 50) or 50)
+    happiness = float(_stat(player, "happiness", 70))
+    loyalty = float(_stat(player, "loyalty", 50))
     return happiness < 32 and loyalty < 55
 
 

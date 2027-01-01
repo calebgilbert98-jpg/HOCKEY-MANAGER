@@ -737,7 +737,7 @@ class PlayerGenerator:
         try:
             if player.primary_position == PlayerPosition.GOALIE:
                 from goalie_personality import assign_goalie_temperament
-                assign_goalie_temperament(player)
+                assign_goalie_temperament(player, random)
                 # The fate roll: a small chance for an elite-potential goalie
                 # prospect to be generational -- the Price/Fleury fast-track
                 # that jumps into an NHL role instead of the slow goalie curve.

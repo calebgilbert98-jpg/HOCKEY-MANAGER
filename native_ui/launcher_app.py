@@ -682,10 +682,12 @@ class LauncherWindow(QWidget):
                 self.manifest = manifest
                 self.signals.status.emit(
                     f"Downloading version {manifest['version']}…")
-                import tempfile
-                dest = os.path.join(
-                    tempfile.mkdtemp(prefix="pd-launcher-"),
-                    manifest.get("payload_name") or "payload.zip")
+                # One fixed place, so Try Again resumes a broken download.
+                cache = os.path.join(updater.user_data_dir(), "downloads")
+                os.makedirs(cache, exist_ok=True)
+                dest = os.path.join(cache, os.path.basename(
+                    f"{manifest['version']}-"
+                    f"{manifest.get('payload_name') or 'payload.zip'}"))
                 launcher_core.download_payload(
                     manifest["payload_url"], dest,
                     progress=lambda d, t, s: self.signals.progress
@@ -703,10 +705,20 @@ class LauncherWindow(QWidget):
                     self.target, manifest,
                     desktop=_windows_folder("Desktop"),
                     start_menu=_windows_folder("Programs"))
-                launcher_core.apply_shortcuts_windows(
-                    plan["shortcuts"])
-                launcher_core.apply_uninstall_entry_windows(
-                    plan["uninstall"])
+                try:
+                    os.remove(dest)
+                except OSError as e:
+                    print(f"[launcher] download not removed: {e}")
+                # The game is installed: a missing shortcut is no failure.
+                for step, arg in (
+                        (launcher_core.apply_shortcuts_windows,
+                         plan["shortcuts"]),
+                        (launcher_core.apply_uninstall_entry_windows,
+                         plan["uninstall"])):
+                    try:
+                        step(arg)
+                    except Exception as e:
+                        print(f"[launcher] {step.__name__} failed: {e}")
             self.signals.finished.emit(version)
         except launcher_core.InstallCancelled:
             self.signals.failed.emit(

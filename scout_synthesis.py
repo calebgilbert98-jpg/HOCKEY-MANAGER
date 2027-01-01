@@ -137,8 +137,13 @@ def record_opinion(team: Any, player: Any, scout: Any, grade: Any,
         "source": str(source or "report"),
         "player_name": str(getattr(player, "full_name", "") or ""),
     }
+    unchanged = False
     for i, old in enumerate(rows):
         if old.get("scout_id") == sid:
+            # The monthly harvest files every old report again. Only a new
+            # look is a new opinion to be graded later.
+            unchanged = (old.get("grade") == g
+                         and old.get("viewings") == entry["viewings"])
             rows[i] = entry
             break
     else:
@@ -148,7 +153,7 @@ def record_opinion(team: Any, player: Any, scout: Any, grade: Any,
     # this player in this season stands for grading, whatever he
     # files later.
     snaps = state.setdefault("snapshots", {})
-    if isinstance(snaps, dict):
+    if isinstance(snaps, dict) and not unchanged:
         key = f"{pid}|{sid}|{int(season or 0)}"
         snaps.setdefault(key, {
             "player_id": pid, "scout_id": sid,
@@ -357,6 +362,12 @@ def outcome_grade(player: Any) -> Optional[str]:
              ledger_gp, flat_gp,
              int(_field(player, "career_games_goalie", 0) or 0))
     if pos in ("G", "GOALIE", "GOALTENDER"):
+        # Games played is all a goalie's ledger proves, so the top bands
+        # ask for a full career in the crease.
+        if gp >= 700:
+            return "A"
+        if gp >= 550:
+            return "A-"
         if gp >= 400:
             return "B+"
         if gp >= 200:
@@ -371,7 +382,7 @@ def outcome_grade(player: Any) -> Optional[str]:
     ppg = (rate_pts / rate_gp) if rate_gp else 0.0
     # (min GP, min PPG, grade) best first.
     for min_gp, min_ppg, grade in (
-            (250, 0.95, "A"), (200, 0.85, "A-"), (200, 0.70, "B+"),
+            (300, 1.15, "A+"), (250, 0.95, "A"), (200, 0.85, "A-"), (200, 0.70, "B+"),
             (150, 0.55, "B"), (120, 0.42, "B-"), (80, 0.32, "C+"),
             (50, 0.22, "C"), (25, 0.12, "C-"), (10, 0.0, "D+"),
             (1, 0.0, "D")):

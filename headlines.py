@@ -1282,7 +1282,7 @@ def _team_win_pct(team) -> float:
     w = getattr(team, "wins", 0) or 0
     l = getattr(team, "losses", 0) or 0
     t = getattr(team, "ties", 0) or 0
-    otl = getattr(team, "otl", 0) or 0
+    otl = getattr(team, "ot_losses", 0) or 0
     gp = w + l + t + otl
     return (w + 0.5 * t) / gp if gp else 0.5
 

@@ -572,14 +572,14 @@ _STIRRER_QUESTIONS = [
     _q("“There's a sense the room is frustrated — fair or unfair?”"),
     _q("“Fans are calling this a wasted season. Your response?”"),
     _q("“Is the coach's message still getting through in here?”"),
-    _q("“Another loss at home — at what point does this become a pattern?”", when=_g_home_loss_pattern),
+    _q("“Another loss — at what point does this become a pattern?”", when=_g_home_loss_pattern),
     _q("“The power play has gone quiet. Is it personnel or is it the system?”"),
     _q("“There's talk the core of this team might not be the answer. Fair?”"),
     _q("“Your goaltender has been left out to dry a lot lately. What's going on in front of him?”"),
     _q("“Do you feel the pressure building in this room?”"),
     _q("“The effort was questioned after that one. What's your take?”"),
     _q("“Is this team tough enough to play against when it matters?”"),
-    _q("“Fans are booing at home. Do they have a point?”", when=_g_home_skid),
+    _q("“The fans are losing patience. Do they have a point?”", when=_g_home_skid),
     _q("“The trade rumors are getting louder. Is it a distraction in here?”", when=_g_deadline_window),
     _q("“You've dropped a lot of points to teams below you in the standings. Why?”"),
     _q("“Is the leadership group doing enough right now?”"),
@@ -2034,7 +2034,8 @@ def media_daily_tick(league: Any,
 
 
 def _tick_narrative(n: Narrative) -> bool:
-    n.heat -= 10.0
+    # A story opens around 45: about two weeks of games, not two nights.
+    n.heat -= 3.0
     return n.heat > 0
 
 

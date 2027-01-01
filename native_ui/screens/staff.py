@@ -807,6 +807,8 @@ class StaffScreen(BaseScreen):
                         context='card fp assignment'))
         hit = self._staff_card_cache.get(id(s))
         if hit is not None and hit[0] == fp:
+            # _clear() hid it, and a hidden card stays hidden in a layout.
+            hit[1].setVisible(True)
             return hit[1]
         card = self._make_staff_card(s)
         self._staff_card_cache[id(s)] = (fp, card)

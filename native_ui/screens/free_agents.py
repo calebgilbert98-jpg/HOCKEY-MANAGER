@@ -252,8 +252,8 @@ def _fa_window(game):
         d = safe_call(lambda: getattr(game, "current_date", None), context="free_agents/fa_window_date")
         ok, why = _tw.check_window("sign_ufa", d)
         return bool(ok), (why or "")
-    except Exception:
-        return True, ""
+    except Exception as e:
+        return False, f"Could not check the signing window ({e})."
 
 
 def _fa_eligibility(p):
@@ -263,8 +263,8 @@ def _fa_eligibility(p):
         import roster_limits as _rl
         ok, why = _rl.can_sign_player(p)
         return bool(ok), (why or "")
-    except Exception:
-        return True, ""
+    except Exception as e:
+        return False, f"Could not check his eligibility ({e})."
 
 
 def _suggested_years(p, years_max):

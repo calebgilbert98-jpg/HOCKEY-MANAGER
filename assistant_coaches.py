@@ -181,7 +181,7 @@ def _team_win_pct(team: Any) -> Optional[float]:
     try:
         w = float(getattr(team, "wins", 0) or 0)
         l = float(getattr(team, "losses", 0) or 0)
-        otl = float(getattr(team, "otl", 0) or 0)
+        otl = float(getattr(team, "ot_losses", 0) or 0)
         g = w + l + otl
         return (w + 0.5 * otl) / g if g > 0 else None
     except Exception:

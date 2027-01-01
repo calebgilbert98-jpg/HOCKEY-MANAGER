@@ -110,7 +110,7 @@ def candidates(league: Any, team: Any, role: Optional[str] = None,
                current_date: Any = None,
                include_blocked: bool = False) -> List[Dict[str, Any]]:
     """The unified staff market for one club, best reputation first."""
-    from game_classes import can_approach_staff
+    from game_classes import can_approach_staff, is_human_managed
     out: List[Dict[str, Any]] = []
     seen = set()
 
@@ -144,8 +144,8 @@ def candidates(league: Any, team: Any, role: Optional[str] = None,
     for s in (getattr(league, "overseas_staff", None) or []):
         _add(s, "overseas", None)
     for t in (getattr(league, "teams", None) or []):
-        if t is team:
-            continue
+        if t is team or is_human_managed(t):
+            continue    # a person's staff is not on the market
         for s in (getattr(t, "staff", None) or []):
             _add(s, "rival", t)
     out.sort(key=lambda c: (-c["reputation"], -c["overall"]))
@@ -202,8 +202,9 @@ def hire_staff(league: Any, team: Any, staff: Any, salary: int,
                                      current_date=current_date)
         if not ok:
             return False, why
-    except Exception:
-        pass
+    except Exception as e:
+        print(f"[staff_market] approach check failed: {e}")
+        return False, "Could not check whether he may be approached."
     # Unique chairs (GM / HC per assignment) cannot double.
     try:
         from game_classes import Staff as _Staff
@@ -217,8 +218,9 @@ def hire_staff(league: Any, team: Any, staff: Any, salary: int,
                     return False, (f"{getattr(team, 'team_name', 'Club')} "
                                    f"already has a {_role(cur)}: "
                                    f"{_name(cur)}.")
-    except Exception:
-        pass
+    except Exception as e:
+        print(f"[staff_market] role check failed: {e}")
+        return False, "Could not check the club's staff roles."
     # Staff-budget bind (payroll incl. severance dead money).
     if not can_afford(team, salary):
         return False, (f"Over the staff budget: payroll "
@@ -424,7 +426,9 @@ def veteran_to_staff(player: Any, league: Any,
     rng = rng or random
     try:
         gp = int(getattr(player, "career_games", 0) or 0)
-        rep = float(getattr(player, "career_reputation", 0) or 0)
+        # Players carry ``reputation``; only staff have a career one.
+        rep = float(getattr(player, "career_reputation", 0)
+                    or getattr(player, "reputation", 0) or 0)
         leadership = int(getattr(player, "leadership", 50) or 50)
         if gp < 400 and rep < 65:
             return None

@@ -69,8 +69,9 @@ press **Try Again**. To go back yourself, run
 - **Settings → Simulation:** scoring-rate default for *new* careers
   (a running career keeps its own league rule).
 - **Box scores** show recorded xG / xG share. Attributes are
-  read-only everywhere — no player/staff editor, no composite
-  ratings. **Game > CSV Roster Import** imports a hand-built
+  read-only everywhere — no player/staff editor. Composite
+  ratings are hidden unless you turn them on in Settings →
+  Interface. **Game > CSV Roster Import** imports a hand-built
   roster CSV to start a NEW career — write the playable
   fictional league template to see the format, Validate,
   Import, start the career.

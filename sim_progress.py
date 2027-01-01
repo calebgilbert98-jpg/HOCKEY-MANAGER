@@ -254,10 +254,11 @@ def ask_heavy_sim(parent, title, detail, on_yes=None, on_answer=None):
         cards_available = None
     if confirm_card is None or (cards_available is not None
                                 and not cards_available(parent)):
-        if on_yes is not None and confirm_heavy_sim(parent, title, detail):
+        answer = confirm_heavy_sim(parent, title, detail)
+        if on_answer is not None:
+            on_answer(answer)
+        if answer and on_yes is not None:
             on_yes()
-        elif on_answer is not None:
-            on_answer(confirm_heavy_sim(parent, title, detail))
         return
 
     def _on_answer(answer):
@@ -273,5 +274,4 @@ def ask_heavy_sim(parent, title, detail, on_yes=None, on_answer=None):
         "frozen -- this is normal. A fallback save will be created first "
         "so you can restore if anything goes wrong.",
         on_yes=lambda: _on_answer(True),
-        on_no=lambda: _on_answer(False),
-        on_answer=_on_answer)
+        on_no=lambda: _on_answer(False))

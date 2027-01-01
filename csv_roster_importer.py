@@ -64,6 +64,16 @@ ATTR_HEADERS = [
     "stick_side", "breakaway_skill",
 ]
 
+# Ratings the sheet has no column for, read from the ones it has: without
+# this a hand-built star kept random numbers for them.
+DERIVED_ATTRS = {
+    "passing_accuracy": "passing", "passing_creativity": "creativity",
+    "puck_protection": "strength", "puck_handling": "stickhandling",
+    "shot_blocking": "defensive_awareness",
+    "off_the_puck": "offensive_awareness", "one_timer": "shooting",
+    "loose_puck": "anticipation", "pressure_player": "composure",
+}
+
 PLAYER_HEADERS = [
     "first_name", "last_name", "team", "position", "age", "nationality",
     "height", "weight", "handedness", "jersey_number", "salary",
@@ -472,6 +482,9 @@ def import_league_from_csv(teams_path: str, players_path: str,
                 continue
             # CSV ~50 scale -> native 100 scale.
             setattr(p, attr, _clamp(_to_int(raw, 30) * 2, 1, 99))
+        for attr, source in DERIVED_ATTRS.items():
+            if (pr.get(source) or "").strip():
+                setattr(p, attr, getattr(p, source))
         if (pr.get("nationality") or "").strip():
             p.nationality = pr["nationality"].strip()
         h = _norm_height(pr.get("height"))

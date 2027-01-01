@@ -3381,8 +3381,11 @@ def _team_form(team: Any, league: Any = None) -> Dict[str, Any]:
         l = st.get("L", st.get("Losses", 0)) or 0
         otl = st.get("OTL", 0) or 0
         form["win_pct"] = w / max(1, w + l + otl)
-        form["losing_streak"] = int(
-            st.get("losing_streak", st.get("streak", 0)) or 0)
+        # The standings rows hold no streak: read the club's results.
+        for res in reversed(getattr(team, "recent_results", None) or []):
+            if str(res).upper().startswith("W"):
+                break
+            form["losing_streak"] += 1
     except Exception:
         pass
     return form

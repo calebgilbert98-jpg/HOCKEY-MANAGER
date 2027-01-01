@@ -57,7 +57,7 @@ ARCHETYPE_FIT: Dict[str, dict] = {
     },
     "Skilled Finesse": {
         "description": "Pure skill. Beats defenders one-on-one, lives on the highlight reel.",
-        "attributes": {"deking": 84, "puck_control": 82, "flair": 80, "skating": 80},
+        "attributes": {"deking": 84, "puck_handling": 82, "flair": 80, "skating": 80},
         "positions": ["C", "LW", "RW"],
     },
     "Enforcer": {

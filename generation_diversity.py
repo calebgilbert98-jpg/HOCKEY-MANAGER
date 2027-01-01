@@ -247,7 +247,7 @@ def deal_generation_identity(player, intended: str = "") -> str:
     player.archetype = intended
     try:
         from player_decision import ensure_decision_fields
-        ensure_decision_fields(player)
+        ensure_decision_fields(player, random)
     except Exception:
         pass
     return getattr(player, "archetype", intended)

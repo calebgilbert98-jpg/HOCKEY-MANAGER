@@ -14,12 +14,13 @@ _update_standings_fast does. Validates structural invariants:
 - Goalie stats credited sensibly
 """
 
+import os
 import sys
 import random
 from datetime import date
 from collections import defaultdict
 
-sys.path.insert(0, '/home/hatch/workspace/hockey-manager')
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from game_classes import (League, PlayerPosition)
 from player_generator import PlayerGenerator

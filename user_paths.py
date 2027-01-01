@@ -19,6 +19,8 @@ Locations:
 - Dev tree: the repo root (this file's directory) -- unchanged
   behaviour for source runs, where saves/ already lives at the root.
 """
+import json
+import hashlib
 import os
 import shutil
 import sys
@@ -112,6 +114,22 @@ def _copy_never_overwrite(src, dst, copied, errors):
         return False
 
 
+def _digest(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for block in iter(lambda: fh.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def _read_done(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return set(json.load(fh))
+    except (OSError, ValueError, TypeError):
+        return set()
+
+
 def migrate_legacy_user_data(install=None, dest=None):
     """Rescue careers/settings/logs from every legacy location inside
     ``install`` into ``dest`` (default: user_data_dir()).
@@ -127,6 +145,22 @@ def migrate_legacy_user_data(install=None, dest=None):
     dest = dest or user_data_dir()
     copied, errors = [], []
     dest_real = os.path.realpath(dest)
+    done_file = os.path.join(dest, ".legacy_rescued.json")
+    done = _read_done(done_file)
+    before = len(done)
+
+    def rescue(src, dst):
+        # Once rescued, an old file stays rescued: the career has moved on
+        # and must not get a stale ".recovered" twin at every launch.
+        try:
+            key = f"{os.path.realpath(src)}|{_digest(src)}"
+        except OSError as e:
+            errors.append(f"{src}: {e}")
+            return
+        if key not in done and _copy_never_overwrite(
+                src, dst, copied, errors):
+            done.add(key)
+
     for root in legacy_user_data_roots(install):
         if os.path.realpath(root) == dest_real:
             continue  # already home (dev tree / top-level == dest)
@@ -137,9 +171,13 @@ def migrate_legacy_user_data(install=None, dest=None):
                     for f in files:
                         s = os.path.join(dirpath, f)
                         rel = os.path.relpath(s, root)
-                        _copy_never_overwrite(
-                            s, os.path.join(dest, rel), copied, errors)
+                        rescue(s, os.path.join(dest, rel))
             elif os.path.isfile(src):
-                _copy_never_overwrite(
-                    src, os.path.join(dest, name), copied, errors)
+                rescue(src, os.path.join(dest, name))
+    if len(done) != before:
+        try:
+            with open(done_file, "w", encoding="utf-8") as fh:
+                json.dump(sorted(done), fh)
+        except OSError as e:
+            print(f"[user_paths] rescue record not written: {e}")
     return copied, errors

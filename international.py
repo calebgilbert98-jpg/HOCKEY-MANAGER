@@ -657,8 +657,9 @@ def _apply_consequences(rosters: Dict[str, Dict[str, Any]],
     hurt_lines = []
     for r in rosters.values():
         for p, _t in r["roster"]:
-            prone = getattr(p, "injury_proneness", 10) or 10
-            if rng.random() < injury_pct * min(2.0, prone / 10.0):
+            prone = getattr(p, "injury_proneness", 50) or 50
+            # Proneness runs 5 to 98; 50 is an ordinary body.
+            if rng.random() < injury_pct * min(2.0, prone / 50.0):
                 hurt_lines.append(_hurt(p, rng, max_injury_games))
 
     # User-team participants.

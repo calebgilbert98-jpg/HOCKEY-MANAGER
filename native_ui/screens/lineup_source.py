@@ -68,25 +68,12 @@ def normalize_lineup(lineup):
     """{native ES slot: player} for any lineup spelling. Empty -> {}."""
     if not isinstance(lineup, dict) or not lineup:
         return {}
-    out = {}
-    # 1) flat native (Lines editor spelling) wins.
-    for slot in ES_SLOTS:
-        if lineup.get(slot) is not None:
-            out[slot] = lineup[slot]
-    # 2) flat sim keys fill gaps.
-    for key, player in lineup.items():
-        if player is None:
-            continue
-        m = _SIM_F.match(str(key))
-        if m:
-            out.setdefault(f"{m.group(2)}{m.group(1)}", player)
-            continue
-        m = _SIM_D.match(str(key))
-        if m:
-            base = (int(m.group(1)) - 1) * 2 + (1 if m.group(2) == "L" else 2)
-            if 1 <= base <= 6:
-                out.setdefault(f"D{base}", player)
-    # 3) nested fills whatever is still empty.
+    # The engine's own reader decides which spelling wins, so the screen
+    # shows the men who will dress.
+    from position_training import canonical_lineup_slots
+    out = {s: p for s, p in canonical_lineup_slots(lineup).items()
+           if s in ES_SLOTS}
+    # Display-only spellings the engine reader does not know.
     for slot, player in _nested_slots(lineup).items():
         out.setdefault(slot, player)
     return {s: out[s] for s in ES_SLOTS if s in out}

@@ -330,8 +330,8 @@ def _buyout_window_ok(game):
         import transaction_windows as _tw
         cur = safe_call(lambda: getattr(_resolve_gm(game), "current_date", None), context="finances/get_current_date")
         return _tw.check_window("buyout", cur)
-    except Exception:
-        return True, ""
+    except Exception as e:
+        return False, f"Could not check the buyout window ({e})."
 
 
 # ---------------------------------------------------------------------------

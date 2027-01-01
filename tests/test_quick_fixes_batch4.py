@@ -154,3 +154,117 @@ def test_98_release_notes_come_from_this_version():
     assert notes(text, "2.0") == "- New.\n"
     with pytest.raises(SystemExit):
         notes(text, "3.0")
+
+
+# --- second half of the batch ---------------------------------------------
+
+def test_856_a_story_lives_for_about_two_weeks():
+    from media_engine import Narrative, _tick_narrative
+    n = Narrative("hot_seat", "T", "x", heat=45)
+    days = 1
+    while _tick_narrative(n):
+        days += 1
+    assert 12 <= days <= 18
+
+
+def test_980_a_call_up_does_not_bring_his_whole_season():
+    import stars
+    p = NS(stats=NS(goals=20, games_played=40))
+    team = NS(roster=[], ahl_roster=[p], prospects=[])
+    stars.stamp_monthly_baselines([team])
+    p.stats.goals = 22
+    assert stars.month_production(p)[0]["g"] == 2
+
+
+def test_1025_a_season_is_folded_once():
+    from league_history import FranchiseRecords
+    fr = FranchiseRecords()
+    p = NS(id="a", full_name="A", primary_position=None, playoff_stats=None,
+           stats=NS(games_played=82, goals=30, assists=30))
+    team = NS(team_name="T", roster=[p], ahl_roster=[])
+    fr.update_from_season(team, "2026-27")
+    fr = FranchiseRecords.from_dict(fr.to_dict())
+    fr.update_from_season(team, "2026-27")
+    acc = fr.franchise_career["T"]["a"]
+    assert acc["games"] == 82
+    fr.update_from_season(team, "2027-28")
+    assert fr.franchise_career["T"]["a"]["games"] == 164
+
+
+def test_1061_the_losing_streak_is_read_from_results():
+    from dressing_room import _team_form
+    team = NS(team_name="T", recent_results=["W", "L", "OTL", "L"])
+    league = NS(standings={"T": {"W": 1, "L": 2, "OTL": 1}})
+    assert _team_form(team, league)["losing_streak"] == 3
+
+
+def test_1160_reading_a_profile_does_not_move_the_dice():
+    from player_decision import ensure_decision_fields
+    def player():
+        return NS(id="p9", age=27, loyalty=None, ambition=None)
+    random.seed(2)
+    before = random.getstate()
+    a, b = player(), player()
+    ensure_decision_fields(a)
+    ensure_decision_fields(b)
+    assert random.getstate() == before
+    assert (a.loyalty, a.ambition) == (b.loyalty, b.ambition)
+
+
+def test_1289_a_real_zero_is_not_missing():
+    from player_decision import wants_out
+    assert wants_out(NS(id=1, happiness=0, loyalty=10, ambition="money"))
+
+
+def test_1284_overtime_losses_count_as_games():
+    import headlines
+    assert headlines._team_win_pct(
+        NS(wins=5, losses=3, ot_losses=2, ties=0)) == 0.5
+
+
+def test_953_the_screen_shows_who_the_engine_dresses():
+    from native_ui.screens.lineup_source import normalize_lineup
+    assert normalize_lineup({"LW1": "old", "F1_LW": "new"})["LW1"] == "new"
+
+
+def test_1216_a_persons_staff_is_not_on_the_market(monkeypatch):
+    import game_classes
+    import staff_market as sm
+    monkeypatch.setattr(game_classes, "can_approach_staff",
+                        lambda *a, **k: (True, ""))
+    def club(name, human):
+        return NS(team_name=name, is_human_managed=human, is_user_team=False,
+                  staff=[NS(first_name=name, last_name="Coach",
+                            full_name=name, role=None)])
+    me = club("Me", False)
+    league = NS(teams=[me, club("Human", True), club("Bot", False)],
+                free_agent_staff=[], overseas_staff=[])
+    assert [c["employer"] for c in sm.candidates(league, me)] == ["Bot"]
+
+
+def test_1358_an_old_career_is_rescued_once(tmp_path):
+    from user_paths import migrate_legacy_user_data
+    install, dest = tmp_path / "app", tmp_path / "data"
+    (install / "saves").mkdir(parents=True)
+    dest.mkdir()
+    (install / "saves" / "career.hm").write_bytes(b"old")
+    copied, errors = migrate_legacy_user_data(str(install), str(dest))
+    assert len(copied) == 1 and not errors
+    (dest / "saves" / "career.hm").write_bytes(b"new progress")
+    copied, errors = migrate_legacy_user_data(str(install), str(dest))
+    assert copied == [] and errors == []
+    (install / "saves" / "career.hm").write_bytes(b"another old career")
+    copied, _ = migrate_legacy_user_data(str(install), str(dest))
+    assert len(copied) == 1
+
+
+def test_1115_a_heavy_sim_question_is_asked_once(monkeypatch):
+    import popup_system
+    import sim_progress
+    asked, got = [], []
+    monkeypatch.setattr(popup_system, "cards_available", lambda p: False)
+    monkeypatch.setattr(sim_progress, "confirm_heavy_sim",
+                        lambda *a, **k: asked.append(1) or False)
+    sim_progress.ask_heavy_sim(None, "t", "d", on_yes=lambda: got.append("y"),
+                               on_answer=got.append)
+    assert asked == [1] and got == [False]

@@ -113,7 +113,7 @@ def test_team_analytics_no_fake_zero(app):
     # played: real computed values return
     game2,_t2,_r2=_game(played=True)
     scr2=TeamAnalyticsScreen(game2,_mw()); scr2.refresh()
-    assert "0.80" in _texts(scr2)  # 8 goals / 10 GP
+    assert "3.00" in _texts(scr2)  # the club's 30 goals / 10 GP
 
 def test_analytics_preseason_fog_safe(app):
     from native_ui.screens.analytics import AnalyticsScreen

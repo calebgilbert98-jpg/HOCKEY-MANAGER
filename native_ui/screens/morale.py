@@ -337,8 +337,8 @@ class AdviseCoachDialog(QDialog):
         Mainline parity (morale_window.AdviceDialog._mp_send): an MP client
         must not mutate local advice/feature state -- the host applies
         advise_coach / unfeature_player and the next STATE_SYNC refreshes
-        this screen. mp_client None (host / single-player) or a send
-        failure falls straight through to the local engine.
+        this screen. A send failure is
+        shown; mp_client None (host / single-player) stays local.
         """
         try:
             client = getattr(self._game, "mp_client", None)
@@ -352,8 +352,11 @@ class AdviseCoachDialog(QDialog):
                 "Sent to the host \u2014 the room will react after the "
                 "next sync.")
             return True
-        except Exception:
-            return False
+        except Exception as e:
+            # Never fall back to a local change the next sync would erase.
+            modal.warning(self, "Multiplayer",
+                          f"That could not be sent to the host: {e}")
+            return True
 
     def _send_advice(self, advice, player_id="", unfeature=False):
         if _rs is None or self._coach is None:
@@ -496,8 +499,8 @@ class LineControlDialog(QDialog):
         Mainline parity (morale_window.LineControlPopup._mp_send): an MP
         client must not mutate local line-control state -- the host applies
         set_line_control and the next STATE_SYNC refreshes this screen.
-        mp_client None (host / single-player) or a send failure falls
-        straight through to the local engine.
+        A send failure is shown; mp_client None (host / single-player)
+        stays local.
         """
         try:
             client = getattr(self._game, "mp_client", None)
@@ -511,8 +514,11 @@ class LineControlDialog(QDialog):
                 "Sent to the host \u2014 the room will react after the "
                 "next sync.")
             return True
-        except Exception:
-            return False
+        except Exception as e:
+            # Never fall back to a local change the next sync would erase.
+            modal.warning(self, "Multiplayer",
+                          f"That could not be sent to the host: {e}")
+            return True
 
     def _take(self, approach):
         """Apply the choice through the shared engine (mainline parity)."""
@@ -731,7 +737,7 @@ class MoraleScreen(BaseScreen):
         when routed -- the caller must NOT mutate local state, the host
         applies it and the next STATE_SYNC refreshes this screen. The host
         is always local (mp_client is None) and keeps working exactly as
-        before; a send failure also falls through to the local path.
+        before. A send failure is shown, never applied locally.
         """
         try:
             client = getattr(self.game, "mp_client", None)
@@ -743,8 +749,11 @@ class MoraleScreen(BaseScreen):
                               getattr(team, "team_name", "") if team else "")
             client.send_action(action, params)
             return True
-        except Exception:
-            return False
+        except Exception as e:
+            # Never fall back to a local change the next sync would erase.
+            modal.warning(self, "Multiplayer",
+                          f"That could not be sent to the host: {e}")
+            return True
 
     def _apply_line_control(self, team, coach, roster, target,
                             approach="seize"):

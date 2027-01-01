@@ -19,13 +19,24 @@ import json
 import logging
 import os
 import random
+import sys
 from dataclasses import dataclass, field, asdict
 from typing import Dict, List, Optional, Tuple
 
 _logger = logging.getLogger(__name__)
 
-PROFILES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                             "scouting_profiles.json")
+_MODULE_PROFILES = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                "scouting_profiles.json")
+
+
+def _profiles_path():
+    """In the built game, next to the saves: an update replaces the
+    program folder."""
+    if getattr(sys, "frozen", False) or os.environ.get("PD_USER_DATA"):
+        import user_paths
+        return os.path.join(user_paths.user_data_dir(),
+                            "scouting_profiles.json")
+    return _MODULE_PROFILES
 
 # ---------------------------------------------------------------------------
 # Attribute catalog
@@ -1046,8 +1057,11 @@ def _builtin_profiles() -> List[ScoutingProfile]:
 
 
 def _load_custom_profiles() -> List[ScoutingProfile]:
+    path = _profiles_path()
+    if not os.path.exists(path):
+        path = _MODULE_PROFILES
     try:
-        with open(PROFILES_FILE, "r") as f:
+        with open(path, "r") as f:
             data = json.load(f)
         return [ScoutingProfile.from_dict(d) for d in data
                 if isinstance(d, dict) and d.get("name")]
@@ -1073,10 +1087,10 @@ def save_custom_profile(profile: ScoutingProfile) -> None:
     profile.builtin = False
     customs.append(profile)
     try:
-        with open(PROFILES_FILE, "w") as f:
+        with open(_profiles_path(), "w") as f:
             json.dump([p.to_dict() for p in customs], f, indent=2)
-    except OSError:
-        pass
+    except OSError as e:
+        _logger.warning("scouting profile not saved: %s", e)
 
 
 def delete_custom_profile(name: str) -> bool:
@@ -1084,7 +1098,7 @@ def delete_custom_profile(name: str) -> bool:
     if len(customs) == len(_load_custom_profiles()):
         return False
     try:
-        with open(PROFILES_FILE, "w") as f:
+        with open(_profiles_path(), "w") as f:
             json.dump([p.to_dict() for p in customs], f, indent=2)
         return True
     except OSError:

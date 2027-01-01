@@ -559,7 +559,7 @@ def _pending_counter_message(game, pid):
         return None
 
 
-def _apply_offer_verdict(game, st, result):
+def _apply_offer_verdict(game, st, result, old_counter=None):
     """Map handle_contract_offer's return onto the negotiation state:
     True -> accepted; "consideration" -> awaiting_agent (the UFA bid
     period); False -> countered when a fresh contract_counter inbox
@@ -573,7 +573,8 @@ def _apply_offer_verdict(game, st, result):
                       "club for 3-7 days before deciding.")
         return
     counter = _pending_counter_message(game, st.get("player_id"))
-    if counter is not None:
+    # A counter from an earlier offer is not the answer to this one.
+    if counter is not None and counter is not old_counter:
         data = getattr(counter, "action_data", None) or {}
         st["agent_ask"] = safe_call(lambda: int(data.get("asking_price", 0)
                                             or 0), 0, context="contracts/_apply_offer_verdict")
@@ -754,6 +755,7 @@ def submit_offer(game, player, kind, years, aav, extras=None):
                 extras.get("signing_bonus", 0) or 0)
         except Exception:
             pass
+    old_counter = _pending_counter_message(game, st.get("player_id"))
     try:
         result = game.handle_contract_offer(
             player, extension=(kind == "extend"), notify="inbox")
@@ -762,7 +764,8 @@ def submit_offer(game, player, kind, years, aav, extras=None):
         return st
     if not _offer_result_accepted(result):
         _restore_attrs(player, _orig)
-    safe_call(lambda: _apply_offer_verdict(game, st, result), context="contracts/submit_offer")
+    safe_call(lambda: _apply_offer_verdict(
+        game, st, result, old_counter), context="contracts/submit_offer")
     return st
 
 

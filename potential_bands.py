@@ -789,7 +789,7 @@ def performance_score(player: Any, context: Optional[Dict[str, Any]] = None
         _speed = _clamp(1.0 + (center - 82.0) / 16.0, 0.55, 1.6)
         _target = center - 0.35 * max(0.0, 90.0 - center)
         _start = 50.0
-    if age >= 19 and age in _frac:
+    if age >= 19 and age in _frac and not context.get("public"):
         _closed = 1.0 - (1.0 - _frac[age]) ** _speed
         _exp_ovr = _start + (_target - _start) * _closed
         add("development trajectory vs band",
@@ -872,6 +872,7 @@ def annual_update(player: Any, context: Optional[Dict[str, Any]] = None,
     # centre.  This -- never the sealed score/mu/luck -- is what scout
     # belief is allowed to show.
     _pub_ctx = dict(context)
+    _pub_ctx["public"] = True   # his true overall is not public evidence
     _pub_ctx["center_override"] = grade_cap(_displayed_grade(player))
     pub_score, pub_comps, _pub_meta = performance_score(player, _pub_ctx)
     gp = meta["gp"]

@@ -296,6 +296,9 @@ class FranchiseRecords:
         self.streaks: Dict[str, Dict[str, Any]] = {}
         # {player_id: name} for display
         self._names: Dict[str, str] = {}
+        # {team_name: last season folded in}: a season end that fires
+        # twice must not count the same season twice.
+        self._folded: Dict[str, str] = {}
 
     # -- internal helpers --
 
@@ -348,6 +351,9 @@ class FranchiseRecords:
         """
         new_records = []
         team_name = getattr(team, "team_name", "?")
+        if self._folded.get(team_name) == season_label:
+            return new_records
+        self._folded[team_name] = season_label
         rosters = (list(getattr(team, "roster", []) or []) +
                    list(getattr(team, "ahl_roster", []) or []))
 
@@ -498,6 +504,7 @@ class FranchiseRecords:
             "team_season_records": self.team_season_records,
             "streaks": self.streaks,
             "names": self._names,
+            "folded": self._folded,
         }
 
     @classmethod
@@ -511,6 +518,7 @@ class FranchiseRecords:
         fr.team_season_records = data.get("team_season_records", {})
         fr.streaks = data.get("streaks", {})
         fr._names = data.get("names", {})
+        fr._folded = data.get("folded", {})
         return fr
 
     # -- historical seeding (real NHL franchise records) --

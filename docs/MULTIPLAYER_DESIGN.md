@@ -1,5 +1,10 @@
 # Puck Dynasty — Multiplayer Phase 1: Design Document
 
+> Historical. The launcher and test files named here are gone, and the
+> `pickle.loads` example must not be used: saves now travel as signed PDSS
+> envelopes read by `multiplayer/protocol.py`. The code in `multiplayer/` is
+> the reference.
+
 **Status:** core networking + checkpoint infrastructure built and tested
 (`test_multiplayer_phase1.py` — 11/11 passing). UI wiring (launcher,
 Continue hook, draft hooks) is the remaining integration work, tracked

@@ -878,6 +878,8 @@ class SettingsScreen(BaseScreen):
         gm = self._career_gm()
         if gm is None or not value:
             return
+        if self._mp_host_only("World detail"):
+            return
         try:
             from sim_detail_levels import (PROSPECT_LEAGUES,
                                            normalize_level,

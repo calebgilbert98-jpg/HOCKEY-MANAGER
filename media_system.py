@@ -281,12 +281,12 @@ class MediaSystem:
             'type': 'post_game_interview',
             'journalist': journalist,
             'questions': questions,
-            'game_result': game_result,
             'optional': True,  # Player can choose to skip
             'impact_level': 'low'  # Minor impact on team morale
         }
         
         self.media_events.append(event)
+        del self.media_events[:-20]     # nothing drains the list
     
     def _generate_trade_media_event(self, trade_details):
         """Create trade-related media event"""
