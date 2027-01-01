@@ -144,7 +144,7 @@ def test_jersey_offseason_fill_width():
 def test_shortlist_prospect_bars_scaled_not_grey_heat():
     src = open(os.path.join(
         REPO, "native_ui/screens/shortlist.py")).read()
-    assert '"value": max(0, _ovr(p) - 40), "max": 60' in src
+    assert '"value": max(0, ovr - 40), "max": 60' in src
     import re
     assert not re.search(r"heatmap_panel\(\s*['\"]Draft prospects", src)
 

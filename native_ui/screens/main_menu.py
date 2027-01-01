@@ -326,15 +326,17 @@ class MainMenuScreen(BaseScreen):
         keys = QLabel("Keys:  C Continue  ·  N New  ·  L Load  ·  "
                       "S Settings  ·  M Multiplayer  ·  ? Shortcuts")
         style_text(keys, "faint", 12)
-        foot.addWidget(keys)
+        keys.setWordWrap(True)
+        foot.addWidget(keys, 2)
         foot.addStretch(1)
         note = QLabel("Plays offline — your franchise lives on this "
                       "machine. Only multiplayer and updates go online.")
         style_text(note, "faint", 12)
-        foot.addWidget(note)
+        note.setWordWrap(True)
+        foot.addWidget(note, 2)
         # Launcher surface (updates / patch notes / community).
         # Footer-only addition: approved hero + strip untouched.
-        launcher = QPushButton("⟳  Updates & Community")
+        launcher = QPushButton("⟳  Updates & Community".replace("&", "&&"))
         launcher.setObjectName("menu-launcher-btn")
         launcher.setCursor(Qt.PointingHandCursor)
         launcher.setAccessibleName("Updates and Community")

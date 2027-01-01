@@ -194,12 +194,22 @@ def run_press_cascade(team, event, response_choice, date_str=""):
         return []
 
 
+def media_system_of(game_manager):
+    """The career's media system, made here when it has none yet: a game
+    just opened to load a career does not."""
+    media = getattr(game_manager, "media_system", None) or getattr(
+        getattr(game_manager, "app", None), "media_system", None)
+    if media is None and game_manager is not None:
+        media = game_manager.media_system = MediaSystem(game_manager)
+    return media
+
+
 class MediaSystem:
     """Main media system controller - completely optional"""
     
     def __init__(self, game_manager):
         self.game_manager = game_manager
-        self.engagement_level = MediaEngagementLevel.DISABLED
+        self.engagement_level = MediaEngagementLevel.STANDARD
         self.journalists = []
         self.storylines = []
         self.media_events = []
@@ -213,6 +223,10 @@ class MediaSystem:
         
         # Initialize default journalists and storylines
         self._initialize_default_journalists()
+        # Chosen in setup, before this existed.
+        asked = getattr(game_manager, "_media_engagement", None)
+        if isinstance(asked, str):
+            self.set_engagement_level(asked)
         
     def set_engagement_level(self, level):
         """Player chooses their media engagement level"""
@@ -490,6 +504,7 @@ class MediaSystem:
             events.append(row)
         return {"gm_reputation": self.gm_reputation,
                 "engagement_level": self.engagement_level.name,
+                "level_chosen": True,
                 "relationships": {j.name: j.relationship
                                   for j in self.journalists},
                 "pending": events}
@@ -500,6 +515,9 @@ class MediaSystem:
         self.gm_reputation = data.get("gm_reputation", 50)
         level = getattr(MediaEngagementLevel,
                         str(data.get("engagement_level", "")), None)
+        if level is MediaEngagementLevel.DISABLED \
+                and not data.get("level_chosen"):
+            level = None    # every career used to start off by mistake
         if level is not None:
             self.set_engagement_level(level)
         known = {}

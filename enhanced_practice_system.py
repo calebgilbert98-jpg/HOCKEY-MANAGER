@@ -401,7 +401,8 @@ class PracticeEngine:
         practice_map = self.practice_effectiveness[practice_type]
 
         for attribute, multiplier in practice_map.items():
-            if hasattr(player, attribute):
+            # None: a skill his position isn't rated on.
+            if getattr(player, attribute, None) is not None:
                 current_value = getattr(player, attribute)
 
                 # Calculate improvement with diminishing returns

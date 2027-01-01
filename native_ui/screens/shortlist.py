@@ -19,7 +19,9 @@ import importlib  # R18: deferred Tk-module imports use importlib.import_module
 from PySide6.QtCore import Qt
 
 from .base import (BaseScreen, clear_layout, people_panel, player_pos,
-                   soul_hero, team_accent, tier_label, user_team, _ovr)
+                   soul_hero, team_accent, tier_label, user_team, _ovr,
+                   shown_ovr)
+from .fog_display import ovr_estimate
 from .spice import spice_bar_panel
 from ..widgets.player_table import PlayerTable
 
@@ -266,7 +268,8 @@ class ShortlistScreen(BaseScreen):
         high = sum(1 for e in entries
                    if getattr(e, "priority", 3) == 1)
         cats = len({getattr(e, "category", "") for e in entries} - {""})
-        best = max((_ovr(p) for p, _b in tracked), default=0)
+        best = max((shown_ovr(p, user_team(self.game))
+                    for p, _b in tracked), default=0)
         fa = list(getattr(self._league(), "free_agents", []) or [])
         if entries:
             top = tracked[0][0] if tracked else None
@@ -336,10 +339,11 @@ class ShortlistScreen(BaseScreen):
             else:
                 league = self._league()
                 fa = list(getattr(league, "free_agents", []) or [])
-                fa.sort(key=_ovr, reverse=True)
+                fa.sort(key=lambda p: shown_ovr(p, team), reverse=True)
                 prospects = list(
                     getattr(league, "draft_prospects", []) or [])
-                prospects.sort(key=_ovr, reverse=True)
+                prospects.sort(key=lambda p: shown_ovr(p, team),
+                               reverse=True)
                 roster = sorted(
                     list(getattr(team, "roster", []) or []),
                     key=_ovr, reverse=True) if team else []
@@ -347,7 +351,7 @@ class ShortlistScreen(BaseScreen):
                 row.addWidget(people_panel(
                     "Top free agents to track",
                     [(p, f"Age {getattr(p, 'age', '?')}")
-                     for p in fa[:7]], accent, on_click=self._open,
+                     for p in fa[:7]], accent, team=team, on_click=self._open,
                     empty="No free agents listed."), 1)
                 row.addWidget(people_panel(
                     "Your core (protect / extend)",
@@ -364,15 +368,16 @@ class ShortlistScreen(BaseScreen):
                       "player": p, "pos": player_pos(p),
                       # 40-100 scale: raw /100 made every prospect
                       # bar ~2/3 grey; tier colour at 65-69 is grey.
-                      "value": max(0, _ovr(p) - 40), "max": 60,
+                      "value": max(0, ovr - 40), "max": 60,
                       "colour": accent,
-                      "right": str(_ovr(p)),
-                      "pill": tier_label(_ovr(p), p).upper(),
-                      "pill_kind": ("gold" if _ovr(p) >= 85 else
-                                    "good" if _ovr(p) >= 75 else
-                                    "info" if _ovr(p) >= 65
+                      "right": ovr_estimate(p, team)[0],
+                      "pill": tier_label(ovr, p).upper(),
+                      "pill_kind": ("gold" if ovr >= 85 else
+                                    "good" if ovr >= 75 else
+                                    "info" if ovr >= 65
                                     else "neutral")}
-                     for p in prospects[:6]], accent,
+                     for p in prospects[:6]
+                     for ovr in (shown_ovr(p, team),)], accent,
                     team_name=getattr(team, "team_name", "") or ""))
             self._suggest_host.show()
         except Exception as e:

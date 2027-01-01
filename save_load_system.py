@@ -2910,9 +2910,8 @@ class GameSaveManager(SaveReferencesMixin):
             return {}
     
     def _media_system(self):
-        gm = self.game_manager
-        return getattr(gm, 'media_system', None) or getattr(
-            getattr(gm, 'app', None), 'media_system', None)
+        from media_system import media_system_of
+        return media_system_of(self.game_manager)
 
     def _daily_news_state(self):
         return __import__("daily_news").saved_state(self.game_manager)

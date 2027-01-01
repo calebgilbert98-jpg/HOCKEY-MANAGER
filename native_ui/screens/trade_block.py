@@ -90,6 +90,8 @@ def _fmt_money(v):
         v = int(v or 0)
     except Exception:
         return "--"
+    if v < 0:
+        return "-" + _fmt_money(-v)
     if v >= 1_000_000:
         return f"${v / 1_000_000:.2f}M"
     if v >= 1_000:
@@ -1058,6 +1060,7 @@ class TradeBlockScreen(BaseScreen):
         ol.setContentsMargins(0, 0, 0, 0); ol.setSpacing(4)
         ol.addWidget(people_panel(
             "Around the league — other blocks", other_entries, accent,
+            team=_user_team(self.game),
             on_click=self._open_player,
             empty=("No other clubs have anyone on the block right "
                    "now. Check the Other Teams tab as the deadline "
@@ -1365,7 +1368,7 @@ class TradeBlockScreen(BaseScreen):
                 title = "Your players drawing interest"
             clear_layout(self._interest_lay)
             self._interest_lay.addWidget(people_panel(
-                title, entries[:6], accent,
+                title, entries[:6], accent, team=_user_team(self.game),
                 on_click=self._open_player,
                 empty="Add a player to your block, then Generate "
                       "Interest or Shop to All Clubs."))
@@ -1507,6 +1510,7 @@ class TradeBlockScreen(BaseScreen):
             clear_layout(self._others_lay)
             self._others_lay.addWidget(people_panel(
                 title, entries, accent, on_click=self._open_player,
+                team=_user_team(self.game),
                 empty="No other block players listed."))
         except Exception:
             pass

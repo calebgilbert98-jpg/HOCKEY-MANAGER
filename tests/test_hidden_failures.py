@@ -178,3 +178,45 @@ def test_a_man_on_injured_reserve_is_not_sent_down(world):
     finally:
         auto_resolve.rank_demotion_candidates = real
     assert picked == men[1:]
+
+
+def test_a_milestone_reaches_the_headlines(monkeypatch):
+    """The story carried its own date as well, and the call was refused."""
+    import headlines
+    sent = []
+    monkeypatch.setattr(headlines, "deliver",
+                        lambda app, msg, **kw: sent.append(msg) or True)
+    spec = {"kind": "milestone_hit", "player": "Al Able",
+            "milestone": "500 goals", "team": "Boston Bruins",
+            "game_date": date(2027, 1, 1), "room_line": "r",
+            "fans_line": "f", "media_line": "m", "league_line": "l",
+            "involved": ("Boston Bruins",)}
+    assert headlines.deliver_spec(NS(current_date=date(2027, 1, 1)), spec)
+    assert sent
+
+
+def test_practice_passes_over_a_skill_his_position_is_not_rated_on(world):
+    from enhanced_practice_system import (PracticeEngine, PracticeIntensity,
+                                          PracticeType)
+    club = world.league.teams[0]
+    goalie = next(p for p in club.roster if p.primary_position.value == "G")
+    assert goalie.defensive_positioning is None
+    for kind in PracticeType:
+        PracticeEngine().execute_practice(
+            goalie, kind, PracticeIntensity.MODERATE, duration_minutes=60,
+            team=club)
+
+
+def test_commentary_knows_how_good_the_chance_was(world):
+    """It was handed the words high, medium and low and read them as 0."""
+    import simulation
+    home, away = world.league.teams[:2]
+    random.seed(3)
+    with contextlib.redirect_stdout(io.StringIO()):
+        sim = simulation.GameSim(home, away)
+        seen = []
+        sim.pbp_listeners.append(seen.append)
+        sim.simulate_game()
+    shots = [e["quality"] for e in seen if e["type"] in ("shot", "save")]
+    assert len(shots) > 40
+    assert all(isinstance(q, float) and 0 < q < 1 for q in shots)

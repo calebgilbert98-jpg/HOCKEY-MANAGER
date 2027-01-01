@@ -1635,10 +1635,11 @@ class LinesScreen(BaseScreen):
                     continue
                 result.append(p)
             # Sort
+            from .base import _ovr as _rating
             mode = sort_box.currentText()
             if mode == "Points":
                 result.sort(key=lambda p: (_points(p),
-                                           float(getattr(p, "overall", 0) or 0)),
+                                           _rating(p)),
                             reverse=True)
             elif mode == "Hot streak":
                 result.sort(key=lambda p: (_streak(p), _points(p)),
@@ -1648,7 +1649,7 @@ class LinesScreen(BaseScreen):
             elif mode == "Name":
                 result.sort(key=lambda p: str(getattr(p, "full_name", "")))
             else:  # Overall
-                result.sort(key=lambda p: float(getattr(p, "overall", 0) or 0),
+                result.sort(key=lambda p: _rating(p),
                             reverse=True)
             table.set_players(result)
 

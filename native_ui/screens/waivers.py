@@ -27,7 +27,7 @@ from PySide6.QtCore import Qt, QTimer
 
 from .base import (BaseScreen, bar_panel, clear_layout, people_panel,
                    player_row_widget, soul_hero, team_accent, user_team,
-                   _ovr)
+                   _ovr, shown_ovr)
 
 from native_ui.safe import safe_call
 from native_ui.dialogs import modal
@@ -83,6 +83,8 @@ def _fmt_money(v):
         v = int(v or 0)
     except Exception:
         return "--"
+    if v < 0:
+        return "-" + _fmt_money(-v)
     if v >= 1_000_000:
         return f"${v / 1_000_000:.2f}M"
     if v >= 1_000:
@@ -585,8 +587,9 @@ class WaiversScreen(BaseScreen):
         exempt = sum(1 for d in elig if d.get("waiver_exempt"))
         blocked = sum(1 for d in elig if d.get("block_reason"))
         if wire:
-            best = max(wire, key=_player_ovr)
-            story = (f"{_player_name(best)} ({_player_ovr(best)} OVR) "
+            team = user_team(self.game)
+            best = max(wire, key=lambda pl: shown_ovr(pl, team))
+            story = (f"{_player_name(best)} ({shown_ovr(best, team)} OVR) "
                      f"is the best name on the wire — claims resolve "
                      f"in priority order"
                      + (f", you pick #{rank}." if rank else "."))
@@ -668,14 +671,15 @@ class WaiversScreen(BaseScreen):
             # Empty wire is not a void: best unsigned bodies + who
             # would pick ahead of you if a name does hit the wire.
             league = _user_league(self.game)
+            team = user_team(self.game)
             fa = sorted(list(getattr(league, "free_agents", []) or []),
-                        key=_ovr, reverse=True)
+                        key=lambda pl: shown_ovr(pl, team), reverse=True)
             row = QWidget(); rl = QHBoxLayout(row)
             rl.setContentsMargins(0, 0, 0, 0); rl.setSpacing(8)
             rl.addWidget(people_panel(
                 "Wire is clear — top free agents",
                 [(pl, f"Age {getattr(pl, 'age', '?')}") for pl in fa[:4]],
-                accent,
+                accent, team=team,
                 on_click=lambda pl: self.main_window.show_player(pl)
                 if self.main_window else None,
                 empty="The waiver wire is empty, and no free agents "
@@ -721,7 +725,7 @@ class WaiversScreen(BaseScreen):
             self._elig_rows.addWidget(people_panel(
                 "Your roster",
                 [(pl, "ON ROSTER") for pl in roster[:6]],
-                team_accent(self.game),
+                team_accent(self.game), team=team,
                 on_click=lambda pl: self.main_window.show_player(pl)
                 if self.main_window else None,
                 empty="No waiver-eligible players on your roster."))

@@ -11,9 +11,8 @@ Sections:
   - Fines ledger: league.media_fines (same source as the fines tab)
 
 Interactive features (Team F):
-  - Engagement slider: DISABLED / MINIMAL / STANDARD / FULL, session-only
-    (MediaSystem.engagement_level is not serialized by save_load_system,
-    so it resets to DISABLED on load).
+  - Engagement slider: DISABLED / MINIMAL / STANDARD / FULL, kept with
+    the career; a new one starts on STANDARD.
   - InterviewView (QDialog): open a media event, see the questions, pick
     one of 6 response styles with a live answer preview, then give the
     interview or skip it. Resolution flows through the real
@@ -958,7 +957,7 @@ class MediaCenterScreen(BaseScreen):
         if not rows:
             return None
         return bar_panel("Press relationships (hostile → friendly)",
-                         rows[:8], team_accent(self.game))
+                         rows[:8], team_accent(self.game), middle=True)
 
     def _refresh_soul(self, ms, reporters, narrs, beefs, fines):
         accent = team_accent(self.game)

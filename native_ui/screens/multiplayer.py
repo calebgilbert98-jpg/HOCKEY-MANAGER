@@ -397,8 +397,8 @@ class MultiplayerScreen(BaseScreen):
                 "No league loaded — start or load a career, then host.")
 
     def _dense_panel(self, title, rows, accent):
-        from .base import make_panel
-        return make_panel(title, rows, accent)
+        from .base import make_panel, user_team
+        return make_panel(title, rows, accent, team=user_team(self.game))
 
     def _render_rail(self):
         if not hasattr(self, "_rail_lay"):

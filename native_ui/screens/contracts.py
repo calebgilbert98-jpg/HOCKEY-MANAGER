@@ -53,6 +53,8 @@ def _fmt_money(v):
         v = int(v or 0)
     except Exception:
         return "--"
+    if v < 0:
+        return "-" + _fmt_money(-v)
     if v >= 1_000_000:
         return f"${v / 1_000_000:.2f}M"
     if v >= 1_000:
@@ -2099,6 +2101,8 @@ class ContractsScreen(BaseScreen):
         self._tabs = QTabWidget()
         self._table_all = ContractsTable()
         self._table_exp = ContractsTable()
+        for table in (self._table_all, self._table_exp):
+            table.set_main_window(self.main_window)
         for t in (self._table_all, self._table_exp):
             t.extend_requested.connect(self._on_extend_clicked)
             t.talks_requested.connect(self._open_negotiation)
@@ -2164,7 +2168,9 @@ class ContractsScreen(BaseScreen):
                 safe_call(lambda: list(getattr(team, lst, None) or []),
                       [], context="contracts/_load") or [])
         rows = [_contract_row(p, team) for p in players]
-        for r in rows:
+        up = len(getattr(team, "roster", None) or [])
+        for i, r in enumerate(rows):
+            r["nhl"] = i < up
             st = _negotiations(self.game).get(r["id"])
             r["talks"] = bool(
                 st and st.get("status") in ("countered", "awaiting_agent"))
@@ -2178,14 +2184,20 @@ class ContractsScreen(BaseScreen):
             from salary_cap_system import total_cap_charge
             used = int(total_cap_charge(team))
         except Exception:
-            used = sum(r["cap_hit"] for r in rows)
+            used = sum(r["cap_hit"] for r in rows if r["nhl"])
         pct = round(used / cap * 100) if cap else 0
-        listed = sum(r["cap_hit"] for r in rows)
+        listed = sum(r["cap_hit"] for r in rows if r["nhl"])
+        farm = sum(r["cap_hit"] for r in rows if not r["nhl"])
         extra = used - listed
-        extra_txt = (f" Listed contracts {_fmt_money(listed)}; "
-                     f"{_fmt_money(extra)} more in buried/IR/dead "
-                     f"charge not listed below." if extra else
-                     " Listed contracts match the cap charge.")
+        extra_txt = ""
+        if extra > 0:
+            extra_txt += (f" {_fmt_money(extra)} of it is buried, retained "
+                          "or dead money with no NHL contract below.")
+        elif extra < 0:
+            extra_txt += f" {_fmt_money(-extra)} of it is taken off."
+        if farm:
+            extra_txt += (f" AHL deals ({_fmt_money(farm)}) are listed but "
+                          "don't count.")
         self._cap_line.setText(
             f"Cap charge: {_fmt_money(used)} / {_fmt_money(cap)} "
             f"({pct}% used) · space {_fmt_money(cap - used)} — "

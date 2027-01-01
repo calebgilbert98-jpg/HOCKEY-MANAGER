@@ -757,7 +757,7 @@ def initial_number_assignment(team: Any, year: int) -> None:
     def _seniority(p):
         try:
             return (int(getattr(p, "career_games", 0) or 0),
-                    float(getattr(p, "overall", 50) or 50))
+                    float(p.overall_rating()))
         except Exception:
             return (0, 0)
     # Batch index: one roster scan for the whole team instead of one

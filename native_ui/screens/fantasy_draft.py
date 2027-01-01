@@ -42,7 +42,7 @@ import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
 from PySide6.QtCore import Qt, QTimer
 
-from .base import BaseScreen, clear_layout, draft_people_row
+from .base import BaseScreen, clear_layout, draft_people_row, user_team
 from native_ui.safe import safe_call
 from native_ui.dialogs import modal
 from native_ui.theme import style_text
@@ -2089,8 +2089,8 @@ class FantasyDraftScreen(BaseScreen):
 
 
     def _dense_panel(self, title, rows, accent):
-        from .base import make_panel
-        return make_panel(title, rows, accent)
+        from .base import make_panel, user_team
+        return make_panel(title, rows, accent, team=user_team(self.game))
 
     def _render_idle(self, st):
         """Pending / not-pending / complete: honest state + the league
@@ -2115,7 +2115,8 @@ class FantasyDraftScreen(BaseScreen):
         accent = team_accent(self.game)
         league = getattr(gm, "league", None) or getattr(
             self.game, "league", None)
-        teams = list(getattr(league, "teams", []) or [])
+        from .base import _ranked_clubs
+        teams = _ranked_clubs(self.game)    # the farm clubs don't draft
         pool_n = sum(len(getattr(t, "roster", []) or []) for t in teams)
         if mode == "pending":
             title = "Fantasy draft pending — your league, redistributed"
@@ -2565,7 +2566,7 @@ class FantasyDraftScreen(BaseScreen):
         ], accent))
         grid = QGridLayout(); grid.setSpacing(8)
         for i, (t, rows) in enumerate(panels):
-            grid.addWidget(make_panel(t, rows, accent), i // 3, i % 3)
+            grid.addWidget(make_panel(t, rows, accent, team=user_team(self.game)), i // 3, i % 3)
         for c in range(3):
             grid.setColumnStretch(c, 1)
         lay.addLayout(grid, 1)
@@ -2595,7 +2596,7 @@ class FantasyDraftScreen(BaseScreen):
                 ("Roster quotas", self._quota_rows(st)),
                 ("Top of the pool", self._pool_top(st, 6)),
                 ("Your next slots", self._next_slots_rows(st)))):
-            grid.addWidget(make_panel(t, rows, accent), 0, i)
+            grid.addWidget(make_panel(t, rows, accent, team=user_team(self.game)), 0, i)
             grid.setColumnStretch(i, 1)
         layout.addWidget(grid_w)
 

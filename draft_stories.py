@@ -122,7 +122,7 @@ def assign_prospect_storylines(prospects: List[Any], seed: Optional[int] = None)
     try:
         ranked = sorted(prospects,
                         key=lambda p: (getattr(p, 'draft_ranking', 0) or 0,
-                                       getattr(p, 'overall', 70) or 70),
+                                       p.overall_rating()),
                         reverse=True)
     except Exception:
         ranked = list(prospects)

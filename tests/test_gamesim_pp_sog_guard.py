@@ -52,7 +52,7 @@ OT ~24% runs above NHL ~20.7/bulk ~22.5 as scoring falls
 (seed 404 OT 25.5% at every anchor = population effect);
 PPG 0.639 still above NHL ~0.60 via PPO 2.91 x PP 22.0.
 
-2027-01-01: gate 0.279 -> 0.309 and anchor 0.93 -> 1.04. Careers had
+2027-01-01: gate 0.279 -> 0.309 and anchor 0.93 -> 1.04, then 1.00. Careers had
 drifted to GPG 2.45 / SOG 25.5; the target stays 3.02 (numbers at
 scoring_balance.GAMESIM_LEVEL_ANCHOR).
 """

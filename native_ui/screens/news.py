@@ -891,6 +891,7 @@ class NewsScreen(BaseScreen):
                 "Faces the building loves",
                 [(r["player"], f"{r['score']:.0f} · {r['tier']}")
                  for r in rows[:6]], team_accent(self.game),
+                team=user_team(self.game),
                 on_click=self._open_player))
         self._render_playerbuzz_group(
             layout, "Fan Favourites",

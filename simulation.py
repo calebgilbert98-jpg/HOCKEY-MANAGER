@@ -7830,7 +7830,7 @@ class GameSim:
                        defending_team=defending_team.team_name,
                        shot_type=shot_type.value if hasattr(shot_type, "value") else str(shot_type),
                        location=location.value if hasattr(location, "value") else str(location),
-                       quality=self._pbp_num(quality),
+                       quality=self._pbp_num(expected_goal),
                        distance=self._pbp_num(distance),
                        impact={0: "tired", 1: "normal", 2: "big"}[shot_impact],
                        shooter_pos=(round(sx, 1), round(sy, 1)))
@@ -8225,7 +8225,8 @@ class GameSim:
                 # Regular save
                 self._handle_save(goalie, shooter, shot_type, quality,
                                   defending_team=defending_team,
-                                  shot_impact=shot_impact, distance=distance)
+                                  shot_impact=shot_impact, distance=distance,
+                                  xg=expected_goal)
             
             # Update goaltender fatigue
             self._update_goaltender_fatigue(goalie, quality)
@@ -8504,8 +8505,9 @@ class GameSim:
         # RETAIN: intentional no-op -- the attack keeps buzzing.
 
     def _handle_save(self, goalie, shooter, shot_type, quality, defending_team=None,
-                     shot_impact=1, distance=None):
-        """Handle a save event."""
+                     shot_impact=1, distance=None, xg=None):
+        """Handle a save event. xg: the shot's chance of going in, for the
+        commentary."""
         # The save tiers and the freeze/rebound model take a number. Handed
         # the word, both quietly treated every shot as an average one.
         quality = SHOT_QUALITY_VALUE.get(quality, quality)
@@ -8544,6 +8546,7 @@ class GameSim:
                        shooter=shooter,
                        defending_team=getattr(goalie, "team_name", None),
                        shot_type=shot_type.value if hasattr(shot_type, "value") else str(shot_type),
+                       quality=self._pbp_num(xg),
                        impact={0: "tired", 1: "normal", 2: "big"}[save_impact],
                        story=_story)
         # Possession model (shared decision): a save breaks the attack up

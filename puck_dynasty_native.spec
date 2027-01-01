@@ -461,6 +461,8 @@ a = Analysis(
         ('KNOWN_ISSUES.md', '.'),
         ('SAVE_COMPATIBILITY.md', '.'),
         ('CHANGELOG.md', '.'),
+        # The launcher's patch notes, in players' words.
+        ('packaging/whats_new.txt', 'packaging'),
         ('BETA_CHECKLIST.md', '.'),
         # Item 3: shipped fictional universe pack + format doc.
         ('universe_pack_samples', 'universe_pack_samples'),

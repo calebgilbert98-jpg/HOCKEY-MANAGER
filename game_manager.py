@@ -1166,9 +1166,9 @@ class GameManager(MultiplayerMixin, CaptaincyMixin, InboxMixin):
         self.show_composite_ratings = False
         
         # Media System Configuration
-        media_engagement = settings.get('media_engagement', 'Standard')
-        if hasattr(self, 'media_system'):
-            self.media_system.set_engagement_level(media_engagement)
+        self._media_engagement = settings.get('media_engagement', 'Standard')
+        if getattr(self, 'media_system', None) is not None:
+            self.media_system.set_engagement_level(self._media_engagement)
         
         from gm_difficulty import hold_morale_level, set_career_rules
         set_career_rules({

@@ -3145,8 +3145,8 @@ class DraftScreen(BaseScreen):
 
 
     def _dense_panel(self, title, rows, accent):
-        from .base import make_panel
-        return make_panel(title, rows, accent)
+        from .base import make_panel, user_team
+        return make_panel(title, rows, accent, team=user_team(self.game))
 
     def _preseason_widget(self, kind="board"):
         from PySide6.QtWidgets import QGridLayout

@@ -19,7 +19,7 @@ from PySide6.QtCore import Qt, QSize, QRectF, QPoint
 from PySide6.QtGui import (QBrush, QColor, QFont, QIcon, QLinearGradient,
                            QPainter, QPen, QPixmap)
 
-from .base import BaseScreen, clear_layout, tier_label
+from .base import BaseScreen, FlowLayout, clear_layout, tier_label
 from .fog_display import (archetype_label, morale_tip, morale_word,
                           pot_band, slot_label)
 from ..widgets.player_table import PlayerTable
@@ -67,6 +67,8 @@ def _fmt_money(v):
         v = int(v or 0)
     except Exception:
         return "--"
+    if v < 0:
+        return "-" + _fmt_money(-v)
     if v >= 1_000_000:
         return f"${v / 1_000_000:.2f}M"
     if v >= 1_000:
@@ -1095,7 +1097,9 @@ class RosterScreen(BaseScreen):
         layout.setSpacing(6)
 
         # toolbar: filters + search
-        toolbar = QHBoxLayout()
+        # The farm and prospect lists have more buttons than a laptop
+        # screen is wide: theirs wrap.
+        toolbar = QHBoxLayout() if key == "nhl" else FlowLayout()
         toolbar.setSpacing(12)
         filters = {"pos": "All", "age": "All", "ovr": "All", "search": ""}
         toolbar.addWidget(QLabel("Pos"))
@@ -1116,7 +1120,8 @@ class RosterScreen(BaseScreen):
         search.textChanged.connect(
             lambda t: self._set_filter(key, "search", t))
         toolbar.addWidget(search)
-        toolbar.addStretch()
+        if key == "nhl":
+            toolbar.addStretch()
         # bulk actions share the filter row (one dense toolbar,
         # the freed row height goes to the table)
         bulk_bar = toolbar

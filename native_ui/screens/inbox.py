@@ -58,7 +58,8 @@ _log = logging.getLogger(__name__)
 
 def _fmt_money(v):
     try:
-        return f"${int(v or 0):,}"
+        v = int(v or 0)
+        return f"-${-v:,}" if v < 0 else f"${v:,}"
     except Exception:
         return "--"
 

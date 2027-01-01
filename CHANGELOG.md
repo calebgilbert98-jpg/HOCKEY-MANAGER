@@ -17,6 +17,23 @@ America/Halifax time.
 - No two players share a full name when a league starts (183 pairs did), and a season award goes only to the man who won it. A namesake used to get the trophy too, and the jump in potential that can come with it.
 - A prospect whose confidence is shot is no longer rated readier for a call-up because the coach is good with shaken players, and a generated club can't be called the New York Rangers.
 - Continue is much faster on quiet days. It wrote a full safety copy first every time, about six times the work of the day itself, with the window frozen. A copy now serves three days, a new one is written whenever you have changed something about your club, and it is written behind the progress note.
+- The press covers every new career. The level chosen in setup was lost and
+  everyone started on "Disabled"; loading a career also dropped the press
+  standing. A level you switch off stays off.
+- Milestone nights (500 goals, 1,000 games) reach your inbox again, summer
+  practice no longer stops at a skill a position isn't rated on, and
+  commentary knows how good a chance was.
+- Player cards fit their column: whole parts step aside when it is narrow.
+  No main screen scrolls sideways at 1440 pixels, and two do by about 25 at
+  1366.
+- Your own player's potential reads the same on every screen, and other
+  clubs' men, free agents and draft prospects show your scouts' read in the
+  card lists too, never the exact number.
+- Small things put right: farm clubs in the lottery order, older men in
+  "RFAs to protect", one man listed three times under Room State, "50 avg
+  OVR" for every age group, money printed as "$-2,479,999", the Contracts
+  cap line, "&" shown as an underline, sorting by overall on the Lines
+  player list, and patch notes written for developers.
 - A club with no goalie left gets an emergency one at puck drop. The full game sim used to stop, and a simpler one stood in without saying so.
 - Watched games: wingers and defence pairs keep to their own side of the ice. Scoring is unchanged.
 - Rebound second chances count in expected goals, the shot map and chance grades.

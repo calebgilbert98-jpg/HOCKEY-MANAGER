@@ -203,7 +203,7 @@ class ContractNegotiationScreen(BaseScreen):
         self._picker_list.setAlignment(Qt.AlignTop)
         scroll.setWidget(inner)
         play.addWidget(scroll, 1)
-        picker.setMinimumWidth(430)
+        picker.setMinimumWidth(400)
         cols.addWidget(picker, 2)
 
         right = QWidget()
@@ -344,8 +344,8 @@ class ContractNegotiationScreen(BaseScreen):
 
 
     def _dense_panel(self, title, rows, accent):
-        from .base import make_panel
-        return make_panel(title, rows, accent)
+        from .base import make_panel, user_team
+        return make_panel(title, rows, accent, team=user_team(self.game))
 
     def _set_picker_cat(self, cat):
         self._picker_cat = cat
@@ -414,19 +414,21 @@ class ContractNegotiationScreen(BaseScreen):
             return
         for p in pool[:60]:
             from .base import draft_people_row, people_dict, user_team
-            row = draft_people_row(
-                people_dict(p, team=user_team(self.game)),
-                                   selected=self._player is p)
+            card = people_dict(p, team=user_team(self.game))
+            card["contract_short"] = ""    # the deal is spelled out beside
+            row = draft_people_row(card, selected=self._player is p)
             h = row.layout()
             c = getattr(p, "contract", None)
             yrs = int(getattr(c, "years_remaining", 0) or 0) if c else 0
             hit = float(getattr(c, "cap_hit",
                                 getattr(c, "salary", 0)) or 0) if c else 0
-            deal = (f"${hit / 1e6:.2f}M · {yrs} yr left" if hit
+            deal = (f"${hit / 1e6:.2f}M · {yrs}y" if hit
                     else "unsigned" if is_elc else "free agent")
             info = QLabel(deal)
             style_text(info, "muted", 12, 700)
             h.addWidget(info)
+            row.can_go("row", info, 9)
+            row.setToolTip(deal)
             btn = QPushButton(
                 "Negotiating" if self._player is p else "Negotiate")
             btn.setEnabled(self._player is not p)
@@ -447,14 +449,15 @@ class ContractNegotiationScreen(BaseScreen):
         clear_layout(self._context_lay)
         accent = team_accent(self.game)
         ctx = context_panels(self.game, context="journal")
-        row = QHBoxLayout(); row.setSpacing(8)
+        from PySide6.QtWidgets import QGridLayout
+        grid = QGridLayout(); grid.setSpacing(8)
         from .base import top_player_rows
         extra = [top_player_rows(self.game, 7),
                  top_player_rows(self.game, 8, pool="ahl_roster")]
         for i, (title, rows) in enumerate(ctx):
             merged = (list(rows) + list(extra[i]))[:12] \
                 if i < len(extra) else list(rows)
-            row.addWidget(self._dense_panel(title, merged, accent), 1)
+            grid.addWidget(self._dense_panel(title, merged, accent), 0, i)
         gm = _resolve_game(self.game)
         team = getattr(gm, "user_team", None)
         cap_rows = []
@@ -478,14 +481,17 @@ class ContractNegotiationScreen(BaseScreen):
         top_hits = sorted(
             roster,
             key=lambda p: float(getattr(
-                getattr(p, "contract", None), "cap_hit", 0) or 0),
+                getattr(p, "contract", None), "salary", 0) or 0),
             reverse=True)[:6]
         cap_rows += [(f"Top hit: {getattr(p, 'full_name', '?')}",
-                      f"${float(getattr(getattr(p, 'contract', None), 'cap_hit', 0) or 0) / 1e6:.2f}M")
+                      f"${float(getattr(getattr(p, 'contract', None), 'salary', 0) or 0) / 1e6:.2f}M")
                      for p in top_hits]
-        row.addWidget(self._dense_panel(
-            "Cap picture", cap_rows[:12], accent), 1)
-        self._context_lay.addLayout(row)
+        # Under the two lists: three side by side ran off the screen.
+        grid.addWidget(self._dense_panel(
+            "Cap picture", cap_rows[:12], accent), 1, 0, 1, max(1, len(ctx)))
+        for i in range(len(ctx)):
+            grid.setColumnStretch(i, 1)
+        self._context_lay.addLayout(grid)
 
     def _apply_engine_limits(self):
         """Re-derive every offer widget's range from the engine's contract

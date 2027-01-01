@@ -340,6 +340,8 @@ def _fmt_money(n):
         n = int(n or 0)
     except Exception:
         return "$0"
+    if n < 0:
+        return "-" + _fmt_money(-n)
     if n >= 1_000_000:
         return f"${n / 1_000_000:.1f}M"
     if n >= 1_000:

@@ -147,6 +147,8 @@ def _fmt_money(v):
         v = int(v or 0)
     except Exception:
         return "--"
+    if v < 0:
+        return "-" + _fmt_money(-v)
     if v >= 1_000_000:
         return f"${v / 1_000_000:.2f}M".rstrip("0").rstrip(".")
     if v >= 1_000:

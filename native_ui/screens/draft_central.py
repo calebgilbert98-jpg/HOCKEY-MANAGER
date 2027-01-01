@@ -394,8 +394,8 @@ class DraftCentralScreen(BaseScreen):
 
     # -- preseason preview (fills the screen, real data only) ----------
     def _dense_panel(self, title, rows, accent):
-        from .base import make_panel
-        return make_panel(title, rows, accent)
+        from .base import make_panel, user_team
+        return make_panel(title, rows, accent, team=user_team(self.game))
 
     def _render_preview(self):
         from PySide6.QtWidgets import QGridLayout

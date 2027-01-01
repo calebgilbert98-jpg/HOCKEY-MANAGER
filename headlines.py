@@ -1177,8 +1177,8 @@ def deliver_spec(app, spec: Dict[str, Any]) -> bool:
     """Build + deliver from a pending spec dict (kind + kwargs)."""
     game_date = getattr(app, "current_date", None) or date.today()
     kind = spec.get("kind", "")
-    msg = make_headline(kind, game_date, **{k: v for k, v in spec.items()
-                                            if k != "kind"})
+    msg = make_headline(kind, game_date, **{
+        k: v for k, v in spec.items() if k not in ("kind", "game_date")})
     if msg is None:
         return False
     if kind == "line_chemistry":

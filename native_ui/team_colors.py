@@ -52,6 +52,8 @@ def abbr(name):
         return "???"
     if name in _ABBR:
         return _ABBR[name]
+    if re.match(r"[A-Z]{2,4}(-|$)", str(name)):
+        return str(name).split("-")[0]    # a junior league: CHL, CZE-U20
     words = [w for w in re.split(r"\s+", str(name)) if w]
     return "".join(w[0] for w in words[:3]).upper() or "???"
 

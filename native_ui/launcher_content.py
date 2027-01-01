@@ -141,16 +141,43 @@ def changelog_path(root=None):
     return None
 
 
+def player_notes(text):
+    """{version: notes} from packaging/whats_new.txt: each release's
+    bullets, under its "0.26.114 (2027-01-01)" line."""
+    notes, version = {}, None
+    for line in str(text or "").splitlines():
+        head = re.match(r"(\d+\.\d+\.\d+) +\(", line)
+        if head:
+            version = head.group(1)
+            notes[version] = []
+        elif line.startswith("What's new"):
+            version = None
+        elif version and line.strip():
+            notes[version].append(line.rstrip())
+    return {v: "\n".join(lines) for v, lines in notes.items() if lines}
+
+
 def load_patch_notes(root=None):
-    """Parsed entries from the bundled changelog ([] if missing)."""
+    """Parsed entries from the bundled changelog ([] if missing). A
+    release with notes written for players shows those; the changelog's
+    own text is for developers."""
     path = changelog_path(root)
     if not path:
         return []
     try:
         with open(path, encoding="utf-8") as fh:
-            return parse_changelog(fh.read())
+            entries = parse_changelog(fh.read())
     except OSError:
         return []
+    try:
+        with open(os.path.join(os.path.dirname(path), "packaging",
+                               "whats_new.txt"), encoding="utf-8") as fh:
+            notes = player_notes(fh.read())
+    except OSError:
+        notes = {}
+    for entry in entries:
+        entry["body"] = notes.get(entry["version"], entry["body"])
+    return entries
 
 
 def latest_release(entries):

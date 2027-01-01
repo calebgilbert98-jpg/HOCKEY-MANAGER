@@ -97,6 +97,9 @@ def test_batch_number_assignment_matches_rescan():
             s.overall = ovr
             s.jersey_number_since = None
 
+        def overall_rating(s):    # what a real player has
+            return s.overall
+
     class T:
         pass
 

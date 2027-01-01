@@ -249,16 +249,13 @@ class DevelopmentScreen(BaseScreen):
 
     @staticmethod
     def _ovr(p):
-        try:
-            from game_classes import to_100_scale
-            return int(to_100_scale(getattr(p, "overall", 50)))
-        except Exception:
-            return getattr(p, "overall", "?")
+        from .base import _ovr
+        return _ovr(p)
 
     @staticmethod
     def _pos_str(p):
-        pos = getattr(p, "position", "?")
-        return getattr(pos, "value", str(pos))
+        from .base import player_pos
+        return player_pos(p)
 
     def _coaching_quality(self, team):
         """Teaching quality for positional training -- web parity:
@@ -482,7 +479,7 @@ class DevelopmentScreen(BaseScreen):
         fgrid = QGridLayout(focus_grp)
         self._focus_btns = QButtonGroup(self)
         for i, f in enumerate(self.DEV_FOCUSES):
-            rb = QRadioButton(f)
+            rb = QRadioButton(f.replace("&", "&&"))  # & = mnemonic
             if i == 0:
                 rb.setChecked(True)
             self._focus_btns.addButton(rb, i)
@@ -1746,9 +1743,8 @@ class DevelopmentScreen(BaseScreen):
             for label, lo, hi, kind, word in bands:
                 grp = [p for p in players
                        if lo <= int(getattr(p, "age", 99) or 99) <= hi]
-                avg = (sum(self._ovr(p) for p in grp
-                           if isinstance(self._ovr(p), int))
-                       / len(grp)) if grp else 0
+                avg = (sum(self._ovr(p) for p in grp) / len(grp)
+                       if grp else 0)
                 counts.append((label, len(grp), avg, kind, word))
             _max_n = max((n for _l, n, _a, _k, _w in counts),
                          default=1) or 1

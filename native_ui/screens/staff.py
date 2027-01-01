@@ -89,7 +89,8 @@ def _fmt_salary(sal):
 
 
 def _fmt_money(sal):
-    return f"${int(sal or 0):,}"
+    sal = int(sal or 0)
+    return f"-${-sal:,}" if sal < 0 else f"${sal:,}"
 
 
 def _rating_color(v):

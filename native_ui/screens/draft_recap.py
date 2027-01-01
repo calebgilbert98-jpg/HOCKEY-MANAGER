@@ -241,8 +241,8 @@ class DraftRecapScreen(BaseScreen):
 
 
     def _dense_panel(self, title, rows, accent):
-        from .base import make_panel
-        return make_panel(title, rows, accent)
+        from .base import make_panel, user_team
+        return make_panel(title, rows, accent, team=user_team(self.game))
 
     def _what_panel(self, what_rows, accent):
         """Zebra chip rows (was plain tiny text tuples)."""
