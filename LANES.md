@@ -47,6 +47,8 @@ An old test failing in lane B's files belongs to lane B.
 - **Skipped, Claude B's files:** 14, 36, 47, 57, 120, 121, 122.
 - **Waiting for Caleb or Chris:** every row marked as needing an OK, plus 2 (moves a file to the archive), 55 (licence wording), 61 (edits these rules), 67 (changes how the build installs packages) and 125 (injury "rust": removing it changes balance).
 
+**Batch 2, claimed 2027-01-01** (Caleb, overnight: work down the list and use your judgement on the rows that were waiting): the free rows from 131 to 346, plus 125 (injury rust), 693 and 1117 (multiplayer fantasy draft), and the release workflow rows 3, 32, 42, 54, 93. Shared files: `save_load_system.py` only. What was done and what was left is listed when the PR goes up.
+
 The same branch also merges Claude C's approved PRs #56 to #69, #71, #72 and #74 as the 0.26.112 candidate. Publishing it waits for Caleb or Chris.
 
 ## Requests between lanes
