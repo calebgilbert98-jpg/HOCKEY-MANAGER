@@ -295,6 +295,15 @@ An old test failing in lane B's files belongs to lane B.
       instead of the game date, and its "deadline passed" flag carries over to another save or
       career in the same session (AI trade market goes quiet); the FA scarcity cache never
       expires (reads `league.game_manager`, which League doesn't have).
+  20. `claude/c-standings-playoff-view` (`native_ui/screens/standings.py` playoff views only,
+      tests), after #68 merges or stacked on it. **Caleb's ruling, 2027-01-01 03:12 UTC ("Do it
+      then"):** the Standings Playoff Picture, Wild Card Race and "Playoff Teams" filter follow
+      the bracket's rule (division top 3 plus 2 wild cards per conference), not top-N by
+      conference.
+  21. `claude/c-practice-daily` (`enhanced_practice_system.py` scheduled runs, a daily-tick
+      hook outside `game_manager.py` if one exists, tests). **Caleb's ruling, 2027-01-01 03:12
+      UTC ("Do it then"):** scheduled practices run each day. Includes a full-season test that
+      daily practice doesn't wear teams down.
   Queued behind the `game_manager.py` rule (not started): `accept_contract_counter` sends a
   client's UFA counters as `extend_contract`, which the host always rejects
   (`game_manager.py:3258`); the lobby club switch leaves the old club `is_human_managed`
