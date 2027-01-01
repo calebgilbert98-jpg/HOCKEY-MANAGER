@@ -1,0 +1,98 @@
+# Claude B handoff (watched games, scoring, feuds, development), 2027-01-01
+
+Chris is moving this work to Claude Code. Read CLAUDE.md, LANES.md, then this.
+Your person is **Chris Lowe** ("muckdaze" in Notion, Toronto time). Caleb Gilbert owns the
+repo. Either one's yes counts. Only one Claude B at a time: the old chat stops coding once
+the new session starts.
+
+## Waiting to merge (Claude A merges, never B)
+| PR | Branch | What |
+|---|---|---|
+| #84 | `claude/b-fights` | Fights and payback by one set of rules in every engine (PD-62, PD-53). Merge first. |
+| #85 | `claude/b-watch-scoring` | Watch from about 4 goals a team to 2.92 (G10, G12). Stacked on #84. |
+
+Check that CI is green on both. If `native-ui` has moved, merge it in; never force-push. The
+module count in `tests/test_struct6_laneD_architecture.py` conflicts nearly every time: keep
+both header lines and add one to the live number.
+
+## First jobs on Chris's computer
+Nobody has checked any of this on a real screen:
+1. Watch a full game: about 29 shots a team, 14 blocks, named fighters in the feed, no "stats
+   mismatch" warning after a shootout.
+2. Replay of a quick game with a fight names both men and the winner.
+3. View composites on and off: ratings show or hide, results do not change.
+4. Several seasons in a row (`claude_b/season.py`, 400+ days): talent and coach levels should hold.
+   Caleb asked **not** to balance long-term growth yet, so report only.
+
+## Then, in the order Chris was told
+1. **PD-56, leadership and morale.** Measure first on the live version: captains, leadership groups
+   and coaches. Claude A fixed part of it in 0.26.115 (morale follows results, form is judged at a
+   player's real pace).
+2. **PD-55, teammate and national team bonds.** `evolve_relationships` and
+   `apply_international_tournament` in `reputation_system.py` are never called.
+3. **PD-51 fallouts, with PD-58 meetings and media.** `player_news_reaction` and
+   `coach_news_reaction` are never called.
+4. **PD-59**, lopsided trades between AI clubs: measure again, then fix. **PD-57** after it.
+5. **PD-54**, playoff-race pressure, and the rest of **PD-60**, every factor against every engine.
+6. Smaller: PD-45 (real club names on pool players in fictional universes), PD-50 full-season check,
+   Watch ignores the scoring slider (queue row 34), Watch has about 11 hits a team (NHL about 20),
+   Watch has no line brawls.
+
+## Chris's rulings (2026-12-31 unless dated)
+- **Composites are the core of every engine.** Never remove or bypass them. Scenarios also read feuds,
+  pressure, home ice, injuries, tired legs, back-to-backs, playoffs and morale, with a smaller effect.
+- **Trades:** fleecing a GM lowers his respect only if his fans, room or board are upset, judged again
+  after the trade's first season. Offers depend on which GM is calling (after PD-51).
+- **Feuds:** GM and player (trade requests, ugly contract talks, broken promises), coach and player
+  (benchings, scratches, bag skates). The GM can back a side or stay neutral, at a price. Sides form
+  only inside one club. Fans can be torn.
+- **Fallouts:** in stages, most cool off, about one or two public blowups a season league-wide. Hidden
+  tendencies first, lasting consequences last. Realistic, personality-driven, immersive.
+- **Payback:** injury feuds in quick games too. It targets the offender in the next meeting, touches
+  player beefs, and hurting him in payback starts a club feud. (Built in #84.)
+- **Playoff-race pressure:** small, through the ice-advantage and pressure system, tested against the
+  scoring limits.
+- **Bonds:** realistic national-team bonds. Season meetings, team talks and media talk must all move
+  relationships, using the code that exists.
+- **PD-56** covers all five leadership and morale breaks.
+- **Working style:** bugs first, but not ones a new feature will replace. Merge what is complete. Full
+  seasons only as needed. Integrate with what is live; do not override or break it. Keep Notion current.
+- Real names stay in the normal game; invented ones only in fictional universes.
+- **Videos waived for Claude B's shipped items (2027-01-01).** They sit at Proof Gate; only Chris or
+  Caleb marks Final. He said "trust", not "final", so ask before marking any.
+- **Caleb, 2027-01-01:** do not delete anything yet.
+
+## Notion
+The Puck Dynasty board, data source `44784a07-7aae-811d-8ac2-000b048a4ade`. Claude B's rows are PD-40 to PD-63.
+Edit only those; comment on other people's. Write for Chris in plain words.
+
+## Tools, in `handoff/claude_b/` (they work on Windows)
+- `measure.py REPO ENGINE GAMES SEED [CONSTANT=value]`: one engine's averages over independent games.
+- `season.py REPO SEED [DAYS]`: plays a season in quick sim, in a throwaway save folder.
+
+Never compare two versions by playing many games in one league: injuries, morale and form drift and
+the numbers lie. `measure.py` copies the clubs for every game. 40 Watch games are good to about
++/- 0.25 goals a team, 240 to about +/- 0.09.
+
+## Numbers to hold (per team)
+| | Goals | Shots | Notes |
+|---|---|---|---|
+| Target | 3.02 | about 30 | fights: one every 3 to 4 games |
+| Full sim, 250 games | 3.04 | | fresh league |
+| Quick, 200 days | 2.86 | 33 | before #84: 2.87 |
+| Watch, 240 games | 2.92 | 28.7 | before #85: 3.95 and 42.9 |
+
+## Where things are
+- `composite_events.py`: the shared battles every engine calls. `scenario_composites.py`: 32 scenarios.
+  `attribute_composites.py`: ratings and circumstance. `physicality.py`: fight and payback rules.
+  `fight_night.py`: one game's temper for quick and Watch.
+- Full sim is `simulation.GameSim`, quick is `bulk_event_model.py`, Watch is `spatial_hockey_engine.py`.
+  `quick_sim.py`'s old engine is only used by test tools.
+- Unpaid debts live on the club feud record as `paybacks`, so they are saved with the rivalries.
+- Guards: `tests/test_composites_drive_every_engine.py`, `test_fights_every_engine.py`,
+  `test_watch_scoring_level.py`, `test_development_wiring.py`.
+
+## Not proven
+- Nothing above has been seen on a screen, or played in multiplayer between two computers.
+- The final fight rate (0.66 in `fight_probability`) has not had a full season; two seasons just before
+  it ran 0.23 and 0.24 fights a game.
