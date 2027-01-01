@@ -103,6 +103,10 @@ class ShortlistManager:
         """save_key: stable per-save id (trade_market.league_shortlist_key).
         None keeps the legacy global file -- old callers keep working."""
         self.entries: List[ShortlistEntry] = []
+        #: Raw entries from the file that could not be read (bad date,
+        #: missing key). Kept and written back so one bad row never
+        #: costs the rest of the list.
+        self._unreadable: list = []
         self.save_key = save_key
         if save_key:
             import re as _re
@@ -215,24 +219,44 @@ class ShortlistManager:
         return sorted(self.entries, key=lambda x: x.date_added, reverse=True)
     
     def save_shortlist(self):
-        """Save shortlist to file"""
+        """Save shortlist to file. Written to a temp file and swapped in,
+        so a crash mid-write never leaves a half-written list; entries
+        that could not be read on load are written back untouched."""
         try:
             os.makedirs(os.path.dirname(self.save_file), exist_ok=True)
             data = [entry.to_dict() for entry in self.entries]
-            with open(self.save_file, 'w') as f:
+            data.extend(self._unreadable)
+            tmp = self.save_file + ".tmp"
+            with open(tmp, 'w') as f:
                 json.dump(data, f, indent=2)
+            os.replace(tmp, self.save_file)
         except Exception as e:
             print(f"Error saving shortlist: {e}")
-    
+
     def load_shortlist(self):
-        """Load shortlist from file"""
+        """Load shortlist from file, entry by entry: one bad entry (bad
+        date, missing key, partial file) used to raise for the whole
+        list, leave it empty, and the next save then wrote only the new
+        change over every saved player."""
         try:
-            if os.path.exists(self.save_file):
-                with open(self.save_file, 'r') as f:
-                    data = json.load(f)
-                self.entries = [ShortlistEntry.from_dict(entry) for entry in data]
+            if not os.path.exists(self.save_file):
+                return
+            with open(self.save_file, 'r') as f:
+                data = json.load(f)
         except Exception as e:
             print(f"Error loading shortlist: {e}")
+            return
+        entries, bad = [], []
+        for raw in data if isinstance(data, list) else []:
+            try:
+                entries.append(ShortlistEntry.from_dict(raw))
+            except Exception:
+                bad.append(raw)
+        self.entries = entries
+        self._unreadable = bad
+        if bad:
+            print(f"Shortlist: kept {len(bad)} unreadable entr"
+                  f"{'y' if len(bad) == 1 else 'ies'} as-is")
 
 
 def _focus_card(view, width=600):
