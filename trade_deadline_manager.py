@@ -77,6 +77,47 @@ class TradeDeadlineManager:
     CLOCK_END_MIN = 15 * 60
     CLOCK_STEP_MIN = 30
 
+    # The "deadline passed" latch belongs to one league's deadline. It
+    # used to be a plain flag on a process-wide singleton, so after one
+    # save passed its deadline, loading another save (or starting a new
+    # career) in the same session kept the AI trade market shut.
+    @property
+    def deadline_passed(self):
+        key = getattr(self, "_passed_key", None)
+        if key is None:
+            return False
+        if key != self._deadline_key():
+            self._passed_key = None
+            return False
+        return True
+
+    @deadline_passed.setter
+    def deadline_passed(self, value):
+        self._passed_key = self._deadline_key() if value else None
+
+    def _deadline_key(self):
+        try:
+            league = getattr(self.game_manager, "league", None)
+        except Exception:
+            league = None
+        try:
+            dd = self.deadline_date()
+        except Exception:
+            dd = None
+        return (id(league) if league is not None else None, dd)
+
+    def _game_today(self):
+        """The game's current date (a date), or None outside a game."""
+        try:
+            cd = getattr(self.game_manager, "current_date", None)
+        except Exception:
+            cd = None
+        if isinstance(cd, datetime):
+            return cd.date()
+        if isinstance(cd, date):
+            return cd
+        return None
+
     def __init__(self, game_manager=None):
         self.game_manager = game_manager
         self.deadline_passed = False
@@ -148,8 +189,9 @@ class TradeDeadlineManager:
             return date(self.DEADLINE_MONTH, self.DEADLINE_DAY)
 
     def is_trade_deadline_day(self, current_date=None) -> bool:
-        """Check if the current date is trade deadline day (derived)."""
-        check_date = current_date or datetime.now()
+        """Check if the current date is trade deadline day (derived).
+        With no date given, the game's date, not the computer's clock."""
+        check_date = current_date or self._game_today() or datetime.now()
         try:
             dd = self.deadline_date()
             cd = (check_date.date() if isinstance(check_date, datetime)
@@ -163,7 +205,24 @@ class TradeDeadlineManager:
         """Check if the trade deadline has passed (3 PM ET)"""
         if self.deadline_passed:
             return True
-            
+        if current_datetime is None:
+            # Game time: past the deadline day, or the deadline-day clock
+            # has run out. The computer's clock says nothing here.
+            today = self._game_today()
+            if today is not None:
+                try:
+                    dd = self.deadline_date()
+                except Exception:
+                    dd = None
+                if dd is not None and today > dd:
+                    self.deadline_passed = True
+                    return True
+                c = self._clock or {}
+                if (dd is not None and today == dd and c.get("expired")
+                        and c.get("date") == today.isoformat()):
+                    self.deadline_passed = True
+                    return True
+                return False
         check_time = current_datetime or datetime.now()
         if not self.is_trade_deadline_day(check_time):
             return False
@@ -295,7 +354,11 @@ class TradeDeadlineManager:
         if c.get('expired'):
             return {'expired': True, 'time_left': timedelta(0),
                     'formatted': "DEADLINE PASSED", 'urgency': 'expired'}
-        now = datetime.now()
+        # Count down from the game's date (start of its day), not the
+        # computer's clock.
+        _gt = self._game_today()
+        now = (datetime.combine(_gt, time(self.CLOCK_START_MIN // 60))
+               if _gt is not None else datetime.now())
 
         dd = self.deadline_date()
         today = now.date()
@@ -788,8 +851,9 @@ class TradeDeadlineManager:
         """
         now = datetime.now()
 
-        # Only generate breaking news on deadline day
-        if not self.is_trade_deadline_day(now):
+        # Only generate breaking news on deadline day (game date; `now`
+        # only throttles how often a batch is built).
+        if not self.is_trade_deadline_day():
             return []
 
         # Check if enough time has passed since last news update
@@ -1423,7 +1487,17 @@ class TradeDeadlineManager:
         }
 
 def get_deadline_manager(game_manager=None) -> TradeDeadlineManager:
-    """Get singleton instance of trade deadline manager"""
-    if not hasattr(get_deadline_manager, '_instance'):
-        get_deadline_manager._instance = TradeDeadlineManager(game_manager)
-    return get_deadline_manager._instance
+    """Get singleton instance of trade deadline manager.
+
+    A call with a different game manager (another save or career in the
+    same session) gets a fresh manager bound to it; the old one kept
+    reading the first game's league and its deadline state."""
+    inst = getattr(get_deadline_manager, '_instance', None)
+    if inst is None or (game_manager is not None
+                        and inst.game_manager is not game_manager):
+        if inst is not None and inst.game_manager is None:
+            inst.game_manager = game_manager
+        else:
+            inst = TradeDeadlineManager(game_manager)
+            get_deadline_manager._instance = inst
+    return inst
