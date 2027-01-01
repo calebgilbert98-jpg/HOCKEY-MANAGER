@@ -7134,12 +7134,13 @@ class GameSim:
                 _goalie = self._selected_goalie(defending_team)
             except Exception:
                 _goalie = None
-            # -- D fatigue: shift clock when available --------------------
+            # -- D fatigue: a pair pinned past a normal 45-second shift
+            # gives up better looks (60 is where that starts to count).
             _d_fatigue = 50.0
             try:
-                _sc = float(getattr(self, "shift_clock", 0) or 0)
-                if _sc > 0:
-                    _d_fatigue = max(0.0, min(100.0, 40.0 + _sc * 1.5))
+                from shift_engine import get_shift_state
+                _on = get_shift_state(self, defending_team).d_age(self.clock)
+                _d_fatigue = max(50.0, min(100.0, 60.0 + (_on - 45.0)))
             except Exception:
                 pass
             # -- team defensive weakness ----------------------------------

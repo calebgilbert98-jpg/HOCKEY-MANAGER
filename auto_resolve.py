@@ -181,7 +181,8 @@ def auto_fix_roster_limit(team, over_by):
     # Only consider active roster players (not already in minors/IR)
     candidates = [p for p in roster
                   if not getattr(p, 'is_injured', False)
-                  and not getattr(p, 'on_ir', False)]
+                  and str(getattr(p, 'ir_status', None)
+                          or "None") == "None"]
     safe, risky = rank_demotion_candidates(candidates)
     # Walk the safe list in rank order, skipping anyone whose removal --
     # on top of already-chosen demotions -- would break the dressed

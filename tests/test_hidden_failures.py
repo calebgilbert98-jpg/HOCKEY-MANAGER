@@ -145,3 +145,36 @@ def test_mvp_talk_can_reach_the_rumour_page(world):
         (star.stats.games_played, star.stats.goals,
          star.stats.assists) = old
     assert "MVP" in told
+
+
+def test_a_defence_pair_pinned_on_a_long_shift_tires(world, monkeypatch):
+    import mesh_system
+    from simulation import GameSim
+    clubs = [t for t in world.league.teams
+             if t.league_name == "National Hockey League"]
+    seen, real = [], mesh_system._chance_matchup_tilt
+
+    def spy(*a, **k):
+        seen.append(k.get("d_fatigue"))
+        return real(*a, **k)
+    monkeypatch.setattr(mesh_system, "_chance_matchup_tilt", spy)
+    random.seed(2)
+    with contextlib.redirect_stdout(io.StringIO()):
+        GameSim(clubs[3], clubs[4]).run()
+        GameSim(clubs[5], clubs[6]).run()
+    assert len(set(seen)) > 5 and max(seen) > 60 >= min(seen)
+
+
+def test_a_man_on_injured_reserve_is_not_sent_down(world):
+    import auto_resolve
+    men = [NS(id=i, ir_status="None", is_injured=False) for i in range(5)]
+    men[0].ir_status = "IR"
+    picked = []
+    real = auto_resolve.rank_demotion_candidates
+    auto_resolve.rank_demotion_candidates = \
+        lambda found: (picked.extend(found), ([], []))[1]
+    try:
+        auto_resolve.auto_fix_roster_limit(NS(roster=men), 1)
+    finally:
+        auto_resolve.rank_demotion_candidates = real
+    assert picked == men[1:]
