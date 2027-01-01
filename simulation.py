@@ -8546,7 +8546,7 @@ class GameSim:
                        shooter=shooter,
                        defending_team=getattr(goalie, "team_name", None),
                        shot_type=shot_type.value if hasattr(shot_type, "value") else str(shot_type),
-                       quality=self._pbp_num(xg),
+                       quality=GameSim._pbp_num(xg),
                        impact={0: "tired", 1: "normal", 2: "big"}[save_impact],
                        story=_story)
         # Possession model (shared decision): a save breaks the attack up
