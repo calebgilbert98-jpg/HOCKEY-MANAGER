@@ -23,7 +23,11 @@ Everything is defensive: any missing data source skips its section
 rather than breaking delivery.
 """
 
+import functools
+import re
 from datetime import date
+
+from game_classes import is_human_managed
 
 SEASON_STORY_WEIGHT = 45
 
@@ -162,6 +166,31 @@ def stash_last_season_lines(players):
 # ----------------------------------------------------------------------
 # Section builders (each returns a list of text lines; empty = skip)
 # ----------------------------------------------------------------------
+
+_MONTHS = {name: number for number, name in enumerate(
+    ("jan", "feb", "mar", "apr", "may", "jun",
+     "jul", "aug", "sep", "oct", "nov", "dec"), 1)}
+
+
+def _in_season(when, year) -> bool:
+    """Whether a date belongs to the season that began in ``year``: from
+    September 1 to August 31. Takes dates, ISO text and "March 2027"; text
+    with a year and nothing else counts for either half."""
+    text = str(when or "")
+    found = re.search(r"(\d{4})-(\d{2})", text)
+    if found:
+        y, month = int(found[1]), int(found[2])
+    else:
+        found = re.search(r"\b(\d{4})\b", text)
+        if not found:
+            return False
+        y = int(found[1])
+        month = next((n for name, n in _MONTHS.items()
+                      if re.search(rf"\b{name}", text.lower())), None)
+        if month is None:
+            return y in (int(year), int(year) + 1)
+    return y - (month < 9) == int(year)
+
 
 def _header_lines(team, standings, predictions, year):
     st = (standings or {}).get(team.team_name, {})
@@ -341,13 +370,21 @@ def _standout_lines(team):
     return out, tough
 
 
+def _calder(app, year):
+    """The league's Calder race: the same list for all 32 cards."""
+    from awards_race import calder_race
+    race = getattr(app, "_season_review_race", None)
+    if race is None or race[0] != year:
+        players = list(app.league.get_all_players())
+        race = app._season_review_race = (
+            year, calder_race(players, season_year=year))
+    return race[1]
+
+
 def _rookie_lines(app, team, year):
     lines = []
     try:
-        from awards_race import calder_race
-        league = app.league
-        players = league.get_all_players() if hasattr(league, "get_all_players") else []
-        race = calder_race(list(players), season_year=year)
+        race = _calder(app, year)
         mine = [r for r in race
                 if getattr(r.get("player"), "team_name", "") == team.team_name
                 or r.get("player") in (getattr(team, "roster", None) or [])][:3]
@@ -365,7 +402,7 @@ def _rookie_lines(app, team, year):
         if skaters:
             top = max(skaters, key=lambda r: r.get("goals", 0))
             if top.get("goals", 0) >= 20:
-                name = getattr(top["player"], "name", "Unknown")
+                name = getattr(top["player"], "full_name", "Unknown")
                 lines.append(f"League rookie goal leader: {name} "
                              f"({top.get('goals', 0)} goals)")
     except Exception:
@@ -381,7 +418,7 @@ def _award_lines(app, team, year):
         awards = (season or {}).get("awards") or {}
         if not awards:
             return lines
-        my_names = {getattr(p, "name", "") for p in (getattr(team, "roster", None) or [])}
+        my_names = {getattr(p, "full_name", "") for p in (getattr(team, "roster", None) or [])}
         for award, winner in awards.items():
             wname = winner if isinstance(winner, str) else getattr(winner, "name", str(winner))
             star = " <-- YOURS" if wname in my_names else ""
@@ -409,11 +446,16 @@ def _prospect_rating(summary):
         return "Prospect"
 
 
+@functools.lru_cache(maxsize=1)
+def _development():
+    from player_development_system import PlayerDevelopmentEngine
+    return PlayerDevelopmentEngine()
+
+
 def _prospect_lines(team):
     lines = []
     try:
-        from player_development_system import PlayerDevelopmentEngine
-        pds = PlayerDevelopmentEngine()
+        pds = _development()
         prospects = list(getattr(team, "prospects", None) or [])
         if not prospects:
             return ["No prospects under contract."]
@@ -457,13 +499,6 @@ def _prospect_lines(team):
 def _discipline_lines(app, team, year):
     """DoPS suspensions, repeat offenders, goalie runs, missed-call reviews."""
     lines = []
-    ystr = str(year)
-    # A season spans two calendar years (Oct year -> Apr year+1).
-    season_years = {ystr}
-    try:
-        season_years.add(str(int(year) + 1))
-    except (TypeError, ValueError):
-        pass
     roster = list(getattr(team, "roster", None) or [])
     susp_by_player = {}
     missed = []
@@ -473,8 +508,7 @@ def _discipline_lines(app, team, year):
             if not isinstance(e, dict):
                 continue
             etype = str(e.get("type", "") or "").lower()
-            edate = str(e.get("date", "") or "")
-            if season_years and not any(y in edate for y in season_years):
+            if not _in_season(e.get("date"), year):
                 continue
             if etype == "suspension":
                 susp_by_player.setdefault(
@@ -514,10 +548,8 @@ def _discipline_lines(app, team, year):
 def _mandate_lines(app, team, board_facts):
     """Preseason mandate, quarterly check-ins, final outcome, coach trust.
 
-    User's club only -- other clubs have no mandate on file.
+    Clubs run by a person only: other clubs have no mandate on file.
     """
-    if team is not getattr(app, "user_team", None):
-        return []
     mandate = getattr(team, "season_mandate", None)
     if not isinstance(mandate, dict):
         return []
@@ -591,11 +623,6 @@ def _stars_lines(app, team, year):
         lines.append(f"- {name}: {w:.2f} weighted stars"
                      + (f" ({brk})" if brk else ""))
     # Monthly awards banked on career_accolades this season.
-    season_years = {str(year)}
-    try:
-        season_years.add(str(int(year) + 1))
-    except (TypeError, ValueError):
-        pass
     for p in roster:
         for acc in (getattr(p, "career_accolades", None) or []):
             if not isinstance(acc, dict):
@@ -603,13 +630,12 @@ def _stars_lines(app, team, year):
             key = str(acc.get("award", "") or "").lower()
             if key not in ("player_of_month", "rookie_of_month"):
                 continue
-            if not any(y in str(acc.get("year", "") or "")
-                       for y in season_years):
+            if not _in_season(acc.get("year"), year):
                 continue
             label = ("NHL Player of the Month"
                      if key == "player_of_month"
                      else "NHL Rookie of the Month")
-            lines.append(f"- {label}: {getattr(p, 'name', 'Unknown')} "
+            lines.append(f"- {label}: {p.full_name} "
                          f"({acc.get('year', '')})")
     # All-Star selections from the league rosters.
     try:
@@ -617,27 +643,19 @@ def _stars_lines(app, team, year):
         rosters = getattr(league, "all_star_rosters", None) or {}
         sel = rosters.get(season_label(year)) or {}
         if sel:
-            mine = {id(p) for p in roster}
-            names = {getattr(p, "name", "") for p in roster}
+            mine = {p.id: p for p in roster}
             for _div, groups in sel.items():
                 if not isinstance(groups, dict):
                     continue
-                for slot in ("captain", "skaters", "goalies"):
-                    ps = groups.get(slot)
-                    if ps is None:
-                        continue
-                    if not isinstance(ps, list):
-                        ps = [ps]
-                    for sp in ps:
-                        try:
-                            if (id(sp) in mine
-                                    or getattr(sp, "name", "") in names):
-                                tag = " (All-Star captain)" if slot == "captain" \
-                                    else " (All-Star)"
-                                lines.append(
-                                    f"- {getattr(sp, 'name', 'Unknown')}{tag}")
-                        except Exception:
-                            continue
+                captain = groups.get("captain_id")
+                # The captain may be listed among the skaters as well.
+                for pid in dict.fromkeys(
+                        [captain, *(groups.get("skater_ids") or []),
+                         *(groups.get("goalie_ids") or [])]):
+                    if pid in mine:
+                        tag = (" (All-Star captain)" if pid == captain
+                               else " (All-Star)")
+                        lines.append(f"- {mine[pid].full_name}{tag}")
     except Exception:
         pass
     return lines
@@ -684,13 +702,6 @@ def _leadership_lines(team):
 def _transaction_lines(app, team, year):
     """Dated trade wire involving this club this season. Logs only."""
     lines = []
-    # A season spans two calendar years (Oct year -> Apr year+1), same as
-    # the discipline beat: a March deadline deal belongs to this season.
-    season_years = {str(year)}
-    try:
-        season_years.add(str(int(year) + 1))
-    except (TypeError, ValueError):
-        pass
     me = getattr(team, "team_name", "")
     try:
         gm = getattr(app, "game_manager", None)
@@ -701,8 +712,7 @@ def _transaction_lines(app, team, year):
                 if me and me not in (getattr(t, "team_a", ""),
                                      getattr(t, "team_b", "")):
                     continue
-                tdate = str(getattr(t, "date", "") or "")
-                if season_years and not any(y in tdate for y in season_years):
+                if not _in_season(getattr(t, "date", ""), year):
                     continue
                 mine.append(t)
             except Exception:
@@ -727,12 +737,8 @@ def _transaction_lines(app, team, year):
                 continue
             if me and me not in (e.get("teams_involved") or []):
                 continue
-            # Belt-and-braces: the log drains at the offseason rollover, but
-            # never show a stale deadline entry from another season.
-            ts = e.get("timestamp")
-            if ts is not None and season_years:
-                if not any(y in str(ts) for y in season_years):
-                    continue
+            # The log is emptied at the offseason rollover. Its timestamps
+            # are the computer's clock, not the league's calendar.
             teams = " vs ".join(x for x in (e.get("teams_involved") or [])
                                 if x)
             npc = _num(e.get("players_count"))
@@ -1267,7 +1273,7 @@ def _record_season_stories(app, review):
                 pred = (predictions.get(t.team_name) or {}).get("rank")
                 streak = _num(getattr(t, "longest_win_streak", 0))
                 if t.team_name == getattr(app.user_team, "team_name", None):
-                    headline = review["lines"][2] if len(review["lines"]) > 2 else ""
+                    headline = f"{t.team_name}: {_header_lines(t, standings, predictions, year)[0][0]}"
                 elif w >= 45:
                     headline = f"{t.team_name} roll to {w} wins"
                 elif w <= 30 and w > 0:
@@ -1368,8 +1374,8 @@ def _archive_review(team, review):
         pass
 
 
-def _email_review(app, review):
-    """Send the user's own card to their inbox."""
+def _email_review(app, team, review):
+    """Send a club's own card to whoever runs it."""
     from game_classes import EmailMessage
     msg = EmailMessage(
         sender="League Office",
@@ -1382,11 +1388,11 @@ def _email_review(app, review):
         priority=3,
         game_date_sent=getattr(app, "current_date", None) or date.today(),
     )
-    app.send_email_to_user(msg)
+    app.send_email_to_team(team, msg)
 
 
 def deliver_season_review(app):
-    """Build every club's card, email the user's, bank the season stories.
+    """Build every club's card, email each person's, bank the season stories.
 
     Each NHL club's report is retained on that club's own history
     (team.season_reviews), so every season from here on stays readable
@@ -1402,6 +1408,7 @@ def deliver_season_review(app):
         if not clubs and user_team is not None:
             clubs = [user_team]
         user_review = None
+        app._season_review_race = None
         for team in clubs:
             try:
                 review = build_review(app, team)
@@ -1412,6 +1419,7 @@ def deliver_season_review(app):
             _archive_review(team, review)
             if team is user_team:
                 user_review = review
+            if is_human_managed(team):
                 # Last-season snapshot for every affiliated player (pre-wipe).
                 try:
                     stash_last_season_lines(
@@ -1420,10 +1428,11 @@ def deliver_season_review(app):
                         + list(getattr(team, "prospects", None) or []))
                 except Exception:
                     pass
+                _email_review(app, team, review)
+        app._season_review_race = None
         if user_review is None:
             return False
         _record_season_stories(app, user_review)
-        _email_review(app, user_review)
         return True
     except Exception:
         return False

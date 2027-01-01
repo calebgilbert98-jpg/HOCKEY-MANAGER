@@ -3213,7 +3213,7 @@ class AITeamManager:
                     return 0
         except Exception:
             pass
-        strategy = self._strategy_for(team)
+        strategy = self.team_strategies.get(team.team_name)
         budget = None
         needs = ()
         if strategy is not None:

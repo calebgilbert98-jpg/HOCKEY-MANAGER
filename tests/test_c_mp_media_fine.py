@@ -145,7 +145,7 @@ class TestHostHandler(unittest.TestCase):
 
     def test_remote_appeal_reduced_is_recorded_on_host(self):
         g, a, m, dup = remote_setup()
-        with mock.patch("random.random", return_value=0.0):
+        with mock.patch("media_engine._appeal_won", return_value=True):
             ok, outcome = g._mp_media_fine_answer(
                 {"message_id": m.id, "choice": "appeal"}, a, None)
         self.assertTrue(ok)

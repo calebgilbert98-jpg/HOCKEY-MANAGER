@@ -85,7 +85,7 @@ class _ProgressShimModule:
     DatabaseGenerationProgress = _QtDatabaseGenerationProgress
 
 
-class CareerCancelled(Exception):
+class CareerCancelled(RuntimeError):
     """The player pressed Cancel while a career was being built."""
 
 

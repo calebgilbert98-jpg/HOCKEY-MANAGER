@@ -255,7 +255,7 @@ def _blocker_total(game, mail_blockers=None):
     return int(mail_blockers or 0) + len(_external_blockers(game))
 
 
-def _tier_totals(game):
+def _tier_totals(game, external=None):
     """Blocker/decision/FYI totals shared by pills AND summary line.
 
     One definition, or the two contradict each other on screen (hub
@@ -267,7 +267,7 @@ def _tier_totals(game):
     same number (labelled "incl. blockers"), not the raw
     decision-tier mail count.
     """
-    ext = len(_external_blockers(game))
+    ext = len(_external_blockers(game) if external is None else external)
     try:
         import workflow_inbox as _wi
         tc = _wi.tier_counts(_all_messages(game), _today(game))
@@ -341,7 +341,7 @@ def _initials(name):
     return (parts[0][:1] + parts[-1][:1]).upper()
 
 
-def _filter_counts(game):
+def _filter_counts(game, totals=None):
     """Live pill counts, deduped (one decision = one count)."""
     counts = {}
     _msgs = _all_messages(game)
@@ -382,7 +382,7 @@ def _filter_counts(game):
     # Non-mail Continue blockers (captains/coach meeting/...) are
     # pinned task rows in workflow/blocker/decision/all -- count them
     # there too, or the pills contradict the hub's ACTION NEEDED card.
-    totals = _tier_totals(game)
+    totals = totals or _tier_totals(game)
     counts["all"] += totals["external"]
     counts["workflow"] = counts["all"]
     counts["blocker"] = totals["blocker"]
@@ -663,6 +663,7 @@ class InboxScreen(BaseScreen):
     full set of per-message interactive action buttons. NO compose."""
 
     title = "Inbox"
+    PAGE = 60       # a row is a widget of its own
 
     def __init__(self, game, main_window, parent=None):
         self._filter = "workflow"
@@ -692,6 +693,8 @@ class InboxScreen(BaseScreen):
         except Exception:
             _log.debug("suppressed exception", exc_info=True)
         self._search = ""
+        self._shown = self.PAGE     # messages with a row; the rest wait
+        self._shown_of = None       # the folder and search they belong to
         self._open_id = None
         self._ctx_cache = {}
         self._name_index_fp = None
@@ -1012,12 +1015,14 @@ class InboxScreen(BaseScreen):
             self._pill_scroll.setMaximumWidth(scaled(240))
 
     def refresh(self):
+        totals = external = None    # worked out once, for every part below
         try:
+            external = _external_blockers(self.game)
             self._ensure_name_index()
             # Same totals as the pills (_tier_totals): decision count
             # includes blockers, exactly like the Decisions view, or
             # pill and summary contradict each other on screen.
-            tc = _tier_totals(self.game)
+            tc = totals = _tier_totals(self.game, external)
             self._workflow_summary.setText(
                 f"⛔ {tc['blocker']} blocker(s) stop Continue · "
                 f"⏳ {tc['decision']} decision(s)"
@@ -1026,7 +1031,7 @@ class InboxScreen(BaseScreen):
                 f" · {tc['fyi']} FYI")
         except Exception:
             _log.debug("suppressed exception", exc_info=True)
-        self._rebuild_pills()
+        self._rebuild_pills(totals)
         # Keep the Undo affordance in sync: the screen instance persists
         # across navigation, so a snapshot taken earlier in the session is
         # still undoable after navigating away and back.
@@ -1035,7 +1040,7 @@ class InboxScreen(BaseScreen):
             self._show_story()
         else:
             self._pages.setCurrentIndex(0)
-            self._reload_list()
+            self._reload_list(external)
         if self._open_id is not None:
             m = _find_message(self.game, self._open_id)
             if m is not None:
@@ -1043,9 +1048,9 @@ class InboxScreen(BaseScreen):
             else:
                 self._close_reader()
 
-    def _rebuild_pills(self):
+    def _rebuild_pills(self, totals=None):
         """Folder rail with true counts (unread/important = actual)."""
-        counts = _filter_counts(self.game)
+        counts = _filter_counts(self.game, totals)
         unread = counts.get("unread", 0)
         if getattr(self, "_unread_lbl", None) is not None:
             self._unread_lbl.setText(
@@ -1118,7 +1123,7 @@ class InboxScreen(BaseScreen):
     def _visible_messages(self):
         return [m for m, _n in self._visible_pairs()]
 
-    def _visible_blocker_tasks(self):
+    def _visible_blocker_tasks(self, external=None):
         """Non-mail Continue blockers pinned above the mail rows.
 
         Shown in the views that count them (workflow/blocker/
@@ -1127,7 +1132,8 @@ class InboxScreen(BaseScreen):
         if self._filter not in ("workflow", "blocker", "decision",
                                 "all"):
             return []
-        tasks = _external_blockers(self.game)
+        tasks = (_external_blockers(self.game) if external is None
+                 else external)
         q = (self._search or "").strip().lower()
         if q:
             tasks = [b for b in tasks if q in (
@@ -1208,10 +1214,19 @@ class InboxScreen(BaseScreen):
         v.addLayout(brow)
         return row
 
-    def _reload_list(self):
+    def _show_more(self):
+        self._shown += self.PAGE
+        at = self._list.verticalScrollBar().value()
+        self._reload_list()
+        self._list.verticalScrollBar().setValue(at)
+
+    def _reload_list(self, external=None):
         pairs = self._visible_pairs()
         msgs = [m for m, _n in pairs]
-        tasks = self._visible_blocker_tasks()
+        tasks = self._visible_blocker_tasks(external)
+        if (self._filter, self._search) != self._shown_of:
+            self._shown_of = (self._filter, self._search)
+            self._shown = self.PAGE
         if self._search.strip():
             self._count_lbl.setText(
                 f'{len(msgs) + len(tasks)} result'
@@ -1305,7 +1320,7 @@ class InboxScreen(BaseScreen):
             item.setSizeHint(row.sizeHint())
             self._list.addItem(item)
             self._list.setItemWidget(item, row)
-        for m, dup_n in pairs:
+        for m, dup_n in pairs[:self._shown]:
             item = QListWidgetItem()
             item.setData(Qt.UserRole, _msg_id(m))
             row = self._make_row(m, dup_n)
@@ -1314,6 +1329,15 @@ class InboxScreen(BaseScreen):
             item.setSizeHint(_hint)
             self._list.addItem(item)
             self._list.setItemWidget(item, row)
+        older = len(pairs) - self._shown
+        if older > 0:
+            more = QPushButton(f"Show more ({older} older)")
+            more.clicked.connect(self._show_more)
+            item = QListWidgetItem()
+            item.setFlags(item.flags() & ~Qt.ItemIsSelectable)
+            item.setSizeHint(more.sizeHint())
+            self._list.addItem(item)
+            self._list.setItemWidget(item, more)
         if len(tasks) + len(pairs) <= 4 and not self._search.strip():
             # Short pile (preseason: two blockers, then half a screen
             # of blank list): designed next-step card fills the
@@ -2203,6 +2227,13 @@ class InboxScreen(BaseScreen):
         m = self._current_message()
         if m is None:
             return
+        import workflow_inbox
+        if workflow_inbox.is_decision(m) and not modal.confirm(
+                self, "Delete message",
+                "This message is waiting for your answer. Deleting it takes "
+                "the buttons to answer with it. Archive keeps it out of the "
+                "way instead.\n\nDelete it anyway?"):
+            return
         try:
             inbox = _inbox_of(self.game)
             if inbox is not None:
@@ -2438,34 +2469,35 @@ class InboxScreen(BaseScreen):
             else "Accept Trade"
         decline_label = "Walk Away" if at == "trade_counter" else "Decline"
 
-        def _accept():
+        def _answer(accept):
+            if self._mp_send_or_warn("Trade offer", "answer_ai_offer", {
+                    "negotiation_id": str(neg_id or ""),
+                    "decision": "accept" if accept else "decline"}):
+                return
             try:
                 import trade_negotiation as tn
                 if neg_id:
-                    tn.accept_negotiation(self.game, neg_id)
-                m.action_done = True
-            except Exception:
-                _log.debug("suppressed exception", exc_info=True)
-            self._after_action()
-
-        def _decline():
-            try:
-                import trade_negotiation as tn
-                if neg_id:
-                    tn.decline_negotiation(self.game, neg_id)
-                m.action_done = True
-            except Exception:
-                _log.debug("suppressed exception", exc_info=True)
+                    (tn.accept_negotiation if accept
+                     else tn.decline_negotiation)(self.game, neg_id)
+            except Exception as e:
+                _log.exception("trade answer failed")
+                modal.warning(self, "Trade offer",
+                              f"Your answer didn't go through: {e}")
+            else:
+                # Accepted, expired or refused: either way it is settled,
+                # unless the talks are still open.
+                neg = tn.get_negotiation(self.game, neg_id) if neg_id else None
+                m.action_done = neg is None or not neg.is_open
             self._after_action()
 
         row = QHBoxLayout()
         row.setSpacing(8)
         acc = QPushButton(accept_label)
         acc.setObjectName("primary-btn")
-        acc.clicked.connect(_accept)
+        acc.clicked.connect(lambda: _answer(True))
         row.addWidget(acc)
         dec = QPushButton(decline_label)
-        dec.clicked.connect(_decline)
+        dec.clicked.connect(lambda: _answer(False))
         row.addWidget(dec)
         review = QPushButton("Review && Adjust")
         review.clicked.connect(lambda: self.navigate_to("trades"))

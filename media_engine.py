@@ -2084,6 +2084,16 @@ def _route_fine_answer_to_host(app: Any, data: Dict[str, Any],
         "choice": "accept" if choice == "accept" else "appeal"}))
 
 
+def _appeal_won(app: Any, fine: Dict[str, Any]) -> bool:
+    """One appeal in four is heard. Settled by the fine and the career, so
+    going back to an earlier save does not roll it again."""
+    gm = getattr(app, "game_manager", None) or app
+    key = "|".join(str(x) for x in (
+        "fine-appeal", getattr(gm, "rng_seed", None), fine.get("fine_name"),
+        fine.get("fine_team"), str(fine.get("fine_date", ""))[:10]))
+    return random.Random(key).random() < 0.25
+
+
 def resolve_fine_appeal(app: Any, action_data: Dict[str, Any],
                         choice: str = "appeal",
                         acting_team: Any = None) -> str:
@@ -2177,7 +2187,7 @@ def resolve_fine_appeal(app: Any, action_data: Dict[str, Any],
                        f"in full, no further comment -- the league office "
                        f"appreciates the professionalism.")
             status = "accepted"
-        elif random.random() < 0.25:
+        elif _appeal_won(app, data):
             new_amount = max(1000, amount // 2)
             outcome = (f"Appeal heard. The league reduced {name}'s fine "
                        f"from ${amount:,} to ${new_amount:,} -- a rare "

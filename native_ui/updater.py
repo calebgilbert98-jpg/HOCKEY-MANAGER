@@ -48,7 +48,7 @@ except ImportError:  # dev tree without repo root on sys.path yet
 
 REPO = "calebgilbert98-jpg/HOCKEY-MANAGER"
 API = f"https://api.github.com/repos/{REPO}/releases/latest"
-PRESERVE = {"saves", "settings.json", "logs", ".rollback", "user_data"}
+PRESERVE = {*user_paths.USER_DATA_NAMES, ".rollback"}
 MANIFEST = "update.json"
 MARKER = ".update-result.json"  # helper -> relaunched game: done/failed
 # User-data names that must never be taken from a payload or deleted
@@ -141,7 +141,9 @@ def check_for_update(current=None, opener=urllib.request.urlopen, timeout=10):
     assets = {a["name"]: a for a in rel.get("assets", [])}
     manifest = {"version": version, "notes": rel.get("body") or "",
                 "html_url": rel.get("html_url")}
-    if MANIFEST in assets:  # preferred: signed-by-hash manifest
+    if MANIFEST in assets:
+        # Made by the same workflow as the payload, so its hash guards
+        # against a damaged download, not against a forged release.
         with opener(assets[MANIFEST]["browser_download_url"],
                     timeout=timeout) as r:
             extra = json.load(r)
@@ -161,7 +163,11 @@ def check_for_update(current=None, opener=urllib.request.urlopen, timeout=10):
     manifest.setdefault("payload_name", payload["name"])
     digest = (payload.get("digest") or "").removeprefix("sha256:")
     if digest:
-        manifest.setdefault("sha256", digest)
+        # GitHub works this one out itself from the file it serves.
+        if manifest.get("sha256", digest).lower() != digest.lower():
+            raise ValueError("The update couldn't be verified, so "
+                             "nothing was changed.")
+        manifest["sha256"] = digest
     return manifest
 
 
@@ -293,9 +299,10 @@ def _swap(stage, target):
         for name in sorted(os.listdir(stage)):
             if name in PRESERVE:
                 continue
+            # Noted first: a copy that stops halfway must be cleared too.
+            copied_in.append(name)
             _copy_payload_tree(os.path.join(stage, name),
                                os.path.join(target, name))
-            copied_in.append(name)
         # Verify before committing: a payload that does not carry a
         # readable VERSION (and the exe, when the old install had
         # one) is not an install -- roll everything back.
@@ -335,7 +342,10 @@ def _swap(stage, target):
                 os.replace(old_backup, rollback)
             except OSError:
                 pass
-        shutil.rmtree(new_backup, ignore_errors=True)
+        # Something still in the backup is the only copy there is: it
+        # stays until every part of the old install is back.
+        if os.path.isdir(new_backup) and not os.listdir(new_backup):
+            os.rmdir(new_backup)
         raise
 
 
@@ -384,7 +394,8 @@ def _restore_rollback(target):
                     os.replace(src, dst)
             except OSError:
                 pass
-        shutil.rmtree(holding, ignore_errors=True)
+        if os.path.isdir(holding) and not os.listdir(holding):
+            os.rmdir(holding)
         raise
     shutil.rmtree(holding, ignore_errors=True)
     shutil.rmtree(rollback, ignore_errors=True)
@@ -459,11 +470,21 @@ def _wait_for_exit(pid, timeout=60.0):
     deadline = time.monotonic() + timeout
     if sys.platform == "win32":
         import ctypes
-        kernel32 = ctypes.windll.kernel32
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.restype = ctypes.c_void_p
+        kernel32.WaitForSingleObject.argtypes = (ctypes.c_void_p,
+                                                 ctypes.c_uint32)
+        kernel32.CloseHandle.argtypes = (ctypes.c_void_p,)
         SYNCHRONIZE = 0x00100000
-        handle = kernel32.OpenProcess(SYNCHRONIZE, False, int(pid))
-        if not handle:
-            return True  # already gone (or not ours to wait on)
+        ERROR_INVALID_PARAMETER = 87    # no process has that number
+        while not (handle := kernel32.OpenProcess(
+                SYNCHRONIZE, False, int(pid))):
+            if ctypes.get_last_error() == ERROR_INVALID_PARAMETER:
+                return True
+            # It is there but may not be waited on: keep looking.
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.2)
         try:
             while True:
                 remaining = deadline - time.monotonic()

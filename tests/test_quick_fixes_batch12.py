@@ -119,3 +119,168 @@ def test_a_second_penalty_is_served_after_the_first():
                      "team": "Away", "minutes": 2})
     state, _ = viewer._state_at(40.0)
     assert state.penalty_box[7] == pytest.approx(250.0)
+
+
+# -- the updater --
+
+def _install(tmp_path, monkeypatch):
+    from native_ui import updater
+    monkeypatch.setenv("PD_USER_DATA", str(tmp_path / "data"))
+    target, stage = tmp_path / "game", tmp_path / "stage"
+    for root, version in ((target, "1.0.0"), (stage, "1.0.1")):
+        (root / "_internal").mkdir(parents=True)
+        (root / "VERSION").write_text(version)
+        (root / "_internal" / "lib").write_text(version)
+    return updater, target, stage
+
+
+def test_an_update_that_stops_halfway_puts_everything_back(
+        tmp_path, monkeypatch):
+    updater, target, stage = _install(tmp_path, monkeypatch)
+
+    def half_a_copy(src, dst):
+        import os
+        os.makedirs(dst)
+        raise OSError("disk full")
+    monkeypatch.setattr(updater, "_copy_payload_tree", half_a_copy)
+    with pytest.raises(OSError):
+        updater._swap(str(stage), str(target))
+    assert (target / "_internal" / "lib").read_text() == "1.0.0"
+    assert sorted(p.name for p in target.iterdir()) == ["VERSION", "_internal"]
+
+
+def test_the_only_copy_is_kept_when_it_cannot_go_back(tmp_path, monkeypatch):
+    updater, target, stage = _install(tmp_path, monkeypatch)
+    (stage / "VERSION").write_text("none")      # refused at the check
+    monkeypatch.setattr(updater, "_remove",
+                        lambda path: (_ for _ in ()).throw(OSError("locked")))
+    with pytest.raises(ValueError):
+        updater._swap(str(stage), str(target))
+    kept = next(target.glob(".rollback-new-*"))
+    assert (kept / "_internal" / "lib").read_text() == "1.0.0"
+
+
+def test_two_hashes_that_disagree_stop_the_update():
+    import io
+    import json
+    from native_ui import updater
+    zipped = {"name": "x-update.zip", "browser_download_url": "https://z",
+              "digest": "sha256:" + "a" * 64}
+    listed = {"name": "update.json", "browser_download_url": "https://m"}
+    answers = {"https://m": {"sha256": "b" * 64}}
+
+    def opener(req, timeout=None):
+        url = req if isinstance(req, str) else req.full_url
+        return io.BytesIO(json.dumps(answers.get(
+            url, {"tag_name": "v9.9.9", "assets": [zipped, listed]})).encode())
+    with pytest.raises(ValueError):
+        updater.check_for_update("0.0.1", opener=opener)
+    answers["https://m"] = {"sha256": "A" * 64}
+    assert updater.check_for_update("0.0.1", opener=opener)["sha256"] == "a" * 64
+
+
+# -- the season review --
+
+@pytest.mark.parametrize("when, yes", [
+    ("2026-10-08", True), ("2027-04-12", True), ("2027-10-08", False),
+    ("2026-03-02", False), ("Nov 2026", True), ("Nov 2027", False),
+    ("2027", True), ("", False), (None, False)])
+def test_what_belongs_to_a_season(when, yes):
+    import season_review
+    assert season_review._in_season(when, 2026) is yes
+
+
+def _review_app(people):
+    from game_classes import League
+    random.seed(8)
+    clubs = []
+    for name in ("One", "Two", "Three"):
+        club = Team(name, "City", "Atlantic", "Eastern")
+        club.league_name = "National Hockey League"
+        club.is_human_managed = name in people
+        club.roster = [_player() for _ in range(3)]
+        for i, p in enumerate(club.roster):
+            p.id = f"{name}{i}"
+        clubs.append(club)
+    league = NS(teams=clubs, season_year=2026, standings={},
+                all_star_rosters={"2026-27": {"Atlantic": {
+                    "captain_id": "One0", "skater_ids": ["One0", "One1"],
+                    "goalie_ids": ["Two2"]}}},
+                get_all_players=lambda: [p for c in clubs for p in c.roster])
+    sent = []
+    return NS(league=league, user_team=clubs[0], current_date=None,
+              send_email_to_team=lambda t, m: sent.append((t.team_name, m))
+              ), sent
+
+
+def test_every_person_gets_their_own_review():
+    import season_review
+    app, sent = _review_app({"One", "Three"})
+    assert season_review.deliver_season_review(app)
+    assert [name for name, _ in sent] == ["One", "Three"]
+    first = app.league.teams[0]
+    nods = [line for line in sent[0][1].content.splitlines()
+            if "All-Star" in line]
+    assert nods == [f"- {first.roster[0].full_name} (All-Star captain)",
+                    f"- {first.roster[1].full_name} (All-Star)"]
+
+
+# -- the inbox --
+
+@pytest.fixture
+def inbox(monkeypatch):
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from game_classes import EmailInbox, EmailMessage
+    from native_ui.screens import inbox as screens
+    box = EmailInbox()
+    for i in range(screens.InboxScreen.PAGE + 5):
+        box.add_message(EmailMessage(
+            sender="S", sender_type="League", subject=f"Note {i}",
+            content="x", category="League", is_milestone=True))
+    team = Team("Here", "City", "Atlantic", "Eastern")
+    team.inbox = box
+    asked = []
+
+    def state():
+        asked.append(1)
+        return "Continue", []
+    from datetime import date
+    game = NS(user_team=team, league=NS(teams=[team]), get_continue_state=state,
+              current_date=date(2026, 11, 2), career=None)
+    game.game_manager = game
+    screen = screens.InboxScreen(game, NS())
+    return screen, box, asked, screens
+
+
+def test_a_long_inbox_is_shown_in_parts(inbox):
+    screen, box, asked, _ = inbox
+    asked.clear()
+    screen.refresh()
+    assert len(asked) == 1
+    assert screen._list.count() == screen.PAGE + 1     # and "Show more"
+    screen._show_more()
+    assert screen._list.count() == screen.PAGE + 5
+
+
+def test_a_waiting_decision_is_not_deleted_by_a_slip(inbox, monkeypatch):
+    screen, box, _, screens = inbox
+    m = box.messages[0]
+    m.action_type, m.action_data = "trade_offer", {"negotiation_id": "n"}
+    monkeypatch.setattr(screen, "_current_message", lambda: m)
+    monkeypatch.setattr(screens.modal, "confirm", lambda *a: False)
+    screen._on_delete()
+    assert m in box.messages
+    monkeypatch.setattr(screens.modal, "confirm", lambda *a: True)
+    screen._on_delete()
+    assert m not in box.messages
+
+
+def test_an_appeal_is_not_rolled_again():
+    import media_engine
+    fine = {"fine_name": "A", "fine_team": "B", "fine_date": "2026-11-01"}
+    app = NS(rng_seed=4)
+    assert len({media_engine._appeal_won(app, fine) for _ in range(20)}) == 1
+    won = sum(media_engine._appeal_won(NS(rng_seed=i), fine)
+              for i in range(2000))
+    assert 420 < won < 580
