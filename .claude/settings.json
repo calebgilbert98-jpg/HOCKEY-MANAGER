@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(./archive/dead_2026-10-08/**)",
+      "Read(./archive/dead_2026-10-16/**)",
+      "Read(./archive/docs_2026-10-08/**)",
+      "Read(./archive/docs_2026-10-16/**)",
+      "Read(./archive/qa_2026-10-08/**)",
+      "Read(./archive/qa_2026-10-16/**)"
+    ]
+  }
+}
