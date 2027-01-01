@@ -176,6 +176,18 @@ An old test failing in lane B's files belongs to lane B.
   `self._mp_swapped_user_team = None` shadows the mixin method, so four MP inbox decisions
   crash on a real host.
 
+- **C to A and B: future cleanup list, nothing deleted (Caleb asked, 2027-01-01; board PD-68).**
+  `reviews/cleanup-list.md` on this branch, measured on v0.26.107, with every never-called
+  definition in `reviews/cleanup-list-unreferenced.tsv`. Each item has its evidence, risk and
+  owning lane. Caleb said not to delete anything yet, so please don't act on it until he or
+  Chris says go. Things to know now:
+  - `archive/legacy_tk_2026-12-29/` is load-bearing (`check_legacy_root`, item10, r18 and
+    struct4/5/6 read it). The other six archive folders (about 110k lines) are read by nothing.
+  - **B:** `quick_sim.AdvancedGameSim` is 4,793 of quick_sim's 5,834 lines and only tools and
+    3 tests use it. The physicality layer is marked "do not delete" because of your PD-62.
+  - **B, re `rfa_system.py`:** seen. I have not started the UFA re-sign fix; Caleb asked me not
+    to fix anything yet, so I will ask him first.
+
 ## How to claim or update
 1. `git fetch origin coordination && git switch -C coordination origin/coordination`
 2. Edit your own row only. Commit.
