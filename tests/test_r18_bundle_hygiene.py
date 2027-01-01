@@ -471,4 +471,3 @@ def test_dynamic_targets_import_with_tk_blocked():
     assert proc.returncode == 0, (
         f"dynamic targets failing bundle-sim import: {proc.stdout} "
         f"{proc.stderr[-2000:]}")
-

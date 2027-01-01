@@ -3,6 +3,20 @@
 All notable changes to Puck Dynasty are documented here. Dates are in
 America/Halifax time.
 
+## [0.26.112] - 2027-01-01
+- Merged Claude C's #56 to #69, #71, #72 and #74: multiplayer AI moves stay off human clubs; client lines, captaincy, buyouts and practice reach the host; join and async-league fixes; ticket pricing, shortlist, season goals, standings tabs and playoff views, Dressing Room, trade deadline and free-agent pricing. #61's buyout test now fakes the current `execute_buyout`.
+- Trade block: "Add players" opens again (it raised on every non-empty roster).
+- Offseason programs are dated by the career, not the PC clock.
+- Media: "Skip All" is neutral like a single skip; it used to answer every event professionally for free reputation and morale.
+- Importing a save asks before replacing one with the same name.
+- Fantasy draft: at most 3 pick-slot swaps per draft, none with a club another person runs; the pick clock no longer rebuilds the whole pool every second.
+- Compare: names the season each player's stats come from when they differ. Draft recap: reaches are rounds 1 to 3 only. GM Relationships: no AI blurbs on clubs run by people.
+- News: best team is ranked by points percentage; a slump needs a poor points percentage too. Team Analytics trends skip exhibitions. Memorial Cup honours work in fictional universes.
+- Changing systems never raises a low familiarity. The goalie turnover curve has no jump at 74 puck handling. Missing heights count as average. Hidden elite prospects are only ever an upgrade.
+- Season rollover of league memory and the cap era runs once per season. No-trade clauses for imported real rosters now match Montréal and Utah.
+- Keyboard focus shows on chip, danger and link buttons. Box score no longer credits unattributed shots to the away team.
+- Tests: possession-gate tests read the engine's own values; a new ratchet counts every handler that hides an error; `tests/test_quick_fixes_batch1.py`. Docs and comments corrected (`reviews/quick-fix-queue.md` rows).
+
 ## [0.26.111] - 2027-01-01
 - Crash: PySide6 6.12.0 released Python's `None` once too often on every Qt call that returns nothing. On Python 3.11 (the version we ship) the game aborted without an error message after roughly ten visits to the hub. Now on PySide6 6.12.1, with a test that guards it.
 - Buyouts: a bought-out player joins free agency with no years left on his deal; he used to belong to no club and be unsignable. AI clubs respect the one-year ban on re-signing a player they bought out.

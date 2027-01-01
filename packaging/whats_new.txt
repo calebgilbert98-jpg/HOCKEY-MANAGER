@@ -1,3 +1,17 @@
+What's new in Puck Dynasty 0.26.112
+==================================
+0.26.112 (2027-01-01)
+- Adding players to your trade block works again.
+- Multiplayer: your lines, captains, buyouts and practices now reach the host, and the computer leaves clubs run by people alone.
+- The Dressing Room, Standings and playoff picture show real, correct information again.
+- Skipping all media events no longer earns free reputation and morale.
+- Importing a save asks before it replaces one with the same name.
+- Fantasy draft: up to three pick swaps per draft.
+- Compare says which season each player's stats are from.
+- The news ranks teams the same way the standings do.
+- Offseason training follows your career's date, not your computer's clock.
+- Still a playtest build, not beta.
+
 What's new in Puck Dynasty 0.26.111
 ==================================
 0.26.111 (2027-01-01)
