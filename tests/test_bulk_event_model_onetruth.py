@@ -89,7 +89,8 @@ def _agg(rows):
 
 
 def test_distribution_parity_bands():
-    a = _agg(_run(300, seed0=5000))
+    # 900 games: at 300 the goals figure alone swings by +/-0.14.
+    a = _agg(_run(900, seed0=5000))
     assert 2.80 < a["gpg"] < 3.30, a
     assert 26.5 < a["sog"] < 35.0, a
     assert 44 < a["att"] < 57, a

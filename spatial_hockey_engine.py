@@ -2070,6 +2070,10 @@ class SpatialHockeySim:
             shooter, ctx, goalie, pp, _deflected))
         _grade = "a" if xg >= 0.14 else "b" if xg >= 0.07 else "c"
         self._shot_grades[side][_grade] += 1
+        scored = on_net and self.rng_streams['shooting'].random() < xg
+        if not (scored or (goalie and goalie.on_ice)):
+            # At an empty net it goes in or it is no shot on goal (NHL).
+            on_net = False
         if not on_net:
             # Wide of the net is toward the glass/netting; a miss
             # just past the post stays in play off the boards.
@@ -2109,7 +2113,7 @@ class SpatialHockeySim:
         self.team_stats[self._team_name(side)]["shots"] += 1
         if goalie and goalie.on_ice:
             self.game_stats[goalie.pid]["shots_against"] += 1
-        if self.rng_streams['shooting'].random() < xg:
+        if scored:
             self._goal(shooter, goalie, ctx=ctx, quality=xg)
         else:
             if goalie and goalie.on_ice:
