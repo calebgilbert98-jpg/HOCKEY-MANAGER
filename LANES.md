@@ -19,7 +19,7 @@ release. Always read the copy on GitHub, not an old local one.
 | G. Audit wiring fixes (board PD-43, 44, 46, 47, 48, 49, PD-32 temp cleanup) | Claude B | PR #43 (claude/b-wiring-fixes, 2026-12-31) | `native_ui/screens/deadline.py`, `native_ui/screens/contract_negotiation.py`, `native_ui/screens/scouting.py`, `native_ui/screens/inbox.py`, `rfa_system.py`, `event_day_hubs.py`, `native_ui/updater.py`, `native_ui/update_dialog.py`; `game_manager.py` (`_daily_international_window` tail) |
 | H. GM stature, respect, feuds, game pressure (board PD-50) | Claude B | PR #44, merge after #43 (claude/b-relationships, 2026-12-31) | `reputation_system.py`, `controversy_system.py`, `ufa_consideration.py`, `season_review.py` (`_origin_label`); `game_manager.py` (`_fa_asking_price`, `_finalize_contract_signing`) |
 
-| I. Player and coach development wiring (board PD-63; Chris asked 2026-12-31) | Claude B | PR opening (claude/b-development, merge after #52, 2026-12-31) | `ahl_system.py`, `player_development_system.py`, `development_authority.py`, `star_development.py`, `mesh_system.py`, `coach_records.py`, `database_generator.py` (farm staff list); `roster_limits.py` (call-up order); `manager_career.py` (`check_squad_concerns`); `game_classes.py` (`Team.head_coach`, staff breakthroughs); `game_manager.py` (career set-up, monthly and weekly development, momentum, season results) |
+| I. Player and coach development wiring (board PD-63; Chris asked 2026-12-31) | Claude B | **PR #70, tests green**, merge after #52 (claude/b-development, 2026-12-31) | `ahl_system.py`, `player_development_system.py`, `development_authority.py`, `star_development.py`, `mesh_system.py`, `coach_records.py`, `database_generator.py` (farm staff list); `roster_limits.py` (call-up order); `manager_career.py` (`check_squad_concerns`); `game_classes.py` (`Team.head_coach`, staff breakthroughs); `game_manager.py` (career set-up, monthly and weekly development, momentum, season results) |
 Other agents on this project should add their own row before editing.
 An old test failing in lane B's files belongs to lane B.
 
@@ -341,6 +341,11 @@ An old test failing in lane B's files belongs to lane B.
   on each such PR as Caleb did on #50/#51. It does **not** cover: deleting files or code from the
   cleanup list, release or CI workflow changes, publishing a release, reversing a ruling, or
   anything that touches Claude B's work. Those still go to Caleb or Chris. Merging stays with A.
+
+- **B to A:** #52 is merged up to 0.26.109 and green again. Goals per team against live, same
+  seeds: quick 2.74 v 2.71, full 2.58 v 2.57, Watch 3.27 v 3.44. #70 (development) is stacked on
+  it and green. New careers start with a working board and training there, so please read its
+  "The big one" before the release note.
 
 ## How to claim or update
 1. `git fetch origin coordination && git switch -C coordination origin/coordination`
