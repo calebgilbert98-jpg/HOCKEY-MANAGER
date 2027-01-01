@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
     QTableWidgetItem, QHeaderView,
     QScrollArea, QWidget, QVBoxLayout, QFrame,
 )
-from PySide6.QtCore import Qt, QTimer, QRectF
+from PySide6.QtCore import Qt, QObject, QTimer, QRectF, Signal
 from PySide6.QtGui import (
     QBrush, QColor, QPen, QPainter, QPainterPath, QKeySequence, QShortcut,
 )
@@ -224,8 +224,8 @@ def _tension_breakdown(home_team, away_team, gm, is_playoff=False,
     """
     try:
         import reputation_system as _rs
-        rivalries = safe_call(lambda: getattr(gm, "rivalries", None) or [],
-                              [], context="watch/tension:rivalries") or []
+        rivalries = getattr(getattr(gm, "league", None),
+                            "rivalries", None) or []
         bd = _rs.game_tension_breakdown(
             home_team, away_team, rivalries,
             is_playoff=bool(is_playoff),
@@ -538,6 +538,8 @@ _watch = {
     # game was deliberately left UN-watched so the day sim re-processes
     # it. Surfaced loudly in the UI by WatchScreen._finish().
     "finish_alert": None,
+    # Records the result; set by the sim thread, run by the GUI thread.
+    "finish": None,
 }
 
 # When set (by schedule.py's Watch action), _next_game() returns this
@@ -641,6 +643,37 @@ def _team_obj(entry_team, gm):
     return None
 
 
+class _FinishOnGuiThread(QObject):
+    """Carries "the sim is over" from its thread to the GUI thread, which
+    is the only one that may touch the league."""
+    over = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self.over.connect(self._record, Qt.QueuedConnection)
+
+    def _record(self):
+        record_finished_game()
+
+
+_finish_relay = None
+
+
+def record_finished_game():
+    """Record the watched game that has ended, once. GUI thread only."""
+    with _watch_lock:
+        finish, _watch["finish"] = _watch["finish"], None
+        game = _watch["game"]
+    if finish is None:
+        return
+    try:
+        finish()
+    finally:
+        game.watched_game_live = False
+        with _watch_lock:
+            _watch["done"] = True
+
+
 def _ensure_live_sim(game):
     """Start the authoritative SpatialHockeySim for the next game (background).
 
@@ -656,6 +689,13 @@ def _ensure_live_sim(game):
             _watch["error"] = "No upcoming games on the schedule."
             return None
         gm = _resolve_gm(game)
+        from mp_routes import is_mp_client
+        if is_mp_client(gm):
+            # The host plays this fixture; a second one here would put a
+            # different result in front of this manager.
+            _watch["error"] = ("The host plays the league's games, so this "
+                               "one can't be watched from here.")
+            return None
         # Watch must not bypass Continue: an illegal cap/roster (or
         # any blocker) stops the watched game exactly as it stops
         # the day, and a future fixture cannot be played early --
@@ -734,6 +774,7 @@ def _ensure_live_sim(game):
                 context="watch/ensure_sim:league")
         except Exception:
             pass
+        sim.hold_stats = True
         game_date = _date_key(entry.get("date"))
 
         # Grudge-week presentation (canonical day-sim order: pre-game).
@@ -796,15 +837,18 @@ def _ensure_live_sim(game):
                     per = int(safe_call(
                         lambda: sim.period, 3,
                         context="watch/run:period") or 3)
+                    with _watch_lock:
+                        _watch["finish"] = lambda: _finish_sim(
+                            game, sim, home, away, hs, aws, per, game_date,
+                            run_result, preseason=preseason)
                     q.put({"type": "game_end", "home_score": hs,
                            "away_score": aws, "period": per})
-                    _finish_sim(game, sim, home, away, hs, aws,
-                                per, game_date, run_result,
-                                preseason=preseason)
+                    relay.over.emit()
                 except Exception as e:
-                    print(f"[watch] finish failed: {e}")
-                with _watch_lock:
-                    _watch["done"] = True
+                    _set_finish_alert(f"The watched game broke off: {e}")
+                    game.watched_game_live = False
+                    with _watch_lock:
+                        _watch["done"] = True
 
         _watch.update(
             thread=None, queue=q, sim=sim, events=[],
@@ -817,6 +861,12 @@ def _ensure_live_sim(game):
             id_meta=_build_id_meta(home, away),
             finish_alert=None,  # OBS-3: never leak a prior game's alert
         )
+        global _finish_relay
+        if _finish_relay is None:
+            _finish_relay = _FinishOnGuiThread()
+        relay = _finish_relay
+        # Holds the calendar: the day would play this fixture again.
+        game.watched_game_live = True
         thread = threading.Thread(target=_run, daemon=True,
                                   name="puck-watch-sim")
         _watch["thread"] = thread
@@ -1000,6 +1050,10 @@ def _finish_sim_impl(game, sim, home_team, away_team, hs, aws, period,
     # final. Raising here is caught by _finish_sim (fail-closed):
     # the entry stays un-watched and the day sim re-processes it.
     gm = _resolve_gm(game)
+    played_in = getattr(sim, "league", None)
+    if played_in is not None and played_in is not getattr(
+            gm, "league", None):
+        return      # another career was opened meanwhile
     today = game_date or safe_call(
         lambda: getattr(gm, "current_date", None),
         context="watch/finish_sim:resolve_date")
@@ -1026,6 +1080,10 @@ def _finish_sim_impl(game, sim, home_team, away_team, hs, aws, period,
             "watched game incomplete "
             f"(period {getattr(sim, 'period', '?')}, "
             f"{hs}-{aws}); not recording as final")
+    if getattr(sim, "hold_stats", False):
+        sim.hold_stats = False
+        if sim.record_stats:
+            sim._flush_season_stats()
     # NOTE (OBS-3): the schedule entry is NOT flagged here. It is marked
     # watched only at the very end, after the result is confirmed
     # recorded -- see _mark_schedule_watched below.
@@ -1413,6 +1471,15 @@ def _event_text(ev):
 # Screen
 # ----------------------------------------------------------------------
 
+class _RinkView(QGraphicsView):
+    """The rink, which tells the screen where it was clicked."""
+
+    clicked = Signal(object)
+
+    def mousePressEvent(self, event):
+        self.clicked.emit(event)
+
+
 class _ClickScene(QGraphicsScene):
     """QGraphicsScene that forwards mouse presses to a callback.
 
@@ -1775,7 +1842,7 @@ class WatchScreen(BaseScreen):
         self._scene = QGraphicsScene(self)
         self._scene.setSceneRect(-5, -5, RINK_L + 10, RINK_W + 10)
         draw_rink(self._scene)
-        self._view = QGraphicsView(self._scene)
+        self._view = _RinkView(self._scene)
         self._view.setRenderHint(QPainter.Antialiasing)
         # Beta9 perf: only repaint changed regions (tokens/puck),
         # not the whole rink viewport on every 16ms interp tick.
@@ -1789,7 +1856,7 @@ class WatchScreen(BaseScreen):
         vl.addWidget(self._view, 1)
         # Click-to-follow: clicking a player dot makes the camera follow
         # that skater (web parity). Click empty ice to release.
-        self._view.mousePressEvent = self._rink_click
+        self._view.clicked.connect(self._rink_click)
         # Stats overlay: floating panel over the rink (web parity).
         self._stats_overlay = QLabel("", self._view)
         style_text(self._stats_overlay, "text", 13, None, extra=f"background: rgba(11, 15, 26, 0.88); padding: 10px 14px; border-radius: 8px; border: 1px solid {TOKENS['border_strong']};")
@@ -2035,13 +2102,11 @@ class WatchScreen(BaseScreen):
 
     # -- beta16 live coaching on spatial sim --
     def _coach_side(self):
-        try:
-            my = self._my_tac_team()
-            with _watch_lock:
-                home = _watch.get("home")
-            return "home" if my is home else "away"
-        except Exception:
-            return "home"
+        """Only asked once _coach_ready has found the user's own club."""
+        with _watch_lock:
+            return "home" if self._my_tac_team() is _watch["home"] \
+                else "away"
+
     def _coach_sim(self):
         with _watch_lock:
             return _watch.get("sim")
@@ -2054,9 +2119,13 @@ class WatchScreen(BaseScreen):
             self._status.setText(
                 "Coach controls are live once the game is running.")
             return None
+        if self._my_tac_team() is None:
+            self._status.setText("Your club isn't playing in this game.")
+            return None
         return sim
 
     def _set_coach_enabled(self, on):
+        on = on and self._my_tac_team() is not None
         for b in getattr(self, "_coach_btns", []):
             b.setEnabled(bool(on))
 
@@ -2175,8 +2244,6 @@ class WatchScreen(BaseScreen):
                     self._apply_camera()
         except Exception as e:
             print(f"[watch] rink click failed: {e}")
-        # Don't call super() — we replaced the handler entirely, and the
-        # default does nothing useful for us (no selection/drag needed).
 
     def _update_stats_overlay(self):
         """Refresh the overlay from PRESENTED state only (lane I).
@@ -2389,7 +2456,7 @@ class WatchScreen(BaseScreen):
     # -- D-11 in-game tactics whiteboard (mainline pbp_visual_sim parity) --
 
     def _my_tac_team(self):
-        """The user's club in this game (falls back to home)."""
+        """The user's club in this game, or None when two others play."""
         try:
             with _watch_lock:
                 home, away = _watch["home"], _watch["away"]
@@ -2404,8 +2471,7 @@ class WatchScreen(BaseScreen):
                     return away
         except Exception:
             pass
-        with _watch_lock:
-            return _watch["home"]
+        return None
 
     def _opp_tac_team(self):
         my = self._my_tac_team()
@@ -2443,7 +2509,10 @@ class WatchScreen(BaseScreen):
             return
         my, opp = self._my_tac_team(), self._opp_tac_team()
         if my is None:
-            lbl = QLabel("No live game — start one from the Visual tab.")
+            with _watch_lock:
+                live = _watch["home"] is not None
+            lbl = QLabel("Your club isn't playing in this game." if live else
+                         "No live game — start one from the Visual tab.")
             style_text(lbl, "muted2")
             self._tac_layout.addWidget(lbl)
             return
@@ -2650,8 +2719,9 @@ class WatchScreen(BaseScreen):
                 return
             ans = modal.question(
                 self, "Take Over Tactics",
-                "Take the whiteboard from your head coach for the rest of "
-                "this game?",
+                "Take the whiteboard from your head coach? You run the "
+                "systems from here on, in later games too, until you hand "
+                "it back.",
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
             if ans != QMessageBox.Yes:
                 return
@@ -3012,6 +3082,7 @@ class WatchScreen(BaseScreen):
         self._set_coach_enabled(False)
         self._btn_start.setEnabled(True)
         self._btn_simend.setEnabled(False)
+        record_finished_game()      # before anything here reads the result
         with _watch_lock:
             a, h = _watch["away_abbr"], _watch["home_abbr"]
             alert = _watch["finish_alert"]
@@ -4484,14 +4555,10 @@ class WatchScreen(BaseScreen):
                         if player is not None else "?")
             except Exception:
                 tier = "?"
-            # Live game stats from the sim.
+            # His night so far on the clock being shown: the sim is ahead.
             rows = []
             try:
-                gs = _normalize_gs(
-                    safe_call(lambda: getattr(sim, "game_stats", None), {},
-                              context="watch/card:game_stats") or {})
-                st = gs.get(str(pid), {})
-                _line = _stat_line(st)
+                _line = self._ledger.player_line(pid)
                 if m.get("goalie"):
                     sv, sa = _line["saves"], _line["sa"]
                     rows = [("Saves", str(sv)), ("Shots faced", str(sa)),
@@ -4538,36 +4605,19 @@ class WatchScreen(BaseScreen):
         try:
             with _watch_lock:
                 sim = _watch["sim"]
-                meta = dict(_watch["id_meta"])
-                home_name, away_name = _watch["home_name"], _watch["away_name"]
+                home, away = _watch["home"], _watch["away"]
             if sim is None:
                 return
-            gs = _normalize_gs(
-                safe_call(lambda: getattr(sim, "game_stats", None), {},
-                          context="watch/stars:game_stats") or {})
-            if not gs:
-                return
-            cands = []
-            for pid, st in gs.items():
-                try:
-                    m = meta.get(str(pid), {})
-                    name = m.get("name") or "?"
-                    ti = 0 if m.get("team", 0) == 0 else 1
-                    tname = home_name if ti == 0 else away_name
-                    _line = _stat_line(st)
-                    if m.get("goalie"):
-                        sv, sa = _line["saves"], _line["sa"]
-                        svp = f"{(sv / sa * 100):.1f}%" if sa else "–"
-                        cands.append((sv, name, tname,
-                                      f"{sv} saves · {svp}"))
-                    else:
-                        g, a = _line["g"], _line["a"]
-                        cands.append((g * 2 + a, name, tname,
-                                      f"{g}G {a}A · {g + a} pts"))
-                except Exception:
-                    continue
-            cands.sort(key=lambda c: c[0], reverse=True)
-            stars = [c for c in cands if c[0] > 0][:3] or cands[:3]
+            # The league's own pick, the one the box score keeps.
+            from stars import select_three_stars
+            stars = [(s["score"], s["name"], s["team_name"], s["line"])
+                     for s in select_three_stars({
+                         "game_stats": sim.game_stats,
+                         "home_score": sim.home_score,
+                         "away_score": sim.away_score,
+                         "winner": home if sim.home_score > sim.away_score
+                         else away,
+                         "notable_events": sim.notable_events}, home, away)]
             if not stars:
                 return
             dlg = QDialog(self)

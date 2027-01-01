@@ -139,6 +139,7 @@ def test_coach_controls_exercised():
     ws._status = QLabel("")
     ws._coach_btns = [QPushButton("Pull Goalie")]
     ws._coach_side = lambda: "home"
+    ws._my_tac_team = lambda: "the user's club"
     ws._refresh_matchup_panels = lambda live=False: None
     sim = _FakeSim()
     with W._watch_lock:

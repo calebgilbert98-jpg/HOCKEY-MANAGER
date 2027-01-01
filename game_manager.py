@@ -3653,6 +3653,15 @@ NHL League Office""",
                            "cannot advance until it can be verified. "
                            "This is a bug -- please report it."),
             })
+        if getattr(self, 'watched_game_live', False):
+            blockers.append({
+                'id': 'watched_game',
+                'title': 'A watched game is still being played',
+                'detail': ('Watch it to the end or press Sim to End, '
+                           'then continue.'),
+                'action_id': 'watch',
+                'action_label': 'Open the game',
+            })
         # The one hard day-advancement blocker in the codebase: an active
         # fantasy draft must be finished before the calendar can move.
         if gm is not None and getattr(gm, 'pending_fantasy_draft', False):
@@ -7857,7 +7866,10 @@ NHL League Office""",
                     hs, aws = scores
                     score_str = f"{hs}-{aws}"
                     star = self._career_star_of_game(sim_engine, team)
-                    ctx = {"n": "a few",
+                    from ai_team_management import _losing_streak
+                    ctx = {"losing_streak": _losing_streak(
+                               team, self.league),
+                           "home": home_team is team,
                            "drama": getattr(team, "_recent_drama", None)}
                     # League-memory callback (lane4): the press asks
                     # about the history with this opponent (revenge/
@@ -14494,7 +14506,9 @@ NHL League Office""",
         if board is None or not hasattr(board, 'season_review'):
             return
         made, rounds, cup = self._user_playoff_result()
-        headline, body, delta = board.season_review(made, rounds, cup)
+        headline, body, delta = board.season_review(
+            made, rounds, cup, self.current_date.isoformat())
+        career.profile.record_season(made, rounds, cup)
         self._season_review_board = {
             "headline": headline, "body": body, "delta": delta,
             "made_playoffs": made, "playoff_rounds_won": rounds,

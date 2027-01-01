@@ -315,8 +315,8 @@ class BoardSystem:
           can't stack into a death spiral).
         - Comeback boost: positive movement counts 1.5x when confidence is
           under 25 — a win at rock bottom is a lifeline, not a footnote.
-        Big one-off events (scandal etc.) bypass the cap: they're discrete,
-        not the same stretch twice.
+        Big one-off events (scandal etc.) and the season review bypass the
+        cap: they're discrete, not the same stretch twice.
         """
         if not delta:
             return 0
@@ -326,7 +326,7 @@ class BoardSystem:
             self._month_delta = 0
         if delta > 0 and self.confidence < 25:
             delta = int(round(delta * 1.5))
-        if delta < 0 and channel != "big_event":
+        if delta < 0 and channel not in ("big_event", "season_review"):
             if self._month_delta <= -12:
                 return 0                    # already punished this month
             allowed = -12 - self._month_delta  # e.g. -5 when -7 banked
@@ -351,7 +351,10 @@ class BoardSystem:
             self.streak = self.streak + 1 if self.streak >= 0 else 1
         elif went_ot:
             self.season_otl += 1
-            self.streak = 0               # a point stops the bleeding
+            # A point stops the bleeding for the board. The news counts an
+            # overtime loss as part of a winless run instead, the way the
+            # standings' streak column prints it.
+            self.streak = 0
         else:
             self.season_losses += 1
             self.streak = self.streak - 1 if self.streak <= 0 else -1
@@ -378,7 +381,7 @@ class BoardSystem:
             # Short series: every game matters, but modestly.
             delta = 2 if won else -3
         elif self.streak == -CRISIS_LOSS_STREAK:
-            delta = self._dampen_negative(-10, "")
+            delta = self._dampen_negative(-10, today_iso)
             self.warnings_given += 1
             self.last_crisis = (
                 f"Board alarmed: {CRISIS_LOSS_STREAK}-game losing streak. "
@@ -390,7 +393,7 @@ class BoardSystem:
             self.last_crisis = (
                 "The board has seen enough. This is a disaster — "
                 "the next review decides your future.")
-            delta = self._dampen_negative(-10, "")
+            delta = self._dampen_negative(-10, today_iso)
         elif self.streak == CRISIS_WIN_STREAK:
             delta = 5
             self.last_crisis = (
@@ -484,11 +487,9 @@ class BoardSystem:
         These terms are what a signing/staff-hire gate must apply:
         confidence < 20 -> spending frozen (multiplier 0.0) and a
         monthly morale tick; < 40 -> budget approval cut to 75%;
-        < 70 -> approval required for new spending. The gate itself
-        lives in game_manager's contract validation (not this
-        module); until it reads these terms the text below is a
-        display of intent, not an applied effect -- do not claim
-        otherwise in UI copy.
+        < 70 -> approval required for new spending. game_manager applies
+        them: contract validation reads the spending terms and the monthly
+        pass the morale tick.
         """
         c = self.confidence
         if self.sacked:
@@ -633,7 +634,8 @@ class BoardSystem:
         return ""
 
     def season_review(self, made_playoffs: bool, playoff_rounds_won: int,
-                      won_cup: bool) -> Tuple[str, str, int]:
+                      won_cup: bool, today_iso: str = ""
+                      ) -> Tuple[str, str, int]:
         """End-of-season review. Returns (headline, body, confidence_delta)."""
         exp = self.expectation or "playoffs"
         met = (
@@ -649,8 +651,8 @@ class BoardSystem:
         if delta < 0:
             # Patience applies at season's end too — a year-one GM who missed
             # with a rebuild roster doesn't eat the full -20.
-            delta = self._dampen_negative(delta)
-        self._apply_delta(delta, "", channel="season_review")
+            delta = self._dampen_negative(delta, today_iso)
+        self._apply_delta(delta, today_iso, channel="season_review")
         headline = ("Board delighted: expectations met"
                     if met else "Board disappointed: expectations missed")
         body = (
@@ -1493,6 +1495,20 @@ PREMATCH_QUESTIONS = [
 
 POSTMATCH_QUESTIONS_WIN = [
     {
+        "id": "road_win",
+        "when": lambda ctx: ctx.get("home") is False,
+        "ask": "{score} away from home against {opp}. What does a road win "
+               "like that do for the group?",
+        "answers": [
+            ("It brings them together", "confident", 2, 0, 1,
+             "The flight home is a loud one."),
+            ("Two points are two points", "calm", 0, 1, 0,
+             "The board likes the level head."),
+            ("We can go into any building and win", "passionate", 1, 0, 2,
+             "The fans at home love the swagger."),
+        ],
+    },
+    {
         "id": "verdict",
         "ask": "A {score} win over {opp}. Your verdict?",
         "answers": [
@@ -1632,6 +1648,34 @@ POSTMATCH_QUESTIONS_WIN = [
 
 POSTMATCH_QUESTIONS_LOSS = [
     {
+        "id": "skid",
+        "when": lambda ctx: int(ctx.get("losing_streak") or 0) >= 3,
+        "ask": "That's {losing_streak} straight defeats now. How do you "
+               "stop it?",
+        "answers": [
+            ("Back to basics, starting tomorrow", "calm", 1, 1, 0,
+             "A plan, at least. The room likes knowing what comes next."),
+            ("It's on me. I'll find the answer", "honest", 2, 0, 1,
+             "The players notice who took the heat."),
+            ("Some people here need a hard look in the mirror", "demanding",
+             -1, 1, 1, "The room goes quiet on the bus home."),
+        ],
+    },
+    {
+        "id": "home_loss",
+        "when": lambda ctx: ctx.get("home") is True,
+        "ask": "You lost that {score} in front of your own fans. What do "
+               "you say to them?",
+        "answers": [
+            ("They deserved better tonight", "honest", 0, 0, 2,
+             "The people who stayed to the end appreciate it."),
+            ("Stick with us", "confident", 1, 0, 1,
+             "The building will be loud again next time."),
+            ("We play the same way in any rink", "calm", 0, 1, -1,
+             "Fair, but the fans wanted a little more."),
+        ],
+    },
+    {
         "id": "verdict",
         "ask": "A {score} defeat to {opp}. What went wrong?",
         "answers": [
@@ -1645,10 +1689,7 @@ POSTMATCH_QUESTIONS_LOSS = [
     },
     {
         "id": "future",
-        # DEV-B4: reworded premise-safe -- pre-existing HEAD original;
-        # the losing-streak count is not computable in the builder (Team
-        # tracks win_streak only; the caller hardcodes {n} as "a few"),
-        # so the ask no longer asserts a count.
+        # No count here: "skid" above asks about a real losing streak.
         "ask": "Where does the response start after the {score} defeat to {opp}?",
         "answers": [
             ("We'll turn it around, I promise", "confident", 1, 0, 1,
@@ -1759,11 +1800,6 @@ POSTMATCH_QUESTIONS_LOSS = [
     },
     {
         "id": "bounceback",
-        # DEV-B4: reworded premise-safe -- the real losing-streak count is
-        # not computable in the builder (Team tracks win_streak only; the
-        # only signed streak lives on the career board, which the presser
-        # builder never receives), so the ask no longer asserts a count
-        # the caller hardcodes as "a few".
         "ask": "The {score} defeat to {opp} stings. Where does the turnaround start?",
         "answers": [
             ("In our own zone -- defend first", "calm", 1, 1, 0,
@@ -2199,8 +2235,7 @@ def _drama_questions(drama: list) -> List[dict]:
 # Built from REAL team state only (read defensively -- a missing attribute
 # skips the question instead of crashing). Each situation below names the
 # game-code source it reads from. Situations with no reliable source
-# (losing streak -- Team tracks win_streak only, fan_losing_streak counts
-# losing *seasons*; playoff race -- standings live on the league object,
+# (playoff race -- standings live on the league object,
 # unreachable from (team, ctx); blockbuster trade -- no recent-trade log
 # exists on team or league) are deliberately NOT implemented.
 
@@ -2535,6 +2570,10 @@ def _situational_postmatch(team, ctx, rng) -> List[dict]:
     return out
 
 
+#: Roughly how long a post-match presser runs, counting its questions.
+POSTMATCH_QUESTION_COUNT = 3
+
+
 def build_postmatch_presser(user_team, opponent, won: bool, drew: bool,
                             score: str, star_name: str, ctx: dict) -> List[dict]:
     """Build the post-match presser.
@@ -2564,6 +2603,14 @@ def build_postmatch_presser(user_team, opponent, won: bool, drew: bool,
     # that errors still excludes its question (fail-closed, see
     # _presser_when_ok).
     bank = [q for q in bank if _presser_when_ok(q, full_ctx)]
+    # The night's own questions lead (drama, history, situations); the
+    # routine bank only fills the presser up to three.
+    _mem_q = _memory_question(full_ctx)
+    lead = (_drama_questions(full_ctx.get("drama"))
+            + ([_mem_q] if _mem_q else [])
+            + _situational_postmatch(user_team, full_ctx, random))
+    bank = random.sample(bank, min(len(bank), max(
+        1, POSTMATCH_QUESTION_COUNT - len(lead))))
     out = []
     for i, q in enumerate(bank):
         answers = []
@@ -2579,13 +2626,7 @@ def build_postmatch_presser(user_team, opponent, won: bool, drew: bool,
             "question": _fill(q["ask"], full_ctx),
             "answers": answers,
         })
-    # The night's flashpoints get asked about first, then the
-    # situational questions, then the routine bank.
-    _mem_q = _memory_question(full_ctx)
-    return (_drama_questions(full_ctx.get("drama"))
-            + ([_mem_q] if _mem_q else [])
-            + _situational_postmatch(user_team, full_ctx, random)
-            + out)
+    return lead + out
 
 
 # ---------------------------------------------------------------------------
@@ -2725,8 +2766,12 @@ def apply_team_talk(team, option: dict, context: dict) -> Tuple[str, float]:
 
     if recent >= 3:
         # The room has heard it all before -- tuned out, maybe annoyed
-        import random as _r
-        if _r.random() < 0.35:
+        # His own dice per club and day: asking again changes nothing.
+        from rng_state import event_seed
+        dice = random.Random(event_seed(
+            context.get("seed"), "team-talk", today.isoformat(),
+            getattr(team, "team_name", ""), recent))
+        if dice.random() < 0.35:
             for p in getattr(team, "roster", []) or []:
                 m = getattr(p, "morale", 70) or 70
                 p.morale = max(1, min(100, m - 5))
@@ -2777,7 +2822,7 @@ def _team_avg(players, attr) -> float:
     vals = []
     for p in players:
         got = [float(getattr(p, a, 0) or 0) for a in attrs
-               if getattr(p, a, None)]
+               if getattr(p, a, None) is not None]
         if got:
             vals.append(sum(got) / len(got))
     return sum(vals) / len(vals) if vals else 50.0
@@ -2990,6 +3035,18 @@ class ManagerProfile:
         else:
             self.career_losses += 1
             self.reputation = max(0, self.reputation - 1)
+
+    def record_season(self, made_playoffs: bool, rounds_won: int,
+                      won_cup: bool):
+        """Once a summer: a season behind the desk and how it ended."""
+        self.seasons_managed += 1
+        if made_playoffs:
+            self.playoff_appearances += 1
+            # Two a playoff win, four wins a round.
+            self.reputation = min(
+                100, self.reputation + 8 * int(rounds_won or 0))
+        if won_cup:
+            self.record_title("Stanley Cup")
 
     def record_title(self, title: str):
         self.titles_won += 1

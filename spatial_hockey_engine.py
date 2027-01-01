@@ -31,7 +31,8 @@ import composite_events as _ce
 from mesh_system import (consistency_conversion_mult, goalie_skill_composite,
                          record_performance, roll_consistency_factors,
                          shooter_skill_composite)
-import math, random
+from player_traits import shootout_goal_chance
+import logging, math, random
 from dataclasses import dataclass, field
 
 try:
@@ -53,6 +54,9 @@ try:
                                   gap_target, sense_profile)
     _POSITIONAL = True
 except Exception:  # packaging fallback: corrected shapes, no systems
+    logging.getLogger(__name__).error(
+        "positional rules did not load; watched games use plain shapes",
+        exc_info=True)
     _POSITIONAL = False
 
 _ATTR_ALIASES = {
@@ -135,6 +139,9 @@ class Agent:
     def speed(self): return math.hypot(self.vx, self.vy)
 
 class SpatialHockeySim:
+    #: Watch sets this: its sim runs on a thread of its own, and only the
+    #: GUI thread may add the night to the players' season lines.
+    hold_stats = False
     DT = 0.1
     PLAN_EVERY = 0.75        # plan refresh cadence (reaction lag, perf)
     # Conversion bundle (structural pass4 laneB, qa_struct4_laneB/PREREG;
@@ -478,23 +485,23 @@ class SpatialHockeySim:
                           and _pos(p) == "G"],
                          key=lambda p: -_attr(p,"overall","rating"))
             used = set()
-            def pick(p, pool):
-                if p is not None and id(p) not in used:
-                    used.add(id(p)); return p
-                for c in pool:
-                    if id(c) not in used:
+            def pick(p, *pools):
+                """Him, else the first man nobody has dressed yet. None when
+                the club has run out: no one plays two slots at once."""
+                for c in [p] + [q for pool in pools for q in pool]:
+                    if c is not None and id(c) not in used:
                         used.add(id(c)); return c
-                return pool[0] if pool else None
+                return None
             for ln in range(1, 5):
                 unit = []
                 for role in ("LW","C","RW"):
-                    p = pick(slot(f"F{ln}_{role}"), [q for q in fwds if _pos(q)==role] or fwds)
+                    p = pick(slot(f"F{ln}_{role}"), [q for q in fwds if _pos(q)==role], fwds, defs)
                     if p is not None: unit.append(self._mk(p, side, role, ln))
                 self.units[side][f"F{ln}"] = unit
             for ln in range(1, 4):
                 unit = []
                 for role, key in (("LD",f"D{ln}_L"),("RD",f"D{ln}_R")):
-                    p = pick(slot(key), [q for q in defs if _pos(q)==role] or defs)
+                    p = pick(slot(key), [q for q in defs if _pos(q)==role], defs, fwds)
                     if p is not None: unit.append(self._mk(p, side, role, ln))
                 self.units[side][f"D{ln}"] = unit
             # G1 is the starter, full stop. The old +3 OVR override
@@ -575,15 +582,18 @@ class SpatialHockeySim:
     def _target_skaters(self, side):
         other = "away" if side == "home" else "home"
         if self._is_reg_ot():
-            base = 4 if self._active_pens() else 3   # 3v3, penalty -> 4v3
+            # 3-on-3, and nobody skates with fewer: a penalty gives the
+            # other side a man instead (4-on-3, then 5-on-3).
+            n = min(5, 3 + max(0, len(self._active_pens(other))
+                               - len(self._active_pens(side))))
         else:
-            base = 5
-        n = base - len(self._active_pens(side))
+            n = 5 - len(self._active_pens(side))
         if self.coach[side]["goalie_pull"]:
             n += 1
         return max(3, n)
     def _manpower(self, side):
-        sig = (len(self.penalties), self.coach["home"]["goalie_pull"],
+        sig = (tuple((q["side"], q["until"]) for q in self._active_pens()),
+               self.coach["home"]["goalie_pull"],
                self.coach["away"]["goalie_pull"], self.period)
         cache = getattr(self, "_mp_cache", None)
         if cache is not None and cache[0] == sig and side in cache[1]:
@@ -2233,6 +2243,7 @@ class SpatialHockeySim:
                    quality=(round(quality, 3)
                             if quality is not None else None),
                    x=shooter.x+100.0, y=shooter.y+42.5,
+                   goalie=goalie.player if goalie else None,
                    assists=[a.player for a in assists])
         # Tied it with the goalie pulled: restore.
         if self.home_score == self.away_score and self.coach[side]["goalie_pull"]:
@@ -2255,7 +2266,8 @@ class SpatialHockeySim:
             target = self._target_skaters(side)
             men = self.on_ice(side)
             if len(men) < target:
-                cands = [a for a in self._returning if a.side == side]
+                from_box = [a for a in self._returning if a.side == side]
+                cands = list(from_box)
                 self._returning = [a for a in self._returning
                                    if a.side != side]
                 unit = (self.units[side][f"F{self._cur[side]['F']}"]
@@ -2264,14 +2276,13 @@ class SpatialHockeySim:
                 bench = sorted([a for a in self.agents if a.side == side
                                 and not a.on_ice and a.role != "G"
                                 and a not in cands],
-                               key=lambda a: -_overall(a.player) or 0)
+                               key=lambda a: -(_overall(a.player) or 0))
                 cands += bench
                 for a in cands[:target-len(men)]:
                     a.on_ice = True; a.changing = False; a.shift_t = 0.0
                     # Culprits rejoin from the penalty box, others bench gate
-                    a.x, a.y = (0.0, -38.0 if side == "home" else 38.0) \
-                        if a in cands[:len([c for c in cands if c.side == side])] \
-                        and a.line else self._bench_gate(side)
+                    a.x, a.y = ((0.0, -38.0 if side == "home" else 38.0)
+                                if a in from_box else self._bench_gate(side))
             elif len(men) > target:
                 excess = sorted(men, key=lambda a: (
                     0 if a.extra else 1, -a.line))
@@ -2323,7 +2334,14 @@ class SpatialHockeySim:
             "for" if self.carrier is not None
             and self.carrier.side == "home" else
             "against" if self.carrier is not None else "loose")
-        self.t += dt; self.clock -= dt
+        if self._stoppage_t > 0:
+            # The whistle has gone: neither the game clock nor a penalty
+            # runs until the puck is dropped.
+            for q in self.penalties:
+                q["until"] += dt
+        else:
+            self.clock -= dt
+        self.t += dt
         # Zone accounting, territorial ends (period-flip proof)
         u_home = self._dir("home") * self.puck_x
         self.zone_time["home" if u_home < -25 else
@@ -3404,7 +3422,7 @@ class SpatialHockeySim:
         for side in ("home", "away"):
             pool = [a for a in self.agents if a.side == side and a.role != "G"]
             shooters[side] = sorted(
-                pool, key=lambda a: -_attr(a.player, "shooting", "overall"))
+                pool, key=lambda a: -self._skill(a, "finish"))
         # PD-27: idempotent -- a second finalize/run must never
         # re-shoot (extra attempts, stats, or a second +1 goal).
         if getattr(self, "_so_winner", None) is not None:
@@ -3423,14 +3441,13 @@ class SpatialHockeySim:
                 goalie = self.goalies[opp]
                 p_goal = 0.5
                 if goalie:
-                    p_goal = 0.32 + (
-                        self._skill(shooter, "finish")*shooter.oop_factor
-                        - self._skill(goalie, "save")*goalie.oop_factor
-                    ) * 0.006
+                    # The attempt every engine plays (player_traits).
+                    p_goal = shootout_goal_chance(
+                        shooter.player, goalie.player)
                     p_goal *= _ce.shootout_factor(
                         self._context(), shooter.player, goalie.player,
                         self._team(side), self._team(opp))
-                scored = self.rng_streams['shootout'].random() < max(0.15, min(0.55, p_goal))
+                scored = self.rng_streams['shootout'].random() < max(0.12, min(0.60, p_goal))
                 if scored:
                     goals[side] += 1
                     self.game_stats[shooter.pid]["shootout_goals"] += 1
@@ -3673,7 +3690,8 @@ class SpatialHockeySim:
                 "refusing to record it as final")
         if _contract is not None:
             _contract.sync_canonical_stats(self, "spatial")
-        if self.record_stats: self._flush_season_stats()
+        if self.record_stats:
+            if not self.hold_stats: self._flush_season_stats()
         elif snap:
             for p, d in snap:
                 try: p.stats.__dict__.update(d)

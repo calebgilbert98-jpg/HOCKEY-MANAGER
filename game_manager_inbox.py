@@ -388,7 +388,10 @@ class InboxMixin:
             data["talk_chosen"] = opt_index
             message.action_data = data
             reaction, boost = manager_career.apply_team_talk(
-                self.user_team, opt, data.get("talk_context") or {})
+                self.user_team, opt, {
+                    **(data.get("talk_context") or {}),
+                    "today": self.current_date.isoformat(),
+                    "seed": getattr(self, "rng_seed", None)})
             data["talk_boost"] = float(boost)
             data["talk_reaction"] = reaction
             message.action_data = data

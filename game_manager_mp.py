@@ -3803,6 +3803,7 @@ class MultiplayerMixin:
             _host_today = getattr(self, "current_date", None)
             if _host_today is not None:
                 _ctx["today"] = _host_today
+            _ctx["seed"] = getattr(self, "rng_seed", None)
             try:
                 _opt["boost"] = max(_pd21.TEAM_TALK_BOOST_MIN,
                                     min(_pd21.TEAM_TALK_BOOST_MAX,

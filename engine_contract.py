@@ -539,6 +539,11 @@ def _goal_winning_pid(goal_seq, home_score, away_score, shootout=False):
     return None
 
 
+_SHORT_NAMES = {"g": "goals", "a": "assists",
+                "faceoffs_won": "faceoff_wins",
+                "faceoffs_lost": "faceoff_losses"}
+
+
 def sync_canonical_stats(sim, engine):
     """Final-whistle hook: write every canonical key into each
     game_stats line with its canonical value.  Idempotent; touches no
@@ -596,6 +601,11 @@ def sync_canonical_stats(sim, engine):
         canon = normalize_stat_line(line, engine)
         canon["game_winning_goals"] = 1 if pid == gwg_pid else 0
         line.update(canon)
+        if engine == "spatial":
+            # The box score, three stars and impact stories read the short
+            # names the day simulation writes.
+            for short, full in _SHORT_NAMES.items():
+                line[short] = canon[full]
         n += 1
     return n
 

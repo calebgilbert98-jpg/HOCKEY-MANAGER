@@ -7715,6 +7715,7 @@ class MainWindow(QMainWindow):
     _BLOCKER_SCREEN_MAP = {
         "fantasy_draft": "fantasy_draft",
         "entry_draft": "draft",
+        "watch": "watch",
         "trade": "trades",
         "salary_cap": "trades",
         "free_agency": "free_agents",

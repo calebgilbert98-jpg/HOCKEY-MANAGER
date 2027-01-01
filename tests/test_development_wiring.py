@@ -232,13 +232,14 @@ def test_same_kid_different_week_different_number(gm):
 
 def test_hot_farmhand_is_called_first(gm):
     team = gm.user_team
+    for p in team.ahl_roster:
+        p.ahl_callup_buzz, p.ahl_stats = False, PlayerStats()
+        p.morale = p.confidence = 70
+    # Ranked in an ordinary week, so being ahead has to come from the heat.
     cands = [p for p in rl.recall_candidates(team, 1, 0)
              if p.primary_position != PlayerPosition.GOALIE]
     top = rl._overall(cands[0])
     near = next(p for p in cands[1:] if top - 3 <= rl._overall(p) <= top)
-    for p in cands:
-        p.ahl_callup_buzz, p.ahl_stats = False, PlayerStats()
-        p.morale = p.confidence = 70
     near.ahl_callup_buzz, near.morale = True, 100
     hot = rl.recall_candidates(team, 1, 0).index(near)
     near.ahl_callup_buzz, near.morale = False, 20

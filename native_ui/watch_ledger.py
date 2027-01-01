@@ -133,6 +133,29 @@ class WatchLedger:
             self.counts[et] += 1
         return et
 
+    def player_line(self, pid):
+        """One player's line from the events shown so far."""
+        def is_him(ev, *keys):
+            return any(str(getattr(ev.get(k), "id", "")) == str(pid)
+                       for k in keys)
+        line = stat_line({})
+        for ev in self.events:
+            et = ev.get("type")
+            if et in ("save", "goal"):
+                line["sog"] += is_him(ev, "shooter")
+                if is_him(ev, "goalie") and not ev.get("empty_net"):
+                    line["sa"] += 1
+                    line["saves" if et == "save" else "ga"] += 1
+            if et == "goal":
+                line["g"] += is_him(ev, "scorer")
+                line["a"] += any(str(getattr(a, "id", "")) == str(pid)
+                                 for a in ev.get("assists") or ())
+            elif et == "hit":
+                line["hits"] += is_him(ev, "player")
+            elif et == "blocked_shot":
+                line["blk"] += is_him(ev, "blocker")
+        return line
+
     def goals(self):
         return [e for e in self.events if e.get("type") == "goal"]
 

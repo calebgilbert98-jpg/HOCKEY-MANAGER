@@ -342,14 +342,8 @@ SHOOTOUT_BASE = 0.32      # when finishing and goalie-save are equal
 SHOOTOUT_GAP = 0.006     # per composite point between them
 
 
-def resolve_shootout_attempt(shooter, goalie, edge: float = 0.0) -> bool:
-    """True if the shooter scores. Pure probability -- no logging.
-
-    edge: small probability nudge in [-1, 1] applied to the outcome
-    (positive favors the shooter). Default 0.0 = today's behavior exactly:
-    no extra RNG is drawn and the comparison is untouched.
-    """
-    import random as _rng
+def shootout_goal_chance(shooter, goalie) -> float:
+    """Chance this shooter beats this goalie, before the caller's limits."""
     from attribute_composites import raw_composite
     _bonus = get_sim_bonus
     # The same finishing and goalie-save composites as every other shot.
@@ -362,6 +356,18 @@ def resolve_shootout_attempt(shooter, goalie, edge: float = 0.0) -> bool:
     p_goal *= _bonus(shooter, "deke_success_mult")
     p_goal /= _bonus(goalie, "save_chance_mult")
     p_goal /= _bonus(goalie, "shootout_mult")
+    return p_goal
+
+
+def resolve_shootout_attempt(shooter, goalie, edge: float = 0.0) -> bool:
+    """True if the shooter scores. Pure probability -- no logging.
+
+    edge: small probability nudge in [-1, 1] applied to the outcome
+    (positive favors the shooter). Default 0.0 = today's behavior exactly:
+    no extra RNG is drawn and the comparison is untouched.
+    """
+    import random as _rng
+    p_goal = shootout_goal_chance(shooter, goalie)
     _base = _rng.random() < max(0.12, min(0.60, p_goal))
     if edge:
         # Probabilistic nudge: with probability |edge| the edge decides the
