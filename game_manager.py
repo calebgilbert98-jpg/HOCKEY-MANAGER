@@ -6746,6 +6746,7 @@ NHL League Office""",
                             and not getattr(self, "_bulk_simming", False)
                             and not getattr(self, "_headless_sim", False)),
                         preseason=is_preseason)
+                    self._pick_goalies(sim_engine)
                     if talk_boost != 1.0 and self.user_team is not None:
                         sim_engine.set_team_talk_boost(self.user_team.team_name, talk_boost)
                     # Perf (2026-10-07): suppress position snapshots for
@@ -15090,6 +15091,7 @@ NHL League Office""",
         # _emit_skate runs ~2800x/game doing 77k round() calls for the
         # _sniff listener below, which ignores skate data entirely.
         sim._suppress_skate = True
+        self._pick_goalies(sim)
         # Deployment directive: feed today's trade-deadline stances to the
         # ice-time ecosystem so coaches read team direction (buyer/seller).
         # Additive; the stance model lives in trade_storylines.
@@ -15871,6 +15873,12 @@ NHL League Office""",
             _log.debug("suppressed exception", exc_info=True)
 
 
+    def _pick_goalies(self, sim):
+        """Each coach names tonight's starter. Without this every starter
+        played all 82: only the old fast sim ever rested one."""
+        for team in (sim.home_team, sim.away_team):
+            sim.starters[team.team_name] = self._select_starting_goalie(team)
+
     def _select_starting_goalie(self, team):
         """Pick tonight's starting goalie: G1 designation first.
 
@@ -15953,6 +15961,9 @@ NHL League Office""",
         except Exception:
             _log.debug("goalie condition probe failed; using base "
                        "backup probability", exc_info=True)
+        # A close second plays more; a weak one only spells the starter.
+        _gap = starter.overall_rating() - backup.overall_rating()
+        p_backup *= max(0.55, min(1.25, 1.25 - _gap / 40.0))
         p_backup = max(0.02, min(0.85, p_backup))
         if track['last'] == starter.id and random.random() < p_backup:
             pick = backup

@@ -4,6 +4,7 @@ All notable changes to Puck Dynasty are documented here. Dates are in
 America/Halifax time.
 
 ## [Unreleased]
+- Goalies get nights off. Coaches rest a starter more the longer his run, and lean on a good backup more than a weak one: about 64 starts of 82. Starters used to play nearly every game. If you set your own lines, your first goalie still starts every night.
 - Themes now differ in layout as well as colour. Each picks where the menu goes (left, right or along the top), what leads on Home, and how boxes, headings and tables are drawn. Broadcast opens on scores from around the league, Game Programme on the headlines, Film Room on team numbers. Rink Night is unchanged, and each choice can be mixed into a theme of your own.
 - A Home you have arranged yourself stays as you made it in every theme. Themes has a button to take the theme's own layout instead.
 - High Contrast: the Continue button's words are black on yellow; they were white.
