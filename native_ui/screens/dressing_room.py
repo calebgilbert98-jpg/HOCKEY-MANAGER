@@ -34,6 +34,28 @@ def _resolve_gm(game):
     return safe_call(lambda: getattr(game, "game_manager", None), context="dressing_room/_resolve_gm") or game
 
 
+def _clique_text(g):
+    """One Social Groups line from a dressing_room.form_cliques dict."""
+    name = str(g.get("name", "Group"))
+    members = [str(m) for m in (g.get("members") or [])]
+    more = f" +{len(members) - 5}" if len(members) > 5 else ""
+    leader = g.get("leader")
+    lead = f" (led by {leader})" if leader else ""
+    return f"{name}{lead}: {', '.join(members[:5])}{more}"
+
+
+def _talk_outcome_text(out, tone):
+    """What the room made of a talk, from give_talk's outcome dict."""
+    if not isinstance(out, dict):
+        return f"Talk given in a {tone} tone."
+    who = str(out.get("speaker_name") or "The coach")
+    outcome = str(out.get("outcome", "") or "")
+    note = str(out.get("note", "") or "")
+    if not outcome:
+        return f"Talk given in a {tone} tone."
+    return f"{who[:1].upper()}{who[1:]} gave a {tone} talk: {outcome}. {note}".strip()
+
+
 def _user_team(game):
     gm = _resolve_gm(game)
     return (safe_call(lambda: gm.user_team, context="dressing_room/_user_team")
@@ -114,25 +136,36 @@ class DressingRoomScreen(BaseScreen):
 
     def _give_talk(self):
         tone = self._tone_combo.currentText()
+        team = _user_team(self.game)
+        if team is None:
+            return
+        # A pregame coach talk, the same call the Morale screen makes.
+        # The old call passed (game, team, tone) to give_talk(team, tone,
+        # context), raised, and showed a made-up success instead.
+        ctx = {"situation": "pregame", "score_state": "tied",
+               "rival": False, "streak": 0}
         try:
-            game = _resolve_gm(self.game)
-            # Real game method (dressing_room.give_talk path)
-            result = None
-            try:
-                _dr = importlib.import_module("dressing_room")
-                if hasattr(_dr, "give_talk"):
-                    team = _user_team(self.game)
-                    result = _dr.give_talk(game, team, tone)
-            except Exception:
-                pass
-            if result:
-                self._talk_result.setText(str(result))
-            else:
+            if self._mp_route("team_talk", dict(ctx, tone=tone,
+                                                speaker="coach"), team):
                 self._talk_result.setText(
-                    f"Talk given in a {tone} tone. The room is listening.")
-            self.refresh()
+                    f"Talk sent to the host ({tone}). The room hears it "
+                    "when the host applies it.")
+                return
         except Exception as e:
-            modal.warning(self, "Team Talk", f"Failed: {e}")
+            modal.warning(self, "Team Talk", f"Couldn't reach the host: {e}")
+            return
+        try:
+            _dr = importlib.import_module("dressing_room")
+            try:
+                day_key = self.game.current_date.isoformat()
+            except Exception:
+                day_key = None
+            out = _dr.give_talk(team, tone, ctx, "coach", day_key=day_key)
+        except Exception as e:
+            self._talk_result.setText(f"Could not deliver the talk: {e}")
+            return
+        self._talk_result.setText(_talk_outcome_text(out, tone))
+        self.refresh()
 
     def refresh(self):
         team = _user_team(self.game)
@@ -184,40 +217,30 @@ class DressingRoomScreen(BaseScreen):
         self._groups_list.clear()
         try:
             _dr = importlib.import_module("dressing_room")
-            groups = []
-            if hasattr(_dr, "get_social_groups"):
-                groups = _dr.get_social_groups(team) or []
-            elif hasattr(_dr, "compute_groups"):
-                groups = _dr.compute_groups(team) or []
+            groups = list(_dr.form_cliques(team) or [])
             for g in groups:
                 if isinstance(g, dict):
-                    name = g.get("name", "Group")
-                    members = g.get("members", [])
-                    mnames = ", ".join(
-                        getattr(m, "full_name", "?") for m in members[:5])
-                    self._groups_list.addItem(f"{name}: {mnames}")
+                    self._groups_list.addItem(_clique_text(g))
                 else:
                     self._groups_list.addItem(str(g))
-            if not groups:
-                # Fallback: group by simple affinity (same draft class / age band)
+            _float = list(_dr.floaters(team) or []) if groups else []
+            if _float:
                 self._groups_list.addItem(
-                    "No group data — affinity clustering not yet computed.")
+                    "On their own: " + ", ".join(
+                        str(f.get("name", "?")) for f in _float[:8]))
+            if not groups:
+                self._groups_list.addItem(
+                    "No groups yet: the room hasn't formed any cliques.")
         except Exception:
             self._groups_list.addItem("Group data unavailable.")
 
         # Room feed
         self._feed_list.clear()
-        feed = safe_call(lambda: list(
-            getattr(team, "room_feed", None)
-            or getattr(team, "dressing_room_feed", None) or []), [], context="dressing_room/refresh")
-        # Also try the module
-        if not feed:
-            try:
-                _dr = importlib.import_module("dressing_room")
-                if hasattr(_dr, "get_feed"):
-                    feed = _dr.get_feed(team) or []
-            except Exception:
-                pass
+        # The room's story lines live in team.dressing_room["mood_log"]
+        # (newest last); show newest first.
+        feed = safe_call(lambda: list(reversed(
+            (getattr(team, "dressing_room", None) or {}).get("mood_log")
+            or [])), [], context="dressing_room/refresh")
         for item in feed[:50]:
             self._feed_list.addItem(str(item))
         if not feed:
