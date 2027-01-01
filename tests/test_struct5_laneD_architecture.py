@@ -36,6 +36,7 @@ bundle with its last import, a broken call in watch.py; allowlist
 synced, closure == allowlist still exact.
 Then 360 with trade_reaction (PD-52), allowlist synced.
 Then 361 with save_references (split from save_load_system, v0.26.110).
+Then 362 with native_ui.dialogs.expansion_protection (Caleb's ruling, 2027-01-01).
 
 Modal truth (beta24 footage: Continue modal stuck at 0% -- the
 single-day worker reports no fraction): SimProgressDialog starts
@@ -180,14 +181,14 @@ def _imported_names(path):
 
 
 class TestBundleClosure(unittest.TestCase):
-    def test_closure_equals_allowlist_361(self):
+    def test_closure_equals_allowlist_362(self):
         _mods, closure, _imp = _census()
         allow = set(_spec_allowlist())
         self.assertEqual(
             closure, allow,
             f"missing={sorted(closure - allow)[:10]} "
             f"extra={sorted(allow - closure)[:10]}")
-        self.assertEqual(len(closure), 361)  # see header census
+        self.assertEqual(len(closure), 362)  # see header census
 
     def test_quarantined_stay_out_and_excluded(self):
         _mods, closure, importers = _census()

@@ -227,6 +227,7 @@ _ENGINE_ALLOWLIST = [
     "native_ui.dialogs",
     "native_ui.dialogs.boxscore",
     "native_ui.dialogs.daily_results",
+    "native_ui.dialogs.expansion_protection",
     "native_ui.dialogs.modal",
     "native_ui.dialogs.recall_picker",
     "native_ui.dialogs.shortcuts",
@@ -534,6 +535,7 @@ a = Analysis(
         'native_ui.dialogs.sim_progress', 'native_ui.dialogs.daily_results',
         'native_ui.dialogs.boxscore', 'native_ui.dialogs.recall_picker',
         'native_ui.dialogs.shortcuts',
+        'native_ui.dialogs.expansion_protection',
     ] + _screen_mods \
       + _first_party,
     hookspath=[],

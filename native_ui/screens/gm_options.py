@@ -439,11 +439,16 @@ class GMOptionsScreen(BaseScreen):
             self, "Expansion Team", "Team name (e.g. Nordiques):")
         if not ok or not name.strip():
             return
+        # Caleb's ruling (2027-01-01): the human GM picks his own
+        # protected list instead of the game choosing for him.
+        overrides = self._expansion_protection(league)
+        if overrides is False:
+            return
         try:
             import expansion_live as ex
             result = ex.run_expansion(
                 league, [{"city": city.strip(), "name": name.strip()}],
-                mode="auto")
+                mode="auto", overrides=overrides or None)
         except Exception as e:
             modal.warning(self, "Expansion Team", str(e))
             return
@@ -453,6 +458,31 @@ class GMOptionsScreen(BaseScreen):
             "%s %s %s." % (city.strip(), name.strip(),
                            "queued for next season rollover"
                            if queued else "joined the league"))
+
+    def _expansion_protection(self, league):
+        """{team_name: [ids]} from the protection screen for this
+        machine's club; None to let the game protect (no human club here,
+        or running unattended); False if the GM cancelled. Clubs other
+        people run in multiplayer are still protected automatically."""
+        app = self._app()
+        gm = getattr(app, "game_manager", None)
+        team = (getattr(app, "user_team", None)
+                or getattr(gm, "user_team", None))
+        if team is None:
+            return None
+        try:
+            import revolutionary_systems as rs
+            scheme = rs.commissioner_settings(league).protection_scheme
+        except Exception:
+            scheme = "7-3-1"
+        if modal.automation_bypass():
+            return None
+        from native_ui.dialogs.expansion_protection import (
+            ExpansionProtectionDialog)
+        dlg = ExpansionProtectionDialog(team, scheme, parent=self)
+        if modal.exec_dialog(dlg) != dlg.Accepted:
+            return False
+        return {team.team_name: dlg.protected_ids()}
 
     def league_office_relocation(self):
         league = self._league_or_warn()
