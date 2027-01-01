@@ -311,6 +311,9 @@ class MultiplayerScreen(BaseScreen):
         self._rulings_note.setWordWrap(True)
         style_text(self._rulings_note, TOKENS['muted2'], 11)
         rul_lay.addWidget(self._rulings_note)
+        # Host only: a ruling turns off the cap day gate, so a client
+        # or a single-player career must never see or press these.
+        self._rulings_box.setVisible(False)
         llay.addWidget(self._rulings_box)
         self._start_btn = QPushButton("Start Game")
         self._start_btn.setObjectName("primary-btn")
@@ -643,6 +646,7 @@ class MultiplayerScreen(BaseScreen):
             pass
         self._host = host
         self._role = "host"
+        self._sync_rulings_box()
         game.mp_host = host
         game.mp_client = None
         code = ""
@@ -690,6 +694,7 @@ class MultiplayerScreen(BaseScreen):
         self._install_notify_hook()
         self._client = client
         self._role = "client"
+        self._sync_rulings_box()
         # Spectator flow: subscribe on join (claiming a team later
         # keeps the feed; teamless peers are pure spectators and
         # never enter the ready gate). Old hosts refuse cleanly.
@@ -870,6 +875,7 @@ class MultiplayerScreen(BaseScreen):
             except Exception:
                 pass
         self._role = None
+        self._sync_rulings_box()
         self._welcome = None
         self._start_btn.setVisible(False)
         self._claim_box.setVisible(False)
@@ -1161,6 +1167,7 @@ class MultiplayerScreen(BaseScreen):
         self._install_notify_hook()
         self._host = host
         self._role = "host"
+        self._sync_rulings_box()
         game.mp_host = host
         self._status.setText(
             f"Hosting (promoted) on port {cfg['port']} as {cfg['name']}")
@@ -1181,9 +1188,16 @@ class MultiplayerScreen(BaseScreen):
             game, "current_date", None)
         return league, today
 
+    def _sync_rulings_box(self):
+        """Show the compliance-ruling tools only on the host."""
+        box = getattr(self, "_rulings_box", None)
+        if box is not None:
+            box.setVisible(self._role == "host")
+
     def _render_rulings(self):
         if not hasattr(self, "_rulings_list"):
             return
+        self._sync_rulings_box()
         league, today = self._rulings_context()
         self._rulings_list.clear()
         self._ruling_rows = []
@@ -1211,6 +1225,9 @@ class MultiplayerScreen(BaseScreen):
             self._rulings_list.addItem(item)
 
     def _on_ruling(self, decision):
+        if self._role != "host":
+            self._log_msg("Only the host can make compliance rulings.")
+            return
         item = self._rulings_list.currentItem()
         if item is None or not item.data(Qt.UserRole):
             self._log_msg("Select a compliance violation first.")
