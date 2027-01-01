@@ -65,8 +65,10 @@ Open, approved, waiting on A to merge:
 | #66 | PD-83 | AI injured lineup fill spares every human club |
 | #67 | PD-84 | Async league caretakers, host consent, retry dedupe |
 
-Open drafts, CI running, not yet approved: #68 PD-85 (Standings tabs show data), #69 PD-86
-(Dressing Room talk, groups, feed).
+Also open: #68 PD-85 (Standings tabs), #69 PD-86 (Dressing Room), #71 PD-87 (client practice),
+#72 (deadline follows game date; FA cache), #74 (playoff views follow the bracket, Caleb's
+ruling), #76 (scheduled practices run daily, Caleb's ruling; stacked on #71), #75 (CLAUDE.md and
+archive read-deny, approved by Caleb). Check each PR's comments for its approval.
 
 Every PR has its own tests in `tests/test_c_*.py`. Related test files give the same results as
 clean `native-ui`.
@@ -78,6 +80,9 @@ clean `native-ui`.
 - **PD-87, client practice actions to the host:** PR #71 (`claude/c-mp-practice`)
   (`native_ui/screens/practice_center.py`). Host actions `set_practice`, `practice_session`,
   `start_practice_plan` already exist. Not pushed yet.
+- **Daily practice call:** branch `claude/c-practice-daily-hook` (1ad81ed7) adds the one
+  `game_manager.py` call that makes #76's scheduled practices run. Open it after #76 and once
+  `game_manager.py` is free.
 - **Needs `game_manager.py`:** a client's UFA counter is sent as `extend_contract`
   (`game_manager.py:3258`); a lobby club switch leaves the old club human-managed
   (`game_manager.py:12907`).

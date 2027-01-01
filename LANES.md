@@ -30,6 +30,7 @@ An old test failing in lane B's files belongs to lane B.
 | `game_manager.py` (5 lines: pass the feud list to two sim calls), **after** Claude C's PRs merge; I will rebase | Claude B | claude/b-composites-core | 2026-12-31 |
 | `game_manager.py` (about 20 lines in `_notify_event_day`: event mail and the April expiring-contracts reminder go to every human club, not just the host). Queued: #51 merged 2027-01-01 03:06 UTC, so B's #52 (and #48) go first; this PR opens after they merge | Claude C | claude/c-mp-event-mail | 2027-01-01 |
 | `game_classes.py` (`_is_user_team` / `tick_staff_contracts` only: human clubs' staff renewals) | Claude C | claude/c-mp-ai-staff | 2027-01-01 |
+| `game_manager.py` (one call in `_process_daily_maintenance`: run scheduled practices, Caleb's ruling). Queued, branch pushed, no PR until #52, #48 and #73 clear | Claude C | claude/c-practice-daily-hook | 2027-01-01 |
 
 ## Requests between lanes
 
@@ -294,17 +295,17 @@ An old test failing in lane B's files belongs to lane B.
       and Room Feed call functions that don't exist.
   18. PD-87, PR #71: `claude/c-mp-practice` (`native_ui/screens/practice_center.py`, tests): practice actions
       on a multiplayer client change only the client's copy; route them to the host.
-  19. `claude/c-deadline-and-fa` (`trade_deadline_manager.py`, `salary_cap_system.py`
+  19. PR #72: `claude/c-deadline-and-fa` (`trade_deadline_manager.py`, `salary_cap_system.py`
       `fa_market_scarcity` cache key only, tests): the deadline manager reads the wall clock
       instead of the game date, and its "deadline passed" flag carries over to another save or
       career in the same session (AI trade market goes quiet); the FA scarcity cache never
       expires (reads `league.game_manager`, which League doesn't have).
-  20. `claude/c-standings-playoff-view` (`native_ui/screens/standings.py` playoff views only,
+  20. PR #74: `claude/c-standings-playoff-view` (`native_ui/screens/standings.py` playoff views only,
       tests), after #68 merges or stacked on it. **Caleb's ruling, 2027-01-01 03:12 UTC ("Do it
       then"):** the Standings Playoff Picture, Wild Card Race and "Playoff Teams" filter follow
       the bracket's rule (division top 3 plus 2 wild cards per conference), not top-N by
       conference.
-  21. `claude/c-practice-daily` (`enhanced_practice_system.py` scheduled runs, a daily-tick
+  21. PR #76 (stacked on #71): `claude/c-practice-daily` (`enhanced_practice_system.py` scheduled runs, a daily-tick
       hook outside `game_manager.py` if one exists, tests). **Caleb's ruling, 2027-01-01 03:12
       UTC ("Do it then"):** scheduled practices run each day. Includes a full-season test that
       daily practice doesn't wear teams down.
