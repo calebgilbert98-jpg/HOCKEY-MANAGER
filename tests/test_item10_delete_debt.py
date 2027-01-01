@@ -115,7 +115,12 @@ class TestGameManagerSplit(unittest.TestCase):
         # bulk_event_model/media_system/main_window/lines/inbox screen.
         # Tranche 2 (2026-12-31): fantasy_draft core + extracted
         # fantasy_draft_view swept (56 sites -> debug_print).
-        for mod in ("game_manager_mp.py", "game_manager_captaincy.py",
+        for mod in ("game_manager_mp.py", "multiplayer/host_contracts.py",
+                    "multiplayer/host_drafts.py",
+                    "multiplayer/host_roster.py",
+                    "multiplayer/host_staff.py",
+                    "multiplayer/host_trades.py",
+                    "game_manager_captaincy.py",
                     "game_manager_inbox.py", "game_manager.py",
                     "bulk_event_model.py", "media_system.py",
                     "fantasy_draft.py", "fantasy_draft_view.py",

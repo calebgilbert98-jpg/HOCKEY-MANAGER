@@ -17,9 +17,9 @@ from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QScrollArea, QFrame, QSizePolicy,
 )
-import importlib  # R18: deferred Tk-module imports use importlib.import_module
 from PySide6.QtCore import Qt
 
+from . import season_meeting_helpers as _helpers
 from .base import BaseScreen, clear_layout
 from native_ui.safe import safe_call
 from native_ui.theme import TOKENS, style_text
@@ -369,12 +369,12 @@ class SeasonMeetingScreen(BaseScreen):
     def _init_meeting(self):
         """Set up team/coach and start or resume the conversation."""
         try:
-            _get_head_coach = importlib.import_module("native_ui.screens.season_meeting_helpers")._get_head_coach
-            _coach_name = importlib.import_module("native_ui.screens.season_meeting_helpers")._coach_name
-            _board_expectation = importlib.import_module("native_ui.screens.season_meeting_helpers")._board_expectation
-            _meeting_reason = importlib.import_module("native_ui.screens.season_meeting_helpers")._meeting_reason
-            _opening_line = importlib.import_module("native_ui.screens.season_meeting_helpers")._opening_line
-            coach_assessment = importlib.import_module("native_ui.screens.season_meeting_helpers").coach_assessment
+            _get_head_coach = _helpers._get_head_coach
+            _coach_name = _helpers._coach_name
+            _board_expectation = _helpers._board_expectation
+            _meeting_reason = _helpers._meeting_reason
+            _opening_line = _helpers._opening_line
+            coach_assessment = _helpers.coach_assessment
             from coach_season_meeting import is_meeting_pending
         except ImportError:
             self._show_degraded("Meeting system unavailable.")
@@ -424,9 +424,7 @@ class SeasonMeetingScreen(BaseScreen):
         if lbl is None:
             return
         try:
-            chips = importlib.import_module(
-                "native_ui.screens.season_meeting_helpers"
-            )._personality_chips(self.coach) if self.coach else []
+            chips = _helpers._personality_chips(self.coach) if self.coach else []
         except Exception:
             chips = []
         lbl.setText("   ·   ".join(f"{k}: {v}" for k, v in chips))
@@ -506,8 +504,8 @@ class SeasonMeetingScreen(BaseScreen):
 
     def _coach_name(self):
         try:
-            _coach_name = importlib.import_module("native_ui.screens.season_meeting_helpers")._coach_name
-            _get_head_coach = importlib.import_module("native_ui.screens.season_meeting_helpers")._get_head_coach
+            _coach_name = _helpers._coach_name
+            _get_head_coach = _helpers._get_head_coach
             coach = _get_head_coach(self.team)
             return _coach_name(coach) or "Coach"
         except Exception:
@@ -596,8 +594,8 @@ class SeasonMeetingScreen(BaseScreen):
             "roster's strength and the board's mandate.")
         self._clear_options()
         try:
-            _EXPECT_LABELS = importlib.import_module("native_ui.screens.season_meeting_helpers")._EXPECT_LABELS
-            expectation_options = importlib.import_module("native_ui.screens.season_meeting_helpers").expectation_options
+            _EXPECT_LABELS = _helpers._EXPECT_LABELS
+            expectation_options = _helpers.expectation_options
             # (beta11 lane F: a dead `from coach_season_meeting import
             # coach_assessment` here raised ImportError -- that name
             # lives in season_meeting_helpers -- and killed the whole
@@ -605,7 +603,7 @@ class SeasonMeetingScreen(BaseScreen):
             # expected_pace may not exist; use default
             pace = {}
             try:
-                expected_pace = importlib.import_module("native_ui.screens.season_meeting_helpers").expected_pace
+                expected_pace = _helpers.expected_pace
                 pace = expected_pace()
             except ImportError:
                 pass
@@ -622,7 +620,7 @@ class SeasonMeetingScreen(BaseScreen):
         self._set_prompt("Set the rookie playing-time stance.")
         self._clear_options()
         try:
-            _ROOKIE_LABELS = importlib.import_module("native_ui.screens.season_meeting_helpers")._ROOKIE_LABELS
+            _ROOKIE_LABELS = _helpers._ROOKIE_LABELS
             for key in ("heavy", "earned", "sheltered", "none"):
                 label, desc = _ROOKIE_LABELS.get(key, (key, ""))
                 self._option_button(
@@ -637,7 +635,7 @@ class SeasonMeetingScreen(BaseScreen):
             "fits the way he coaches.")
         self._clear_options()
         try:
-            _identity_presets = importlib.import_module("native_ui.screens.season_meeting_helpers")._identity_presets
+            _identity_presets = _helpers._identity_presets
             for key, preset in _identity_presets().items():
                 name = preset.get("name", key)
                 tagline = preset.get("tagline", "")
@@ -669,7 +667,7 @@ class SeasonMeetingScreen(BaseScreen):
             "this beat is mandatory.")
         self._clear_options()
         try:
-            _DEPLOYER_OPTIONS = importlib.import_module("native_ui.screens.season_meeting_helpers")._DEPLOYER_OPTIONS
+            _DEPLOYER_OPTIONS = _helpers._DEPLOYER_OPTIONS
             for key, label, full in _DEPLOYER_OPTIONS:
                 self._option_button(
                     f'{label}: "{full}"',
@@ -679,10 +677,10 @@ class SeasonMeetingScreen(BaseScreen):
 
     def _stage_closing(self):
         try:
-            build_mandate = importlib.import_module("native_ui.screens.season_meeting_helpers").build_mandate
-            mandate_summary_lines = importlib.import_module("native_ui.screens.season_meeting_helpers").mandate_summary_lines
-            _identity_presets = importlib.import_module("native_ui.screens.season_meeting_helpers")._identity_presets
-            _closing_line = importlib.import_module("native_ui.screens.season_meeting_helpers")._closing_line
+            build_mandate = _helpers.build_mandate
+            mandate_summary_lines = _helpers.mandate_summary_lines
+            _identity_presets = _helpers._identity_presets
+            _closing_line = _helpers._closing_line
             # _season_label never existed in helpers and build_mandate
             # does not live in coach_season_meeting; both imports
             # killed the closing stage (beta11 lane F). Season label
@@ -735,8 +733,8 @@ class SeasonMeetingScreen(BaseScreen):
         self._set_prompt("Meeting complete -- sealed agreement:")
         self._clear_options()
         try:
-            mandate_summary_lines = importlib.import_module("native_ui.screens.season_meeting_helpers").mandate_summary_lines
-            _identity_presets = importlib.import_module("native_ui.screens.season_meeting_helpers")._identity_presets
+            mandate_summary_lines = _helpers.mandate_summary_lines
+            _identity_presets = _helpers._identity_presets
             mandate = getattr(self.team, "season_mandate", None) or {}
             presets = _identity_presets()
             summary = "\n".join(
@@ -771,7 +769,7 @@ class SeasonMeetingScreen(BaseScreen):
             # (_stage_prompt was never a module-level name; this always
             # fell through).
             try:
-                _sp = importlib.import_module("native_ui.screens.season_meeting_helpers")._stage_prompt
+                _sp = _helpers._stage_prompt
             except AttributeError as _e:
                 raise ImportError(str(_e))
             prompt = _sp(stage)
@@ -787,8 +785,7 @@ class SeasonMeetingScreen(BaseScreen):
         # "Here's what I expect: win_cup." / "We'll play:
         # chaos_pressure." (PD-10 meeting dialogue film proof).
         try:
-            helpers = importlib.import_module(
-                "native_ui.screens.season_meeting_helpers")
+            helpers = _helpers
             exp = helpers._EXPECT_LABELS.get(key, (key, ""))[0]
             rook = helpers._ROOKIE_LABELS.get(key, (key, ""))[0]
             preset = helpers._identity_presets().get(key) or {}
@@ -821,19 +818,19 @@ class SeasonMeetingScreen(BaseScreen):
             return
 
         try:
-            _expectation_reaction = importlib.import_module("native_ui.screens.season_meeting_helpers")._expectation_reaction
-            _rookie_reaction = importlib.import_module("native_ui.screens.season_meeting_helpers")._rookie_reaction
-            _tactics_reaction = importlib.import_module("native_ui.screens.season_meeting_helpers")._tactics_reaction
-            _lines_reaction = importlib.import_module("native_ui.screens.season_meeting_helpers")._lines_reaction
-            _tactics_owner_reaction = importlib.import_module("native_ui.screens.season_meeting_helpers")._tactics_owner_reaction
-            _deployer_reaction = importlib.import_module("native_ui.screens.season_meeting_helpers")._deployer_reaction
-            apply_trust_delta = importlib.import_module("native_ui.screens.season_meeting_helpers").apply_trust_delta
+            _expectation_reaction = _helpers._expectation_reaction
+            _rookie_reaction = _helpers._rookie_reaction
+            _tactics_reaction = _helpers._tactics_reaction
+            _lines_reaction = _helpers._lines_reaction
+            _tactics_owner_reaction = _helpers._tactics_owner_reaction
+            _deployer_reaction = _helpers._deployer_reaction
+            apply_trust_delta = _helpers.apply_trust_delta
             # coach_assessment lives in helpers, NOT coach_season_meeting:
             # importing it from the engine module raised ImportError on
             # every click and the silent return made every meeting
             # option a dead button -- the blocker could only be cleared
             # by auto-resolve (beta11 lane F, S1).
-            coach_assessment = importlib.import_module("native_ui.screens.season_meeting_helpers").coach_assessment
+            coach_assessment = _helpers.coach_assessment
         except ImportError as e:
             self._set_prompt(f"Meeting system unavailable: {e}")
             return
@@ -916,7 +913,7 @@ class SeasonMeetingScreen(BaseScreen):
 
     def _seal(self, mandate):
         try:
-            _finalize_meeting = importlib.import_module("native_ui.screens.season_meeting_helpers")._finalize_meeting
+            _finalize_meeting = _helpers._finalize_meeting
             ok = safe_call(lambda: _finalize_meeting(self.team, mandate), False, context="season_meeting/_seal")
         except ImportError:
             ok = False

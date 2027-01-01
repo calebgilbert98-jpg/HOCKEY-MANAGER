@@ -1,0 +1,669 @@
+# Copyright (c) 2026 Puck Dynasty contributors. All rights reserved.
+"""The player page's Personality, Dynamics and History tabs; mixed into PlayerProfileScreen."""
+import logging
+
+from PySide6.QtWidgets import QLabel
+
+from native_ui.profile_common import _history_season_label, _is_goalie, _to100
+from native_ui.safe import safe_call
+from native_ui.theme import TOKENS, style_text
+from native_ui.widgets.attribute_bar import AttributeBar
+
+_log = logging.getLogger(__name__)
+
+
+class PersonTabs:
+    # -- personality ------------------------------------------------------------------
+
+    def _tab_personality(self, p, team, lay):
+        own = self._is_own(p)
+        try:
+            import reputation_system as rs
+            rs.ensure_reputation_fields(p)
+        except Exception:
+            rs = None
+        try:
+            import player_decision as _pd
+            _pd.ensure_decision_fields(p)
+        except Exception:
+            pass
+        att = safe_call(lambda: rs.describe_attitude(p), None,
+                        context='player_profile/_tab_personality') if rs else None
+        ff = (safe_call(lambda: rs.fan_favourite_score(p, team), {},
+                        context='player_profile/_tab_personality') or {}
+              if rs else {})
+        amb_labels = {"cup": "Stanley Cup", "money": "Money",
+                      "ice_time": "Ice Time", "stability": "Stability",
+                      "home": "Hometown"}
+        amb = amb_labels.get(safe_call(
+            lambda: getattr(p, "ambition", ""), "",
+            context='player_profile/_tab_personality') or "", "")
+        self._hero_row(lay, [
+            (att or "—", "Attitude", TOKENS["accent_light"]),
+            (str(ff.get("tier") or "—"), "Fan favourite",
+             TOKENS["warn2"]),
+            (amb or "—", "Ambition", TOKENS["good"]),
+            (str(safe_call(lambda: getattr(p, "squad_status", "") or "—",
+                           "—", context='player_profile/_tab_personality')),
+             "Squad status", TOKENS["text_strong"]),
+        ])
+        # State panel: exact internal state is own-club only.
+        state, sv = self._panel(
+            "State of Mind",
+            "Your room, your numbers." if own else
+            "Internal state isn't scouted — this is the public read.")
+        if own:
+            for label, field in (("Morale", "morale"),
+                                 ("Happiness", "happiness"),
+                                 ("Loyalty", "loyalty")):
+                val = safe_call(lambda f=field: getattr(p, f, None), None,
+                                context='player_profile/_tab_personality')
+                if val is not None:
+                    sv.addWidget(AttributeBar(label, _to100(val),
+                                              card=True))
+            concern = safe_call(lambda: int(getattr(
+                p, "playing_time_concern", 0) or 0), 0,
+                context='player_profile/_tab_personality')
+            rows = [("Ice-time concern", f"{concern}/100")]
+            if safe_call(lambda: bool(getattr(p, "transfer_requested",
+                                              False)), False,
+                         context='player_profile/_tab_personality'):
+                rows.append(("Transfer", "HAS ASKED OUT"))
+            promise = str(safe_call(lambda: getattr(p, "promise_made", "")
+                                    or "", "",
+                                    context='player_profile/_tab_personality'))
+            if promise:
+                rows.append(("Promise made", promise.replace("_", " ")))
+            chat = str(safe_call(lambda: getattr(p, "last_chat", "") or "",
+                                 "",
+                                 context='player_profile/_tab_personality'))
+            if chat:
+                rows.append(("Last private chat", chat))
+            self._kv_rows(sv, rows)
+        else:
+            self._empty_state(
+                sv, "Morale, happiness and loyalty live inside his "
+                    "club. Your scouts see the attitude and reputation "
+                    "on the right — not his private state.",
+                "if you acquire him, this panel fills in on day one; "
+                "until then, price the uncertainty in.")
+        self._finish_panel(sv, "Morale moves with results, role and ice "
+                               "time; loyalty is how hard he is to pry "
+                               "loose.")
+        # Character panel (belief bars)
+        char, cv = self._panel(
+            "Character",
+            "Scout belief for other clubs; exact for your own.")
+        for label, field in (("Leadership", "leadership"),
+                             ("Determination", "determination"),
+                             ("Teamwork", "teamwork"),
+                             ("Discipline", "discipline"),
+                             ("Composure", "composure"),
+                             ("Work Ethic", "work_ethic"),
+                             ("Coachability", "coachability"),
+                             ("Adaptability", "adaptability"),
+                             ("Consistency", "consistency"),
+                             ("Big Games", "important_matches"),
+                             ("Confidence", "confidence"),
+                             ("Focus", "focus")):
+            bar = self._belief_bar(p, label, field)
+            if bar is not None:
+                cv.addWidget(bar)
+        traits = [str(t).replace("_", " ").title() for t in (safe_call(
+            lambda: list(getattr(p, "traits", []) or []), [],
+            context='player_profile/_tab_personality') or [])]
+        if traits:
+            self._kv_rows(cv, [("Traits", " · ".join(traits))])
+        self._finish_panel(cv, "Character is what the room feels on a "
+                               "losing streak, not what the card says "
+                               "in October.")
+        # Public profile panel
+        pub, pv = self._panel("Public Profile")
+        if rs is not None:
+            summ = safe_call(lambda: rs.reputation_summary(p), {},
+                             context='player_profile/_tab_personality') or {}
+            self._kv_rows(pv, [
+                ("Reputation", f"{summ.get('reputation', '—')}/100 · "
+                               f"{summ.get('reputation_tier', '')}"),
+                ("Controversy", f"{summ.get('controversy', '—')}/100 · "
+                                f"{summ.get('controversy_tier', '')}"),
+                ("Media heat", f"{summ.get('media_heat', '—')}/100"),
+                ("Social group", str(summ.get("social_group", "") or "")),
+            ])
+            for _lab, _key in (("Reputation", "reputation"),
+                               ("Controversy", "controversy"),
+                               ("Media heat", "media_heat")):
+                _v = summ.get(_key)
+                if isinstance(_v, (int, float)):
+                    pv.addWidget(AttributeBar(
+                        _lab, max(0, min(100, int(round(_v)))),
+                        card=True))
+            impact = summ.get("locker_room_impact")
+            if isinstance(impact, (int, float)):
+                pv.addWidget(AttributeBar(
+                    "Room impact", max(0, min(100, int(round(
+                        50 + impact * 50)))), card=True))
+        reasons = safe_call(lambda: list(ff.get("reasons", []) or []), [],
+                            context='player_profile/_tab_personality') or []
+        if reasons:
+            pv.addWidget(self._section_title("Why Fans Care"))
+            for r in reasons[:5]:
+                pv.addWidget(self._kv("•", str(r)))
+        else:
+            self._empty_state(
+                pv, "Fans haven't attached to him yet — no production, "
+                    "tenure or moment on file to love.",
+                "goals, a Cup run or simply staying put builds it; "
+                "this fills in as reasons land.")
+        clutch = [str(t).replace("_", " ").title() for t in (safe_call(
+            lambda: list(getattr(p, "clutch_tags", []) or []), [],
+            context='player_profile/_tab_personality') or [])]
+        if clutch:
+            self._kv_rows(pv, [("Clutch tags", " · ".join(clutch))])
+        self._finish_panel(pv, "Reputation is a ratchet: it climbs with "
+                               "winning and barely comes back down.")
+        self._cols(lay, [(state, 1), (char, 1), (pub, 1)])
+        self._read_strip(
+            lay, "Personality read",
+            f"{att or 'Attitude unread'}"
+            + (f", playing for {amb.lower()}" if amb else "")
+            + f", fans see a {str(ff.get('tier') or 'unknown').lower()}. "
+            + ("His state numbers are yours to manage — ice time, "
+               "role and honest chats move them."
+               if own else
+               "His private state stays in his room; you are "
+               "pricing the public version of him."))
+
+    # -- dynamics ------------------------------------------------------------------------
+
+    def _tab_dynamics(self, p, team, lay):
+        own = self._is_own(p)
+        try:
+            import reputation_system as rs
+            rs.ensure_reputation_fields(p)
+        except Exception:
+            rs = None
+        roster = safe_call(lambda: list(getattr(team, "roster", []) or []),
+                           [], context='player_profile/_tab_dynamics') or []
+        tiers = {}
+        my_tier = ""
+        if rs is not None and roster:
+            tiers = safe_call(lambda: rs.team_hierarchy(roster), {},
+                              context='player_profile/_tab_dynamics') or {}
+            for tname, ps in tiers.items():
+                try:
+                    if p in ps:
+                        my_tier = tname
+                        break
+                except Exception:
+                    continue
+        coach = None
+        try:
+            for s in (getattr(team, "staff", []) or []):
+                if str(getattr(getattr(s, "role", None), "name", "")) == \
+                        "HEAD_COACH":
+                    coach = s
+                    break
+        except Exception:
+            pass
+        fit = ""
+        if coach is not None and rs is not None:
+            resp = safe_call(lambda: rs.player_coach_response(p, coach),
+                             None, context='player_profile/_tab_dynamics')
+            fit = (resp.get("response", "Neutral")
+                   if isinstance(resp, dict) else str(resp)) \
+                if resp is not None else "Neutral"
+        risk = safe_call(lambda: rs.trade_request_risk(p), None,
+                         context='player_profile/_tab_dynamics') \
+            if rs is not None else None
+        chem = None
+        if rs is not None and roster:
+            chem = safe_call(lambda: rs.team_chemistry(
+                roster, {"team": team}).get("score"), None,
+                context='player_profile/_tab_dynamics')
+        self._hero_row(lay, [
+            # What goes on in another club's room stays there.
+            ((own and my_tier) or "—", "Room tier", TOKENS["accent_light"]),
+            ((own and fit) or "—", "Coach fit", TOKENS["good"]),
+            ((f"{risk:.0%}" if own and isinstance(risk, (int, float))
+              else "—"),
+             "Trade-request risk",
+             TOKENS["danger"] if isinstance(risk, (int, float))
+             and risk >= 0.5 else TOKENS["warn2"]),
+            ((f"{chem:.0f}/100" if own and isinstance(chem, (int, float))
+              else "—"), "Team chemistry", TOKENS["text_strong"]),
+        ])
+        # Hierarchy panel (people rows)
+        hier, hv = self._panel("Dressing Room Hierarchy")
+        if not own:
+            self._empty_state(
+                hv, "Another club's room hierarchy is internal — you "
+                    "see his public reputation, not where he sits in "
+                    "their room.",
+                "his attitude and controversy on the Personality "
+                "tab are the public tell.")
+        elif tiers:
+            for tname, ps in tiers.items():
+                if not ps:
+                    continue
+                hv.addWidget(self._section_title(
+                    f"{tname} ({len(ps)})"))
+                shown = ps[:5]
+                if p in ps and p not in shown:
+                    shown = shown[:4] + [p]
+                for q in shown:
+                    hv.addWidget(self._person_row(
+                        q, "← him" if q is p else ""))
+                if len(ps) > len(shown):
+                    hv.addWidget(self._note(
+                        f"+ {len(ps) - len(shown)} more in this tier"))
+        else:
+            self._empty_state(
+                hv, "No hierarchy yet — the room hasn't sorted "
+                    "itself out.",
+                "it forms from leadership, tenure and reputation "
+                "as games are played.")
+        self._finish_panel(hv, "Tiers come from leadership, tenure and "
+                               "reputation — not age alone.")
+        # Relationships panel
+        rel, rv = self._panel("Friends & Rivals")
+        friends = safe_call(lambda: rs.get_friends(p, roster), [],
+                            context='player_profile/_tab_dynamics') \
+            if rs is not None and own else []
+        if friends:
+            rv.addWidget(self._section_title("Friends"))
+            for f in friends:
+                pl = f.get("player") if isinstance(f, dict) else None
+                if pl is not None:
+                    rv.addWidget(self._person_row(pl))
+        league = (safe_call(lambda: getattr(self._resolve_gm(), "league",
+                                            None),
+                            context='player_profile/_tab_dynamics')
+                  or safe_call(lambda: getattr(self.game, "league", None),
+                               context='player_profile/_tab_dynamics'))
+        rivals = safe_call(lambda: rs.get_rivals(p, roster, league), [],
+                           context='player_profile/_tab_dynamics') \
+            if rs is not None else []
+        if rivals:
+            rv.addWidget(self._section_title("Rivals"))
+            for d in rivals:
+                if isinstance(d, dict):
+                    rv.addWidget(self._kv(
+                        "•", f"{d.get('name', '?')} "
+                             f"({d.get('origin', '?')})"))
+        rels = safe_call(lambda: dict(getattr(p, "relationships", {})
+                                      or {}), {},
+                         context='player_profile/_tab_dynamics') or {}
+        if own and rels and roster:
+            by_id = {str(getattr(q, "id", "")): q for q in roster}
+            named = [(by_id[str(k)], v) for k, v in rels.items()
+                     if str(k) in by_id]
+            named.sort(key=lambda kv: -abs(kv[1]))
+            if named:
+                rv.addWidget(self._section_title("Closest Bonds"))
+                for q, v in named[:6]:
+                    rv.addWidget(self._person_row(
+                        q, f"{v:+.0f}" if isinstance(v, (int, float))
+                        else str(v)))
+        if not friends and not rivals and not (own and rels):
+            self._empty_state(
+                rv, "No friends or rivals on record yet — bonds form "
+                    "from shared lines, wins and history.",
+                "keep him with the same linemates; chemistry and "
+                "bonds build from shared ice.")
+        self._finish_panel(rv, "Friends steady a room; rivals heat up "
+                               "the games that matter.")
+        # Coach & room panel
+        room, mv = self._panel("Coach & Room")
+        if coach is not None:
+            self._kv_rows(mv, [
+                ("Head coach", str(safe_call(
+                    lambda: getattr(coach, "full_name", "Coach"), "Coach",
+                    context='player_profile/_tab_dynamics'))),
+                ("Coach fit", fit or "Neutral")])
+            if rs is not None:
+                style = safe_call(lambda: rs.coach_style(coach), {},
+                                  context='player_profile/_tab_dynamics') or {}
+                if style.get("label"):
+                    self._kv_rows(mv, [("Coach style",
+                                        str(style["label"]))])
+        else:
+            self._empty_state(
+                mv, "No head coach on staff, so there is no coach "
+                    "relationship to read.",
+                "hire from the Staff screen; fit and bonds appear "
+                "here.")
+        if isinstance(risk, (int, float)):
+            mv.addWidget(AttributeBar(
+                "Trade-request risk", int(round(risk * 100)), card=True))
+            if risk >= 0.5:
+                lab = QLabel("Trade risk: HIGH — act before it goes "
+                             "public.")
+                style_text(lab, "danger", 12, 800,
+                           extra="background: transparent;")
+                lab.setWordWrap(True)
+                mv.addWidget(lab)
+            elif risk >= 0.3:
+                lab = QLabel("Trade risk: elevated — watch ice time "
+                             "and promises.")
+                style_text(lab, "warn2", 12, 800,
+                           extra="background: transparent;")
+                lab.setWordWrap(True)
+                mv.addWidget(lab)
+        bonds_src = safe_call(lambda: getattr(p, "coach_bonds", None),
+                              None, context='player_profile/_tab_dynamics')
+        bonds = []
+        if isinstance(bonds_src, dict):
+            bonds = [str(s) for s in list(bonds_src.values())[:3]]
+        elif isinstance(bonds_src, (list, tuple)):
+            bonds = [str(s) for s in list(bonds_src)[:3]]
+        if bonds:
+            mv.addWidget(self._section_title("Coach Bonds"))
+            for b in bonds:
+                mv.addWidget(self._note(b))
+        # Feed lines mentioning him (own room only)
+        if own and rs is not None:
+            feed = safe_call(lambda: rs.get_dynamics_feed(team, 30), [],
+                             context='player_profile/_tab_dynamics') or []
+            name = str(safe_call(lambda: getattr(p, "full_name", ""), "",
+                                 context='player_profile/_tab_dynamics'))
+            last = name.split()[-1] if name else ""
+            hits = []
+            for entry in feed:
+                text = (entry.get("text", "") if isinstance(entry, dict)
+                        else str(entry))
+                if last and last in text:
+                    hits.append(text)
+            if hits:
+                mv.addWidget(self._section_title("In the Room Feed"))
+                for h in hits[:5]:
+                    mv.addWidget(self._kv("•", h))
+        group = safe_call(lambda: rs.player_social_group(p), "",
+                          context='player_profile/_tab_dynamics') \
+            if rs is not None else ""
+        if group:
+            self._kv_rows(mv, [("Social group", str(group))])
+        self._finish_panel(mv, "Coach fit is personality against "
+                               "personality — the same player thrives "
+                               "for one coach and sulks for another.")
+        self._cols(lay, [(hier, 1), (rel, 1), (room, 1)])
+        self._read_strip(
+            lay, "Room read",
+            f"{my_tier or 'Tier unread'} in the room, coach fit "
+            f"{(fit or 'neutral').lower()}, trade-request risk "
+            + (f"{risk:.0%}. " if isinstance(risk, (int, float))
+               else "unread. ")
+            + ("Manage the risk with role and honesty before it "
+               "becomes a headline."
+               if isinstance(risk, (int, float)) and risk >= 0.3
+               else "Nothing here needs managing today — keep the "
+                    "bonds fed with shared ice."))
+
+    # -- history --------------------------------------------------------------------------
+
+    def _tab_history(self, p, team, lay):
+        goalie = _is_goalie(p)
+        try:
+            import game_classes as _gc
+        except Exception:
+            _gc = None
+        by_season = {}
+        for s in (safe_call(lambda: getattr(p, "season_history", None),
+                        [], context='player_profile/_tab_history') or []):
+            if isinstance(s, dict):
+                by_season.setdefault(s.get("season"), []).append(s)
+        seasons = sorted((s for s in by_season if s is not None),
+                         reverse=True)
+        live = []
+        if _gc is not None:
+            live = [s for s in (safe_call(lambda: list(
+                _gc.current_season_splits(p)), [],
+                context='player_profile/_tab_history') or [])
+                if isinstance(s, dict) and int(s.get("gp", 0) or 0) > 0]
+        all_stints = []
+        for s in seasons:
+            all_stints.extend(by_season.get(s, []))
+        tgp = sum(int(s.get("gp", 0) or 0) for s in all_stints)
+        tg = sum(int(s.get("g", 0) or 0) for s in all_stints)
+        ta = sum(int(s.get("a", 0) or 0) for s in all_stints)
+        phist = [pl for pl in (safe_call(
+            lambda: getattr(p, "playoff_history", None), [],
+            context='player_profile/_tab_history') or [])
+            if isinstance(pl, dict) and int(pl.get("gp", 0) or 0) > 0]
+        pgp = sum(int(pl.get("gp", 0) or 0) for pl in phist)
+        self._hero_row(lay, [
+            (str(tgp), "Career games (recorded seasons)",
+             TOKENS["text_strong"]),
+            ((str(tg + ta) if not goalie else
+              str(sum(int(s.get("w", 0) or 0) for s in all_stints))),
+             "Career points" if not goalie else "Career wins",
+             TOKENS["good"]),
+            (str(len(seasons)), "Seasons on record",
+             TOKENS["accent_light"]),
+            (str(pgp), "Playoff games", TOKENS["warn2"]),
+        ])
+
+        def stint_line(st):
+            t = st.get("team", "???")
+            gp = int(st.get("gp", 0) or 0)
+            if goalie:
+                w = int(st.get("w", 0) or 0)
+                l = int(st.get("l", 0) or 0)
+                sa = int(st.get("sa", 0) or 0)
+                sv = int(st.get("sv", 0) or 0)
+                return f"{t}: {gp} GP  {w}-{l}  " \
+                       f"{(sv / sa if sa else 0.0):.3f} SV%"
+            g = int(st.get("g", 0) or 0)
+            a = int(st.get("a", 0) or 0)
+            return f"{t}: {gp} GP  {g} G  {a} A  {g + a} PTS"
+
+        def season_tot(stints):
+            if len(stints) <= 1 or goalie:
+                return None
+            tg_ = sum(int(s.get("g", 0) or 0) for s in stints)
+            ta_ = sum(int(s.get("a", 0) or 0) for s in stints)
+            tgp_ = sum(int(s.get("gp", 0) or 0) for s in stints)
+            return f"TOT  {tgp_} GP  {tg_} G  {ta_} A  {tg_ + ta_} PTS"
+
+        # Season-by-season panel
+        seas, sv_ = self._panel("Season History")
+        if seasons or live:
+            if live:
+                lab = QLabel("Current season")
+                style_text(lab, "accent_light", 13, 800,
+                           extra="background: transparent;")
+                sv_.addWidget(lab)
+                for st in live:
+                    sv_.addWidget(self._kv("", stint_line(st)))
+                tot = season_tot(live)
+                if tot:
+                    sv_.addWidget(self._note(tot))
+            for s in seasons:
+                stints = by_season.get(s, [])
+                lab = QLabel(_history_season_label(s))
+                style_text(lab, "text_soft", 13, 800,
+                           extra="background: transparent; margin-top: 6px;")
+                sv_.addWidget(lab)
+                for st in stints:
+                    sv_.addWidget(self._kv("", stint_line(st)))
+                tot = season_tot(stints)
+                if tot:
+                    sv_.addWidget(self._note(tot))
+        else:
+            self._empty_state(
+                sv_, "No completed seasons on record — he hasn't "
+                     "finished an NHL season in this save yet.",
+                "seasons seal here at year end; the current season "
+                "appears once he dresses.")
+        farm = [f for f in (safe_call(
+            lambda: getattr(p, "farm_history", None), [],
+            context='player_profile/_tab_history') or [])
+            if isinstance(f, dict)]
+        if farm:
+            sv_.addWidget(self._section_title("Farm / Junior"))
+            for f in farm[-5:]:
+                bits = " · ".join(str(f[k]) for k in
+                                  ("season", "league", "team")
+                                  if f.get(k))
+                line = bits or "Farm season"
+                if f.get("gp"):
+                    line += f": {f['gp']} GP"
+                if f.get("g") is not None and f.get("a") is not None:
+                    line += f"  {f['g']} G  {f['a']} A"
+                sv_.addWidget(self._kv("", line))
+        self._finish_panel(sv_, "Stints split by club when he moves "
+                                "mid-season; TOT is the full year.")
+        # Career panel
+        car, cv = self._panel("Career")
+        if all_stints:
+            if goalie:
+                tw = sum(int(s.get("w", 0) or 0) for s in all_stints)
+                tl = sum(int(s.get("l", 0) or 0) for s in all_stints)
+                tsv = sum(int(s.get("sv", 0) or 0) for s in all_stints)
+                tsa = sum(int(s.get("sa", 0) or 0) for s in all_stints)
+                tso = sum(int(s.get("so", 0) or 0) for s in all_stints)
+                self._kv_rows(cv, [
+                    ("Recorded career",
+                     f"{tgp} GP  {tw}-{tl}  "
+                     f"{(tsv / tsa if tsa else 0.0):.3f} SV%  {tso} SO"),
+                    ("Win rate", f"{tw / tgp:.1%}" if tgp else "—")])
+            else:
+                tpim = sum(int(s.get("pim", 0) or 0) for s in all_stints)
+                self._kv_rows(cv, [
+                    ("Recorded career",
+                     f"{tgp} GP  {tg} G  {ta} A  {tg + ta} PTS  {tpim} PIM"),
+                    ("Points / game",
+                     f"{(tg + ta) / tgp:.2f}" if tgp else "—"),
+                    ("Goals / game", f"{tg / tgp:.2f}" if tgp else "—")])
+            best = max(all_stints, key=lambda s: int(s.get("g", 0) or 0)
+                       + int(s.get("a", 0) or 0)) if not goalie else None
+            if best is not None:
+                self._kv_rows(cv, [("Best recorded stint",
+                                    stint_line(best))])
+        else:
+            self._empty_state(
+                cv, "No career totals yet — nothing has been sealed "
+                    "into history.",
+                "totals build from completed seasons; check the "
+                "Overview for this year's line.")
+        rows = []
+        dy = safe_call(lambda: getattr(p, "draft_year", None), None,
+                       context='player_profile/_tab_history')
+        dp = str(safe_call(lambda: getattr(p, "draft_position", "") or "",
+                           "", context='player_profile/_tab_history')).strip()
+        if dy or dp:
+            rows.append(("Drafted", f"{dy or '?'} {dp}".strip()))
+        debut = str(safe_call(lambda: getattr(p, "pro_debut", "") or "",
+                              "", context='player_profile/_tab_history'))
+        if debut:
+            rows.append(("Pro debut", debut))
+        tenure = str(safe_call(lambda: getattr(p, "team_tenure", "") or "",
+                               "", context='player_profile/_tab_history'))
+        if tenure:
+            rows.append(("With this club", tenure))
+        teams_n = safe_call(lambda: int(getattr(p, "teams_count", 0) or 0),
+                            0, context='player_profile/_tab_history')
+        if teams_n:
+            rows.append(("Clubs played for", str(teams_n)))
+        hat = safe_call(lambda: int(getattr(p, "hat_tricks_career", 0)
+                                    or 0), 0,
+                        context='player_profile/_tab_history')
+        if hat:
+            rows.append(("Career hat tricks", str(hat)))
+        longest = safe_call(lambda: int(getattr(
+            p, "longest_point_streak", 0) or 0), 0,
+            context='player_profile/_tab_history')
+        if longest:
+            rows.append(("Longest point streak", f"{longest} games"))
+        self._kv_rows(cv, rows)
+        self._finish_panel(cv, "Recorded seasons only — pre-save "
+                               "career years aren't invented here.")
+        # Playoffs & moments panel
+        cur = safe_call(lambda: getattr(p, "playoff_stats", None),
+                        context='player_profile/_tab_history')
+        if cur is not None and safe_call(
+                lambda: int(getattr(cur, "games_played", 0) or 0), 0,
+                context='player_profile/_tab_history') > 0:
+            phist = phist + [{
+                "season": "Current",
+                "gp": safe_call(lambda: int(getattr(cur, "games_played", 0) or 0), 0, context='player_profile/_tab_history'),
+                "g": safe_call(lambda: int(getattr(cur, "goals", 0) or 0), 0, context='player_profile/_tab_history'),
+                "a": safe_call(lambda: int(getattr(cur, "assists", 0) or 0), 0, context='player_profile/_tab_history'),
+                "w": safe_call(lambda: int(getattr(cur, "wins", 0) or 0), 0, context='player_profile/_tab_history'),
+                "l": safe_call(lambda: int(getattr(cur, "losses", 0) or 0), 0, context='player_profile/_tab_history'),
+                "sv": safe_call(lambda: int(getattr(cur, "saves", 0) or 0), 0, context='player_profile/_tab_history'),
+                "sa": safe_call(lambda: int(getattr(cur, "shots_against", 0) or 0), 0, context='player_profile/_tab_history'),
+            }]
+        play, pv = self._panel("Playoffs & Moments")
+        if phist:
+            for pl in sorted(phist, key=lambda x: (
+                    0 if x.get("season") == "Current" else 1,
+                    -(x["season"] if isinstance(x.get("season"), int)
+                      else 0))):
+                lbl = ("Current playoffs (in progress)"
+                       if pl.get("season") == "Current"
+                       else _history_season_label(pl.get("season")))
+                gp = int(pl.get("gp", 0) or 0)
+                if goalie:
+                    w = int(pl.get("w", 0) or 0)
+                    l = int(pl.get("l", 0) or 0)
+                    svv = int(pl.get("sv", 0) or 0)
+                    sa = int(pl.get("sa", 0) or 0)
+                    pv.addWidget(self._kv(
+                        lbl, f"{gp} GP  {w}-{l}  "
+                             f"{(svv / sa if sa else 0.0):.3f} SV%"))
+                else:
+                    g = int(pl.get("g", 0) or 0)
+                    a = int(pl.get("a", 0) or 0)
+                    pv.addWidget(self._kv(
+                        lbl, f"{gp} GP  {g} G  {a} A  {g + a} PTS"))
+        else:
+            self._empty_state(
+                pv, "No playoff hockey on record yet.",
+                "make the dance and dress him — playoff lines seal "
+                "here every spring.")
+        stars = safe_call(lambda: int(getattr(p, "playoff_stars", 0) or 0),
+                          0, context='player_profile/_tab_history')
+        g7 = safe_call(lambda: int(getattr(p, "game7_stars", 0) or 0), 0,
+                       context='player_profile/_tab_history')
+        if stars or g7:
+            self._kv_rows(pv, [("Playoff three-stars", str(stars)),
+                               ("Game 7 three-stars", str(g7))])
+        accolades = [a for a in (safe_call(
+            lambda: list(getattr(p, "career_accolades", []) or []), [],
+            context='player_profile/_tab_history') or [])]
+        if accolades:
+            pv.addWidget(self._section_title("Trophy Case"))
+            for a in accolades[:8]:
+                if isinstance(a, dict):
+                    pv.addWidget(self._kv(
+                        str(a.get("year", "") or "•"),
+                        str(a.get("award", "")).replace("_", " ").title()))
+                else:
+                    pv.addWidget(self._kv("•", str(a)))
+        moments = [m for m in (safe_call(
+            lambda: list(getattr(p, "career_moments", []) or []), [],
+            context='player_profile/_tab_history') or [])]
+        if moments:
+            pv.addWidget(self._section_title("Signature Moments"))
+            for m in moments[-6:]:
+                if isinstance(m, dict):
+                    text = str(m.get("text") or m.get("label") or "")
+                    when = str(m.get("date") or m.get("season") or "")
+                    pv.addWidget(self._kv(when or "•", text))
+                else:
+                    pv.addWidget(self._kv("•", str(m)))
+        self._finish_panel(pv, "Moments are the nights people remember; "
+                               "the trophy case is forever.")
+        self._cols(lay, [(seas, 1), (car, 1), (play, 1)])
+        self._read_strip(
+            lay, "Career read",
+            (f"{tgp} recorded games and {tg + ta} points across "
+             f"{len(seasons)} season(s), {pgp} playoff games. "
+             if not goalie and tgp else
+             f"{tgp} recorded games across {len(seasons)} "
+             f"season(s), {pgp} playoff games. " if tgp else
+             "No sealed seasons yet — his story in this save is "
+             "still being written. ")
+            + "History here is only what the save recorded; "
+              "nothing is backfilled or invented.")

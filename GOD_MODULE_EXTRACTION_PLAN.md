@@ -44,7 +44,7 @@ in the r18 closure/allowlist until that re-export is dropped
 | `trade_engine.py` | 5,090 | 96 top-level functions | ~109 |
 | `ai_team_management.py` | 4,784 | `AITeamManager` 4,546 | ~5 |
 | `native_ui/screens/watch.py` | 4,614 | `WatchScreen` 3,179 | ~2 |
-| `game_manager_mp.py` | 3,926 | `MultiplayerMixin` 3,862 | ~1 |
+| `game_manager_mp.py` | 590 | `MultiplayerMixin` (split 2027-01-01 into `multiplayer/host_*.py`) | ~1 |
 | `spatial_hockey_engine.py` | 3,647 | `SpatialHockeySim` 3,491 | ~3 |
 
 ## Rules for every extraction (the guards that already exist)

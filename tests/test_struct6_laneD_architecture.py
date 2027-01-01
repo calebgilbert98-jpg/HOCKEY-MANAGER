@@ -49,6 +49,8 @@ events for all three engines; allowlist synced.
 Then 363 with auto_lineup, moved out of the Lines screen.
 Then 367: tk_compat, and three multiplayer modules the census missed.
 Then 368: the Vezina ballot dialog.
+Then 373: the multiplayer host handlers, one module per domain.
+Then 376: the player page's tabs and their shared helpers.
 
 Packaging beta25/26 attempted local-only and halted on
 execution-risk (VERSION mismatch + tree mutating under concurrent
@@ -80,7 +82,7 @@ class TestBundleClosure(unittest.TestCase):
             closure, allow,
             f"missing={sorted(closure - allow)[:10]} "
             f"extra={sorted(allow - closure)[:10]}")
-        self.assertEqual(len(closure), 368)  # see header census
+        self.assertEqual(len(closure), 376)  # see header census
 
     def test_quarantined_stay_out_and_excluded(self):
         _mods, closure, importers = _census()

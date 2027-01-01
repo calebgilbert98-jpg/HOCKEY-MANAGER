@@ -68,7 +68,10 @@ def _init_attrs():
 def _methods():
     names = set()
     for f in ("game_manager.py", "game_manager_mp.py",
-              "game_manager_captaincy.py", "game_manager_inbox.py"):
+              "game_manager_captaincy.py", "game_manager_inbox.py",
+              "multiplayer/host_contracts.py", "multiplayer/host_drafts.py",
+              "multiplayer/host_roster.py", "multiplayer/host_staff.py",
+              "multiplayer/host_trades.py"):
         tree = ast.parse(open(os.path.join(ROOT, f), encoding="utf-8").read())
         for c in tree.body:
             if not isinstance(c, ast.ClassDef):
