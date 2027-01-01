@@ -156,8 +156,10 @@ class DressingRoomScreen(BaseScreen):
             return
         try:
             _dr = importlib.import_module("dressing_room")
-            day_key = safe_call(
-                lambda: self.game.current_date.isoformat(), "") or None
+            try:
+                day_key = self.game.current_date.isoformat()
+            except Exception:
+                day_key = None
             out = _dr.give_talk(team, tone, ctx, "coach", day_key=day_key)
         except Exception as e:
             self._talk_result.setText(f"Could not deliver the talk: {e}")
