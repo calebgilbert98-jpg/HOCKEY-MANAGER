@@ -6,6 +6,8 @@ shot quality, every lever's effect + cost, and ranked why explanations
 """
 from __future__ import annotations
 
+import logging
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
@@ -15,6 +17,8 @@ from PySide6.QtWidgets import (
 
 from native_ui.safe import safe_call
 from native_ui.theme import TOKENS, style_text
+
+_log = logging.getLogger(__name__)
 
 GOOD, BAD, WARN, DIM = (TOKENS["good"], TOKENS["danger"],
                         TOKENS["warn"], TOKENS["muted"])
@@ -161,8 +165,12 @@ class TacticalReportTab(QWidget):
         gm = _gm(self.game)
         user = safe_call(lambda: gm.user_team, context="why/team")
         name = getattr(user, "team_name", None)
-        rep = safe_call(lambda: tr.report_from_game_result(
-            self._results[idx], focus_name=name), context="why/report")
+        try:
+            rep = tr.report_from_game_result(self._results[idx],
+                                             focus_name=name)
+        except Exception:
+            _log.exception("tactical report failed")
+            rep = None
         self._report = rep
         if not rep:
             self._headline.setText("No report could be built for this game.")

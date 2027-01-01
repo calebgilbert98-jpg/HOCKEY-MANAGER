@@ -891,8 +891,7 @@ class TeamAnalyticsScreen(BaseScreen):
         gp = gw + gl + gotl
         if gp:
             pts = 2 * gw + gotl
-            league = safe_call(lambda: _resolve_gm(self.game).league,
-                               context="team_analytics/league")
+            league = getattr(_resolve_gm(self.game), "league", None)
             season_games = int(getattr(league, "season_games_count", 0)
                                or 84)
             pace = pts / gp * season_games

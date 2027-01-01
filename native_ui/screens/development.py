@@ -1385,8 +1385,7 @@ class DevelopmentScreen(BaseScreen):
         ceiling stays hidden."""
         from .fog_display import pot_band
         _gm, team = self._gm_team()
-        return safe_call(lambda: float(pot_band(p, team=team)[1]), 50.0,
-                         context="development/potential")
+        return float(pot_band(p, team=team)[1] or 50.0)
 
     def _load_analytics(self):
         """Web parity: api_development_analytics payload."""
