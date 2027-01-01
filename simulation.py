@@ -420,6 +420,10 @@ def _draw_infraction(fight_mult: float = 1.0, scrum_mult: float = 1.0,
         minutes, detail = 5, "major"
     return name, minutes, detail
 
+#: This engine labels shot quality in words; the shared save, rebound and
+#: goalie models take 0-1.
+SHOT_QUALITY_VALUE = {"high": 0.85, "medium": 0.45, "low": 0.15}
+
 # ---------------------------------------------------------------------------
 # Scoring level (user setting): Low = current tuning, Medium = NHL baseline,
 # High = arcade. Applied as a multiplier on per-shot goal probability.
@@ -8241,6 +8245,9 @@ class GameSim:
     def _handle_save(self, goalie, shooter, shot_type, quality, defending_team=None,
                      shot_impact=1, distance=None):
         """Handle a save event."""
+        # The save tiers and the freeze/rebound model take a number. Handed
+        # the word, both quietly treated every shot as an average one.
+        quality = SHOT_QUALITY_VALUE.get(quality, quality)
         # -- Impact tier (additive): classify the save. A robbery on a
         # grade-A look can steal momentum; a tired wobbler just gets
         # stopped. Never changes whether the puck was stopped.
@@ -8285,10 +8292,6 @@ class GameSim:
         # rate is tuned against these tables so the ~29 SOG mean holds:
         # more, shorter possessions, same total volume. Goalie-personality
         # channels (freeze_mult, rebound_shift) stay live inside the model.
-        try:
-            q = float(quality)
-        except (TypeError, ValueError):
-            q = 0.4
         _outcome = "retain"
         try:
             import possession_model as _pm2
@@ -8298,7 +8301,7 @@ class GameSim:
             except Exception:
                 _rshift = 0.0
             _outcome = _pm2.after_shot(
-                "save", quality=q, freeze_mult=_freeze_mult,
+                "save", quality=quality, freeze_mult=_freeze_mult,
                 rebound_shift=_rshift,
                 retain_shift=self._pp_retain_shift(
                     self._get_player_team(shooter)))
@@ -9069,7 +9072,9 @@ class GameSim:
         if team is not self.home_team:
             sd = -sd
         return {"score_diff": sd, "period": getattr(self, "period", 1),
-                "is_playoff": self.is_playoff, "tension": self._live_tension()}
+                "is_playoff": self.is_playoff, "tension": self._live_tension(),
+                "opponent": (self.away_team if team is self.home_team
+                             else self.home_team)}
 
     def _evaluate_punishment_orders(self):
         """Pre-game: does either coach send his guys out? Score is 0-0, so
@@ -9900,14 +9905,16 @@ class GameSim:
         return self.shot_log, self.zone_entry_log
 
     def _analytics_line_of(self, player, team):
-        """Forward line number of a player (L1..L4), '-' if unknown."""
-        try:
-            fw = [p for p in team.roster if p.primary_position in
-                  (PlayerPosition.CENTER, PlayerPosition.LEFT_WING,
-                   PlayerPosition.RIGHT_WING)]
-            return f"L{fw.index(player) // 3 + 1}"
-        except Exception:
-            return "-"
+        """Forward line the player dresses on (L1..L4), '-' if none.
+
+        Reads the lineup. Counting down the roster list named the
+        wrong line for about half of all forwards."""
+        from deployment_policy import _game_lineup_for, _unit_players
+        lineup = _game_lineup_for(self, team)
+        for idx in range(1, 5):
+            if any(p is player for p in _unit_players(lineup, "F", idx)):
+                return f"L{idx}"
+        return "-"
 
     def _analytics_record_shot(self, shooter, attacking_team, defending_team,
                                location, distance, shot_type, xg, grade=None):
@@ -11213,14 +11220,6 @@ class GameSim:
         for pos in ['LW', 'C', 'RW']:
             if len(on_ice) >= num_skaters:
                 break
-            pos_enum = None
-            if pos == 'LW':
-                pos_enum = PlayerPosition.LEFT_WING
-            elif pos == 'C':
-                pos_enum = PlayerPosition.CENTER
-            elif pos == 'RW':
-                pos_enum = PlayerPosition.RIGHT_WING
-
             player = self._lineup_player(team, f"F{current_line}_{pos}")
             if player and player.id not in penalized_ids and player.id not in on_ice_ids \
                     and player.id not in _st_excluded:
@@ -11231,12 +11230,6 @@ class GameSim:
         for pos in ['L', 'R']:
             if len(on_ice) >= num_skaters:
                 break
-            pos_enum = None
-            if pos == 'L':
-                pos_enum = PlayerPosition.LEFT_DEFENSE
-            elif pos == 'R':
-                pos_enum = PlayerPosition.RIGHT_DEFENSE
-
             player = self._lineup_player(team, f"D{current_d_pair}_{pos}")
             if player and player.id not in penalized_ids and player.id not in on_ice_ids \
                     and player.id not in _st_excluded:
@@ -12951,14 +12944,7 @@ class GameSim:
                 self.goalie_personality_state[goaltender.id] = _st
             # ~90s of game time per shot faced; drives the bounce-back clock.
             _st["seconds_since_goal"] = _st.get("seconds_since_goal", 9999.0) + 90.0
-            # shot_quality is the "high"/"medium"/"low" string in this engine.
-            _qv = shot_quality
-            if isinstance(_qv, str):
-                _qv = {"high": 0.85, "medium": 0.45, "low": 0.15}.get(_qv, 0.45)
-            try:
-                _qv = float(_qv)
-            except (TypeError, ValueError):
-                _qv = 0.45
+            _qv = SHOT_QUALITY_VALUE.get(shot_quality, shot_quality)
             _traffic = shot_type in (ShotType.TIP_IN, ShotType.DEFLECTION,
                                      ShotType.REBOUND) or _qv >= 0.75
             # Net-front slot shots through bodies are traffic too, even at

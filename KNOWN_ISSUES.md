@@ -1,6 +1,6 @@
 # Known issues
 
-Current version is **0.26.105** (the `VERSION` file is the source of
+Current version is **0.26.106** (the `VERSION` file is the source of
 truth). This list was last fully audited at 0.26.48 on 2026-12-26
 (beta8; BETA8_AUDIT_20261226.md) and has **not** been re-audited line
 by line since -- not for 0.26.97-0.26.102. Some items below may

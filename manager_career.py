@@ -416,10 +416,10 @@ class BoardSystem:
         return self._apply_delta(total, today_iso, channel="press")
 
     def record_big_event(self, kind: str) -> int:
-        """Off-ice events: 'good_trade', 'bad_trade', 'star_signing',
-        'star_leaves', 'scandal'."""
+        """Off-ice events: 'star_signing', 'star_leaves', 'scandal'.
+        Trades go through record_trade."""
         deltas = {
-            "good_trade": 4, "bad_trade": -5, "star_signing": 6,
+            "star_signing": 6,
             "star_leaves": -7, "scandal": -10,
         }
         delta = deltas.get(kind, 0)
@@ -428,6 +428,10 @@ class BoardSystem:
         if delta:
             self._apply_delta(delta, "", channel="big_event")
         return delta
+
+    def record_trade(self, delta: float) -> int:
+        """Confidence change from trade_reaction. One trade, one verdict."""
+        return self._apply_delta(int(round(delta)), "", channel="big_event")
 
     def _sack_threshold(self) -> int:
         """D2 (2026-09-30): the board's sack line follows the club's

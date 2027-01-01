@@ -111,5 +111,6 @@ def test_hub_inbox_unread_from_team_inbox_is_read():
 def test_hub_streak_str_counts_run():
     from native_ui.main_window import HubPage
     assert HubPage._streak_str(["L", "W", "W", "W"]) == "W3"
-    assert HubPage._streak_str(["W", "OTL", "L"]) == "L2"
+    # An overtime loss is its own streak in NHL standings, not part of L.
+    assert HubPage._streak_str(["W", "OTL", "L"]) == "L1"
     assert HubPage._streak_str([]) == "—"

@@ -295,6 +295,7 @@ class GameManager(MultiplayerMixin, CaptaincyMixin, InboxMixin):
             board=_SN(
                 sacked=False,
                 record_result=_noop,
+                record_trade=_noop,
                 on_hired=_noop,
                 last_crisis=None,
                 season_wins=0,
@@ -5586,7 +5587,10 @@ NHL League Office""",
         if _demand >= 0.65 and _clause_kind == "none":
             _asking = int(_asking * 1.08)
 
-        return _asking
+        # A GM with a poor name pays up to 6% more.
+        from reputation_system import gm_ask_premium
+        return int(_asking * gm_ask_premium(
+            team if team is not None else getattr(self, "user_team", None)))
 
     def _finalize_contract_signing(self, person, salary, years, asking_price,
                                    extension):
@@ -5628,6 +5632,10 @@ NHL League Office""",
                 player=person)
         _cap_sys = getattr(getattr(self, 'league', None),
                            'salary_cap_system', None)
+        # Judge the deal against the market, read before this deal moves
+        # it. Callers pass the agreed salary as the ask, which made every
+        # signing "fair" and left the GM's name untouched.
+        _market_ask = self._fa_asking_price(person, team=self.user_team)
         # Track market-setting contracts (star + top-5 AAV)
         _set_market = False
         try:
@@ -5658,7 +5666,7 @@ NHL League Office""",
         try:
             from reputation_system import evaluate_contract_decision
             _cd = evaluate_contract_decision(
-                person, salary, asking_price,
+                person, salary, _market_ask,
                 team=self.user_team, league=self.league,
                 market_setter=bool(_set_market))
             if _cd.get("story"):
@@ -14455,22 +14463,47 @@ NHL League Office""",
                 if _res:
                     self._deliver_intl_card(_res)
 
-        # Hub prompt: once per (event, year)
-        try:
-            event = get_todays_event(today)
-        except Exception as e:
-            debug_print(f"Event-day detection failed: {e}")
-            return
-        if not event:
-            return
-        prompted = [tuple(p) for p in (getattr(league, 'event_day_prompted', None) or [])]
-        key = (event, year)
-        if key in prompted:
-            return
-        prompted.append(key)
-        league.event_day_prompted = [list(p) for p in prompted]
-        # Defer the prompt so the daily sim UI finishes updating first
-        self.after(500, lambda ev=event: self._prompt_event_day_safe(ev))
+        self._notify_event_day(today, year, league)
+
+    def _notify_event_day(self, today, year, league) -> None:
+        """Mail the user on draft day, deadline day and when free agency
+        opens, plus the April expiring-contract reminder. Each goes out
+        once a year; the sent list is saved with the league."""
+        from event_day_hubs import EVENT_MAIL, is_draft_day
+        _md = (today.month, today.day)
+        due = []
+        if is_draft_day(today):
+            due.append("draft")
+        if self.is_trade_deadline_day():
+            due.append("deadline")
+        # The offseason jumps to July 1, so allow a few days to catch up.
+        if (7, 1) <= _md <= (7, 7):
+            due.append("free_agency")
+        if (4, 1) <= _md <= (6, 14):
+            due.append("ufa_reminder")
+        sent = [tuple(p) for p in (league.event_day_prompted or [])]
+        for event in due:
+            if (event, year) in sent:
+                continue
+            if event == "ufa_reminder":
+                from rfa_system import pending_ufa_reminder
+                mail = pending_ufa_reminder(self.user_team)
+                if mail is None:
+                    continue
+                mail += ("contracts", "Open Contracts")
+            else:
+                mail = EVENT_MAIL[event]
+            from game_classes import EmailMessage
+            subject, body, screen, button = mail
+            self.send_email_to_user(EmailMessage(
+                sender="League Office", sender_type="League",
+                subject=subject, content=body, date_sent=today,
+                category="Contracts" if event == "ufa_reminder"
+                else "League",
+                is_important=True, action_type="open_screen",
+                action_data={"screen": screen, "label": button}))
+            sent.append((event, year))
+        league.event_day_prompted = [list(p) for p in sent]
 
     def _get_developable_attributes(self, player):
         """Get list of attributes that can develop for a player"""
@@ -17055,6 +17088,10 @@ NHL League Office""",
             import reputation_system as rs
         except ImportError:
             return
+        # Trades made this past year: did they turn out as they looked?
+        from trade_reaction import review_trades
+        review_trades(self.league, self.current_date.isoformat(),
+                      {self.user_team.team_name: self.career.board})
         # Resolve the Cup champion from the playoff window, if one was played.
         champion_name = None
         bracket = None

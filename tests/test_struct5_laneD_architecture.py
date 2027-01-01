@@ -31,6 +31,10 @@ Update 2026-12-31 (v102 integrator): census had drifted to 359
 closure == allowlist at 359 before lane E, then 360 after lane E
 added prospect_world (spec allowlist +1). Count updated only;
 closure == allowlist remains exact.
+Update 2026-12-31 (PD-46): 359. visual_identity_system left the
+bundle with its last import, a broken call in watch.py; allowlist
+synced, closure == allowlist still exact.
+Then 360 with trade_reaction (PD-52), allowlist synced.
 
 Modal truth (beta24 footage: Continue modal stuck at 0% -- the
 single-day worker reports no fraction): SimProgressDialog starts

@@ -221,17 +221,16 @@ class TestScreenRegistryCensus(unittest.TestCase):
 
 
 class TestCiRunsGuards(unittest.TestCase):
-    def test_workflow_runs_guard_suites(self):
-        with open(os.path.join(
-                ROOT, ".github/workflows/build-native.yml")) as fh:
-            wf = fh.read()
-        for suite in ("tests/test_r18_bundle_hygiene.py",
-                      "tests/test_fresh_audit2_guards.py",
-                      "tests/test_struct3_laneD_ui.py",
-                      "tests/test_struct3_laneD_architecture.py"):
-            self.assertIn(suite, wf,
-                          f"CI does not run {suite} (evidence "
-                          "substitution: guard exists, never executes)")
+    def test_release_waits_for_every_test_file(self):
+        """The release job needs the full suite, which runs every file."""
+        def read(rel):
+            with open(os.path.join(ROOT, rel), encoding="utf-8") as fh:
+                return fh.read()
+        build = read(".github/workflows/build-native.yml")
+        self.assertIn("uses: ./.github/workflows/tests.yml", build)
+        self.assertRegex(build, r"needs: \[[^\]]*full-suite[^\]]*\]")
+        self.assertIn("python tests/run_all.py",
+                      read(".github/workflows/tests.yml"))
 
 
 if __name__ == "__main__":

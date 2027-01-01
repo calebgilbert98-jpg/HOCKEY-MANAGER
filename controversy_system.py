@@ -445,7 +445,7 @@ def review_goal_scoring_play(sim: Any, attacking_team: Any, defending_team: Any,
         from reputation_system import get_rivalry_heat
         rivalries = getattr(sim, "rivalries", None)
         if rivalries is not None and get_rivalry_heat(
-                rivalries, defending_team, attacking_team) >= 50:
+                rivalries, defending_team, attacking_team)["heat"] >= 50:
             adversity += 0.10
     except Exception:
         pass
@@ -588,7 +588,8 @@ def maybe_pot_stirring(sim: Any) -> bool:
             from reputation_system import get_rivalry_heat
             rivalries = getattr(sim, "rivalries", None)
             if rivalries is not None:
-                mult += get_rivalry_heat(rivalries, team, opp) / 150.0
+                mult += get_rivalry_heat(
+                    rivalries, team, opp)["heat"] / 150.0
         except Exception:
             pass
         try:

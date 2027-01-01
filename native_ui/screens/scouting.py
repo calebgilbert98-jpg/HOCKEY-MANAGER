@@ -26,6 +26,8 @@ import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
 from PySide6.QtCore import Qt
 
+from scouting import (ALL_SCOUT_REGIONS as _ALL_SCOUT_REGIONS,
+                      get_scout_region as _get_scout_region)
 from .base import BaseScreen, SortItem
 from .fog_display import ovr_estimate, ovr_estimate_tip, pot_band
 from ..widgets.player_table import PlayerTable
@@ -359,12 +361,12 @@ class AssignDialog(QDialog):
             if "scout" in role.lower():
                 jpa = int(getattr(s, "judging_player_ability", 0) or 0)
                 jpp = int(getattr(s, "judging_player_potential", 0) or 0)
-                beat = getattr(s, "region", None) or getattr(s, "beat", None)
+                beat = _scout_beat(self.game, s)
                 label = getattr(s, "full_name", getattr(s, "name", "?"))
                 if jpa or jpp:
                     label += f"  (ability {jpa} · potential {jpp})"
                 if beat:
-                    label += f"  · beat: {_humanize(beat)}"
+                    label += f"  · beat: {beat}"
                 self._scout_combo.addItem(label, s)
 
     def _filter_prospects(self, text):
@@ -484,11 +486,17 @@ class AssignDialog(QDialog):
                 "(report reaches 'A' accuracy, then the assignment closes).")
 
 
+def _scout_beat(game, scout):
+    """The beat the engine is scouting for this scout, or None."""
+    return _get_scout_region(_resolve_gm(game), scout)
+
+
 class BeatDialog(QDialog):
     """Assign a scout to a regional beat."""
 
-    REGIONS = ["OHL", "WHL", "QMJHL", "USHL", "NCAA", "SHL", "Liiga",
-               "KHL", "Czech", "Slovakia", "Switzerland", "Germany"]
+    # The beats the engine actually scouts. The old list ("OHL",
+    # "Czech", ...) matched none of them.
+    REGIONS = list(_ALL_SCOUT_REGIONS)
 
     def __init__(self, game, parent=None):
         super().__init__(parent)
@@ -540,12 +548,6 @@ class BeatDialog(QDialog):
             import scouting as _sm
             if hasattr(_sm, "set_scout_region"):
                 _sm.set_scout_region(gm, scout, None)
-            # Also clear on the scout object directly as fallback.
-            try:
-                setattr(scout, "region", None)
-                setattr(scout, "beat", None)
-            except Exception:
-                pass
             modal.information(
                 self, "Recall",
                 f"{getattr(scout, 'full_name', getattr(scout, 'name', '?'))} "
@@ -1594,21 +1596,8 @@ class ScoutingScreen(BaseScreen):
                 modal.warning(self, "Beat", "Select a scout.")
                 return
             try:
-                # Direct game call (web: POST /api/scouting/assign)
-                try:
-                    import scouting as _sm
-                    if hasattr(_sm, "apply_region_assignment"):
-                        _sm.apply_region_assignment(
-                            self.game,
-                            getattr(scout, "id", None), region)
-                except Exception:
-                    pass
-                # Also set on the scout object directly as fallback
-                try:
-                    setattr(scout, "region", region)
-                    setattr(scout, "beat", region)
-                except Exception:
-                    pass
+                import scouting as _sm
+                _sm.set_scout_region(_resolve_gm(self.game), scout, region)
                 self.refresh()
             except Exception as e:
                 modal.warning(self, "Beat", f"Failed: {e}")
@@ -2009,11 +1998,11 @@ class ScoutingScreen(BaseScreen):
         self._beat_list.clear()
         beats = 0
         for s in staff:
-            region = getattr(s, "region", None) or getattr(s, "beat", None)
+            region = _scout_beat(self.game, s)
             if region:
                 sname = getattr(s, "full_name", getattr(s, "name", "?"))
                 self._beat_list.addItem(
-                    f"{_humanize(sname)}: {_humanize(region)}")
+                    f"{_humanize(sname)}: {region}")
                 beats += 1
         if getattr(self, "_beat_box", None) is not None:
             self._beat_box.setTitle(f"Regional Beats ({beats})")
@@ -2126,8 +2115,7 @@ class ScoutingScreen(BaseScreen):
                     getattr(s, "role", ""))).split(".")[-1]), None),
                 (str(jpa) if jpa else "—", jpa),
                 (str(jpp) if jpp else "—", jpp),
-                (_humanize(getattr(s, "region", None)
-                           or getattr(s, "beat", None) or "—"), None),
+                (_scout_beat(self.game, s) or "—", None),
                 (str(n_assign), n_assign),
                 (str(getattr(s, "age", "?")),
                  int(getattr(s, "age", 0) or 0)),
@@ -2152,8 +2140,7 @@ class ScoutingScreen(BaseScreen):
             jpps = [int(getattr(x, "judging_player_potential", 0) or 0)
                     for x in scouts]
             on_beat = sum(1 for x in scouts
-                          if getattr(x, "region", None)
-                          or getattr(x, "beat", None))
+                          if _scout_beat(self.game, x))
             self._staff_summary.setText(
                 f"<b>{len(scouts)} scouts</b> · avg ability "
                 f"{round(sum(jpas)/len(jpas)) if jpas else '—'} · "

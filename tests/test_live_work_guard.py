@@ -19,8 +19,6 @@ SKIP = {"archive", ".git", "tests", "__pycache__", "ux_mockups", "qtstub",
 
 # Existing cases only. Delete an entry when it is fixed; never add one.
 KNOWN_UNDEFINED = {
-    # Event-day hub prompt: the Tk prompt was never ported to Qt.
-    ("game_manager.py", "_daily_international_window", "get_todays_event"),
     # Unreachable or uncalled leftovers from main.py.
     ("game_classes.py", "_check_team_constraints_flexible", "nhl_teams"),
     ("game_classes.py", "_check_team_constraints_flexible",
@@ -146,3 +144,15 @@ def test_restored_work_still_present():
                 missing.append(f"{rel}: {what}")
     assert not missing, (
         "live work was overwritten (stale tree pushed?): %s" % missing)
+
+
+def test_no_retired_file_is_back_in_the_root():
+    """Old-copy pushes bring these back; the release build checks too."""
+    import importlib.util
+    path = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "packaging", "check_legacy_root.py")
+    spec = importlib.util.spec_from_file_location("check_legacy_root", path)
+    guard = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(guard)
+    assert guard.returned() == []

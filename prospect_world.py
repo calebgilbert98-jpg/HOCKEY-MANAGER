@@ -296,7 +296,7 @@ def stamp_player(league, player, code: Optional[str] = None,
         counter[code] = n + 1
         by_league[code] = club
     st["club"] = club
-    st["club_name"] = next(c["full"] for c in clubs if c["id"] == club)
+    st["club_name"] = plg._club(league, code, club)["full"]
     if changed or not st.get("minutes"):
         # Role from displayed grade + age vs league par (the same
         # current-ability target create_prospect deals to), avoiding

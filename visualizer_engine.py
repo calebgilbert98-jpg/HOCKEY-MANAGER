@@ -1982,7 +1982,7 @@ _TYPE_PRIORITY = {
 # 1.1 -> 1.6 so dense action slows without lying about time.
 PRESENT_BASE_RATE = 5.0  # beta15 Caleb beta14 too fast; EHM clock/action split, middle of 4.0/6.0
 PRESENT_DEAD_RATE = 15.0    # fast-forward ceiling in commentary-free gaps
-PRESENT_MIN_RATE = 2.0      # floor while a visual/commentary queue drains
+PRESENT_MIN_RATE = 1.6      # floor while a visual/commentary queue drains
 # Legibility floors at the fastest user speed: dwell scales with
 # speed but a highlight line stays newest >=0.8 wall-s and a routine
 # line >=0.10 even at 4x (beta12: goal dwell collapsed to 0.4).
@@ -2015,7 +2015,7 @@ _DWELL_WALL_S = {
     # 0.40 was measured and rejected: lag p95 +0.3 game-s at base
     # 4.6 for gap p50 0.42 vs 0.38 -- readability already fixed by
     # variety, dwell only needs a nudge.
-    "battle": 0.32, "line_change": 0.28, "pass": 0.29,
+    "battle": 0.32, "line_change": 0.28, "pass": 0.34,
 }
 _SYNC_HIGHLIGHTS = frozenset({
     "goal", "fight", "brawl", "penalty_shot", "milestone",

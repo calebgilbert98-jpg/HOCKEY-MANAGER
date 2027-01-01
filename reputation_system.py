@@ -369,6 +369,16 @@ def update_player_reputation(
     return player.reputation
 
 
+def _seeded_career(staff: Any) -> int:
+    """Career reputation, seeded first if nothing has touched it yet.
+    Adding to the raw 0 turned a GM's first signing of the year into a
+    fall from about 60 to the bottom of the league."""
+    if not (getattr(staff, "career_reputation", 0)
+            or getattr(staff, "reputation_history", None)):
+        return seed_staff_reputation(staff)
+    return int(staff.career_reputation or 0)
+
+
 def update_staff_reputation(staff: Any, team_win_pct: float = 0.5,
                             championships: int = 0,
                             jack_adams: bool = False) -> int:
@@ -381,19 +391,20 @@ def update_staff_reputation(staff: Any, team_win_pct: float = 0.5,
     """
     ensure_reputation_fields(staff)
     try:
-        current = getattr(staff, "career_reputation", 0) or 0
+        current = _seeded_career(staff)
         # Win% swing capped at +/-5 per season; Cups are the big movers.
         swing = max(-5, min(5, int((team_win_pct - 0.5) * 10)))
         target = max(0, min(100, current + swing + championships * 12
                             + (8 if jack_adams else 0)))
-        if target != current:
-            staff.career_reputation = target
-            staff.reputation_history.append({
-                "date": _now().isoformat(),
-                "reputation": staff.career_reputation,
-                "reason": "season_update",
-            })
-        return staff.career_reputation
+        # Logged even when the number holds: these entries are the
+        # season count that gm_tenure_years reads.
+        staff.career_reputation = target
+        staff.reputation_history.append({
+            "date": _now().isoformat(),
+            "reputation": target,
+            "reason": "season_update",
+        })
+        return target
     except Exception:
         return getattr(staff, "career_reputation", 0) or 0
 
@@ -445,7 +456,7 @@ def record_controversy_event(
 
     entity.controversy = max(0, min(CONTROVERSY_MAX, entity.controversy + bump))
     entity.controversy_history.append({
-        "date": game_date or date.today().isoformat(),
+        "date": game_date or _now().isoformat(),
         "type": event_type,
         "severity": severity,
         "description": description,
@@ -571,7 +582,7 @@ def award_championship(entity: Any, season_year: int = None) -> int:
             except Exception:
                 pass
         if hasattr(entity, "career_reputation"):
-            entity.career_reputation = min(100, entity.career_reputation + 8)
+            entity.career_reputation = min(100, _seeded_career(entity) + 8)
             return entity.career_reputation
         entity.reputation = min(REPUTATION_MAX, (entity.reputation or 0) + 8)
         entity.reputation_history.append({
@@ -5185,14 +5196,16 @@ def record_game_incident(rivalries: list, team_a: Any, team_b: Any,
         if not r:
             if _ekey(team_a) == _ekey(team_b):
                 return {"recorded": False, "reason": "a team cannot feud with itself"}
+            # Not "regional": that origin never cools below 30, so one
+            # fight made two strangers rivals for good.
             r = add_rivalry(rivalries, team_a, team_b, "team_team", 15,
-                            "regional",
+                            "heavy_hits",
                             f"{_ename(team_a)} vs {_ename(team_b)}: bad blood started here.")
         log = r.get("incidents")
         if not isinstance(log, list):
             r["incidents"] = log = []
         log.append({"kind": kind, "detail": detail,
-                    "date": date.today().isoformat()})
+                    "date": _now().isoformat()})
         # Narrative-ledger bridge: the normalized record keeps the same
         # facts so rivalry, media, fans, history and inbox all read one
         # source. The rivalry store above stays the system of record.
@@ -5205,7 +5218,7 @@ def record_game_incident(rivalries: list, team_a: Any, team_b: Any,
                     teams=[getattr(team_a, "team_name", ""),
                            getattr(team_b, "team_name", "")],
                     facts={"incident_kind": kind, "detail": detail,
-                           "date": date.today().isoformat()},
+                           "date": _now().isoformat()},
                     weight=int(INCIDENT_WEIGHTS.get(kind, 30) or 30),
                     text=detail or kind,
                 )
@@ -6285,7 +6298,7 @@ def _nudge_gm_rep(team: Any, delta: int, reason: str) -> None:
         return
     try:
         ensure_reputation_fields(gm)
-        cur = int(getattr(gm, "career_reputation", 0) or 0)
+        cur = _seeded_career(gm)
         gm.career_reputation = max(0, min(100, cur + delta))
         gm.reputation_history.append({"date": _now().isoformat(),
                                      "reputation": gm.career_reputation,
@@ -6537,16 +6550,14 @@ def gm_stature(team: Any) -> int:
 
 
 def gm_tenure_years(team: Any) -> int:
-    """Distinct calendar years with any reputation history: seasons in the
-    GM's chair. Never raises."""
+    """Seasons completed in this chair. Never raises.
+
+    Capped by years_with_team, which restarts when a GM changes clubs."""
     try:
         gm = _team_gm_staff(team)
-        years = set()
-        for e in (getattr(gm, "reputation_history", None) or []):
-            d = (e or {}).get("date", "") or ""
-            if len(d) >= 4 and d[:4].isdigit():
-                years.add(d[:4])
-        return len(years)
+        seasons = sum((e or {}).get("reason") == "season_update"
+                      for e in (getattr(gm, "reputation_history", None) or []))
+        return min(seasons, int(getattr(gm, "years_with_team", 0) or 0))
     except Exception:
         return 0
 
@@ -6861,7 +6872,6 @@ def _notify_respect_tier_change(league: Any, team_a: Any, team_b: Any,
     """Inbox note when a respect tier changes and the user is one side."""
     try:
         from game_classes import EmailMessage, is_human_managed
-        from datetime import date as _date
         teams = _league_teams(league)
         user_team = next((x for x in teams if is_human_managed(x)), None)
         if user_team is None:
@@ -6889,7 +6899,7 @@ def _notify_respect_tier_change(league: Any, team_a: Any, team_b: Any,
                      f"({old_t} -> {new_t}). Fair dealing builds it; "
                      f"hardball erodes it. It fades toward his stature "
                      f"over time -- nothing here is permanent."),
-            date_sent=_date.today(),
+            date_sent=_now(),
             is_important=False,
             category="League",
             priority=2,
@@ -7162,98 +7172,53 @@ def note_scandal(board: Any) -> bool:
     return False
 
 
-def record_trade_outcome(league: Any, team_a: Any, team_b: Any, ratio_a: float,
-                         board_a: Any = None) -> Dict[str, Any]:
-    """Score a completed trade's fallout. Never raises.
+def record_fleece(league: Any, winner: Any, loser: Any) -> None:
+    """The losing GM holds it against the winner: heat up, respect down."""
+    add_rivalry(
+        _rivalry_store(league), gm_persona(loser), gm_persona(winner),
+        "gm_gm", 40, "trade_fleece",
+        f"{_ename(gm_persona(loser))} got worked by "
+        f"{_ename(gm_persona(winner))} in a lopsided deal.", grudge=50)
+    record_gm_dealing(league, winner, loser, -6, "fleece")
 
-    ratio_a = value team A receives / value team A gives (>=1 means A won).
-    Muck's rule: a trade never moves league-wide stature -- other GMs don't
-    grade your deals. The fallout lands where it belongs: the fans/room
-    cheer a fleece and fume when you get worked for a key piece (dynamics
-    feed), the owners react through the board, and the counterparty holds
-    a personal grudge (pairwise gm_gm heat, not league opinion).
+
+def record_trade_outcome(league: Any, team_a: Any, team_b: Any,
+                         ratio_a: float, upset_a: bool = False,
+                         upset_b: bool = False) -> Dict[str, Any]:
+    """What a completed trade does between the two GMs.
+
+    ratio_a = value team A receives / value team A gives. A trade never
+    moves league-wide stature: other GMs don't grade your deals.
+
+    Chris's ruling (2026-12-31): a lopsided deal costs respect only when
+    the losing side's fans, room or board are upset with it. Otherwise
+    nothing moves on the day, because the first season decides whether
+    it was a fleece (trade_reaction.review_trades). Fan, room and board
+    reactions live in trade_reaction.
     """
-    out: Dict[str, Any] = {"heat": 0, "notes": []}
-    try:
-        ratio = float(ratio_a)
-    except Exception:
-        return out
-    try:
-        aname = _ename(gm_persona(team_a))
-        if ratio >= 1.30:
-            # The building loves a fleece; the owners too. The GM on the
-            # other end remembers -- personally.
-            try:
-                record_team_event(
-                    team_a, "trade_fleece",
-                    f"{aname} worked the phones and won the deal. "
-                    f"The fans are buzzing.",
-                    morale_delta=2, tone="up")
-            except Exception:
-                pass
-            try:
-                store = _rivalry_store(league) if league is not None else []
-                r = add_rivalry(
-                    store, gm_persona(team_b), gm_persona(team_a), "gm_gm",
-                    40, "trade_fleece",
-                    f"{_ename(gm_persona(team_b))} got worked by {aname} "
-                    f"in a lopsided deal.",
-                    grudge=50)
-                if r:
-                    out["heat"] = 40
-            except Exception:
-                pass
-            out["notes"].append("fans cheer the fleece")
-            # Muck D48 2026-10-01: NO respect-sting on fleeces. There is no
-            # objective league-wide fairness judge. The teeth stay in the
-            # counterparty's personal grudge (already recorded), fans/room,
-            # and owners' board. Respect only nudges the trade pass.
-            if board_a is not None:
-                try:
-                    board_a.record_big_event("good_trade")
-                except Exception:
-                    pass
-        elif ratio <= 0.75:
-            # Took too little for a key piece: the room and the fans groan,
-            # the owners notice. The league's opinion of you doesn't move.
-            try:
-                record_team_event(
-                    team_a, "trade_fleeced",
-                    f"{aname} sold low and the fans know it. The building "
-                    f"is restless.",
-                    morale_delta=-2, tone="down")
-            except Exception:
-                pass
-            out["notes"].append("fans fume at the sell-low")
-            if board_a is not None:
-                try:
-                    board_a.record_big_event("bad_trade")
-                except Exception:
-                    pass
-        elif 0.90 <= ratio <= 1.10:
-            # Fair dealing builds the personal ledger: mutual respect up,
-            # no stature swing either way. D48 (Muck 2026-10-02): route
-            # through record_gm_dealing so the recency-weighted ledger,
-            # diminishing returns, and tier-change notifications engage.
-            try:
-                record_gm_dealing(league, team_a, team_b, 4, "fair_deal")
-            except Exception:
-                pass
-            out["notes"].append("a fair deal -- respect grows")
-    except Exception:
-        pass
-    # D48: every completed trade writes to the deal ledger, not just fair
-    # ones. The ledger drives diminishing returns and respect trends.
-    try:
-        _outcome = "fair_deal" if 0.90 <= ratio <= 1.10 else (
-            "fleece" if ratio >= 1.30 else ("fleeced" if ratio <= 0.75 else "deal"))
-        # Only record once — the fair branch already called it above.
-        if _outcome != "fair_deal":
-            _delta = 6 if _outcome == "fleece" else (-4 if _outcome == "fleeced" else 2)
-            record_gm_dealing(league, team_a, team_b, _delta, _outcome)
-    except Exception:
-        pass
-    return out
+    ratio = float(ratio_a)
+    if 0.90 <= ratio <= 1.10:
+        record_gm_dealing(league, team_a, team_b, 4, "fair_deal")
+        return {"heat": 0, "notes": ["a fair deal -- respect grows"]}
+    if ratio >= 1.30 or ratio <= 0.75:
+        a_won = ratio > 1
+        winner, loser = (team_a, team_b) if a_won else (team_b, team_a)
+        record_team_event(
+            winner, "trade_fleece",
+            f"{_ename(gm_persona(winner))} won the deal on paper.",
+            morale_delta=2, tone="up")
+        upset = upset_b if a_won else upset_a
+        if upset:
+            record_fleece(league, winner, loser)
+            record_team_event(
+                loser, "trade_fleeced",
+                f"{_ename(gm_persona(loser))} sold low and the building "
+                f"knows it.", morale_delta=-2, tone="down")
+            return {"heat": 40, "notes": ["the other GM took it personally"]}
+        record_gm_dealing(league, team_a, team_b, 0, "lopsided")
+        return {"heat": 0, "notes": ["the first season will tell"]}
+    record_gm_dealing(league, team_a, team_b, 2, "deal")
+    return {"heat": 0, "notes": []}
 
 
 def gm_board_drift(board: Any, team: Any) -> int:

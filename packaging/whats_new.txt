@@ -1,3 +1,14 @@
+What's new in Puck Dynasty 0.26.106
+==================================
+0.26.106 (2026-12-31)
+- Trades: fans, the dressing room, the board and the other GM react to who moved and why, not just to value. Trades are judged again after their first season.
+- You get mail on draft day, deadline day and when free agency opens, and a reminder in April about players who can leave.
+- GM reputation, respect and feuds now work as intended. Your name affects what free agents ask for.
+- Fictional universes use invented prospect leagues and clubs. The normal game keeps the real names.
+- Watched games: saves and rebounds depend on how dangerous the shot was, and commentary is easier to follow in busy stretches.
+- Starting a second career without closing the game no longer carries over data from the first.
+- Still a playtest build, not beta.
+
 What's new in Puck Dynasty 0.26.105
 ==================================
 0.26.105 (2026-12-31)
