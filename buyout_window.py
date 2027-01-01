@@ -20,6 +20,7 @@ BuyoutCalculatorView._confirm_buyout user path calls it too.
 """
 
 import random
+from datetime import date
 
 # Tuning knobs -----------------------------------------------------------
 # Minimum year-1 cap savings for a buyout to be worth the future dead cap.
@@ -483,8 +484,8 @@ def _queue_user_buyout_message(league, team, app, season_year):
                 f"{_money(cd['annual_dead'])}/yr × {cd['dead_years']}, "
                 f"saves {_money(cd['savings_y1'])} this season.{flag}")
         lines.append("")
-        lines.append("Decide on each below. Undecided players stay put — "
-                     "the window closes June 30.")
+        lines.append("Decide on each below by July 3. Undecided players "
+                     "stay put.")
     msg = EmailMessage(
         sender="Assistant GM",
         sender_type="Staff",
@@ -494,7 +495,10 @@ def _queue_user_buyout_message(league, team, app, season_year):
         category="Contracts",
         is_important=True,
         requires_response=bool(cards),
-        action_type="buyout_window",
+        # Nothing to decide, nothing to wait for. Otherwise the summer's first
+        # playable day is July 1, so the answer is due after it.
+        action_type="buyout_window" if cards else "",
+        response_deadline=date(int(season_year) + 1, 7, 3) if cards else None,
         action_data={"cards": cards,
                      "team_id": getattr(team, "id", None),
                      "season_year": season_year,

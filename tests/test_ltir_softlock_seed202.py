@@ -120,6 +120,7 @@ def test_healed_ir_auto_returns_while_spot_open():
     gm.user_team = t
     gm.news_log = []
     gm.current_date = date(2032, 1, 15)
+    gm._return_healed_reserve_players()
     blocker = gm._ltir_compliance_blocker()
     # ParkedStar (88) returns first; active count never exceeds 23.
     assert irs.ir_status_of(healed_ir[0]) == "None"

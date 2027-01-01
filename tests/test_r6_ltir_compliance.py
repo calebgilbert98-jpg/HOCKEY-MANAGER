@@ -208,6 +208,7 @@ def test_r6_blocker_auto_returns_affordable_healed_player():
     gm.user_team = t
     gm.news_log = []
     gm.current_date = date(2026, 11, 1)
+    gm._return_healed_reserve_players()
     assert gm._ltir_compliance_blocker() is None, \
         "affordable player must auto-return, not block"
     assert irs.ir_status_of(star) == "None"

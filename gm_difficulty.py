@@ -90,3 +90,71 @@ def stamp(league, level) -> str:
         except Exception:
             pass
     return lvl
+
+
+# ---------------------------------------------------------------------------
+# The career's own rules: the setup wizard's other switches.
+# ---------------------------------------------------------------------------
+# One career runs per process, so the engines read one live copy. It is set
+# when a career starts and again when one is loaded (older saves: defaults).
+
+@dataclass(frozen=True)
+class CareerRules:
+    injuries: bool = True         # "Injuries": off means nobody gets hurt
+    morale: bool = True           # "Morale system": off holds it level
+    difficulty: str = "Normal"    # Rookie / Normal / Veteran / Legend
+    trade_difficulty: str = "Realistic"
+
+    @property
+    def injury_rate(self) -> float:
+        """Share of the league injury rate that applies."""
+        return 1.0 if self.injuries else 0.0
+
+    @property
+    def trade_ask(self) -> float:
+        """How much more (or less) AI GMs want from a human GM."""
+        return (1.0
+                + {"Rookie": -0.04, "Veteran": 0.03,
+                   "Legend": 0.06}.get(self.difficulty, 0.0)
+                + {"Easy": -0.05, "Hard": 0.05,
+                   "Very Hard": 0.10}.get(self.trade_difficulty, 0.0))
+
+    @property
+    def board_blame(self) -> float:
+        """How hard the board takes a bad result."""
+        return {"Rookie": 0.75, "Veteran": 1.15,
+                "Legend": 1.35}.get(self.difficulty, 1.0)
+
+
+#: Where morale has no effect in any engine.
+NEUTRAL_MORALE = 70
+
+_career_rules = CareerRules()
+
+
+def career_rules() -> CareerRules:
+    return _career_rules
+
+
+def set_career_rules(values=None) -> CareerRules:
+    """Make `values` (wizard or save, unknown keys ignored) the live rules."""
+    global _career_rules
+    fields = CareerRules.__dataclass_fields__
+    _career_rules = CareerRules(
+        **{k: v for k, v in dict(values or {}).items() if k in fields})
+    return _career_rules
+
+
+def career_rules_dict() -> dict:
+    return {k: getattr(_career_rules, k)
+            for k in CareerRules.__dataclass_fields__}
+
+
+def hold_morale_level(league) -> None:
+    """Morale system off: nobody's mood moves, so nothing reads one."""
+    if _career_rules.morale:
+        return
+    for team in getattr(league, "teams", None) or []:
+        for bucket in ("roster", "ahl_roster", "prospects"):
+            for player in getattr(team, bucket, None) or []:
+                player.morale = NEUTRAL_MORALE

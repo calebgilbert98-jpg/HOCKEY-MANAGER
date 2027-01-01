@@ -346,6 +346,31 @@ def get_composite_ratings(player):
             for key in _COMPOSITES}
 
 
+# What a player brings to a game played without him on the ice shift by
+# shift: the quick sim's expected goals. Weights per composite, then the
+# line (slope, intercept) that puts the result on the overall scale, measured
+# over three generated leagues (correlation with overall .95 to .98).
+_GAME_VALUE = {
+    "forward": ({"finishing": .30, "chance_creation": .30,
+                 "defensive_play": .15, "puck_retrieval": .10,
+                 "skating": .10, "physicality": .05}, 1.01, 0.56),
+    "defense": ({"defensive_play": .40, "chance_creation": .20,
+                 "skating": .15, "puck_retrieval": .10,
+                 "physicality": .10, "finishing": .05}, 0.925, 5.23),
+    "goalie": ({"goalie_save": 1.0}, 1.09, -7.57),
+}
+
+
+def game_value(player) -> float:
+    """A player's worth to one game, from his composites; overall scale."""
+    pos = getattr(getattr(player, "primary_position", None), "name", "")
+    weights, slope, base = _GAME_VALUE[
+        "goalie" if pos == "GOALIE" else
+        "defense" if "DEFENSE" in pos else "forward"]
+    return base + slope * sum(raw_composite(player, key) * weight
+                              for key, weight in weights.items())
+
+
 # ---------------------------------------------------------------------------
 # Composite floor helper (Muck 2026-10-02)
 # ---------------------------------------------------------------------------

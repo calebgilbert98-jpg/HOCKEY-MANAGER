@@ -298,7 +298,8 @@ class BoardSystem:
 
     def _dampen_negative(self, delta: int, today_iso: str = "") -> int:
         """Apply the patience model to a negative delta. Min -1."""
-        d = delta / max(0.7, self.patience_factor)
+        from gm_difficulty import career_rules
+        d = delta * career_rules().board_blame / max(0.7, self.patience_factor)
         if self._on_or_after(today_iso, self.patience_until):
             d *= 0.5                      # owner publicly backed you
         if self._on_or_after(today_iso, self.refusal_hangover_until):

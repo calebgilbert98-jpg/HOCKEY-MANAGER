@@ -543,6 +543,9 @@ class _Side:
                         "blocks": 0, "takeaways": 0, "giveaways": 0,
                         "pim": 0, "penalties": 0, "plus_minus": 0,
                         "toi_s": 0.0, "fo_wins": 0, "fo_losses": 0}
+                    # A special-teams man outside the even-strength
+                    # eighteen shoots too.
+                    self.finish[p.id] = shooter_skill_composite(p)
                     self.gw.setdefault(
                         p.id, _weights([p], "goal")[0]
                         * self.factor(p, "PP"))

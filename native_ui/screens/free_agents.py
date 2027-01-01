@@ -435,7 +435,7 @@ def _market_data(game):
 
 def _frenzy_active(game):
     try:
-        is_free_agency_day = importlib.import_module("event_day_hubs").is_free_agency_day
+        from event_days import is_free_agency_day
         d = safe_call(lambda: getattr(game, "current_date", None), context="free_agents/frenzy_date")
         return bool(is_free_agency_day(d))
     except Exception:

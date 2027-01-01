@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt
 
+from ..safe import safe_call
 from .base import (BaseScreen, clear_layout, make_tiles,
                    make_section_header, soul_hero, team_accent)
 from .depth_common import (history_of, all_players, pos_label, make_table,

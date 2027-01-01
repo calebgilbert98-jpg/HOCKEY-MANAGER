@@ -456,9 +456,11 @@ def resolve_consideration(app, league, pid):
                 except Exception:
                     pass
                 if _offer.get("is_user"):
-                    _sign_user_winner(app, league, player, aav, years,
-                                      signing_bonus=int(
-                                          _offer.get("signing_bonus", 0) or 0))
+                    if not _sign_user_winner(
+                            app, league, player, aav, years,
+                            signing_bonus=int(
+                                _offer.get("signing_bonus", 0) or 0)):
+                        continue
                 else:
                     if not _sign_ai_winner(app, league, player,
                                            _offer.get("team"), aav, years,
@@ -484,6 +486,15 @@ def resolve_consideration(app, league, pid):
             user_in = any(bool(o.get("is_user")) for o in offers)
             if user_in and not winner.get("is_user"):
                 _notify_user_loss(app, player, winner, len(offers))
+            # The same news for every other club a person runs.
+            from game_classes import is_human_managed
+            for o in offers:
+                club = o.get("team")
+                if not o.get("is_user") and club is not None \
+                        and is_human_managed(club) \
+                        and o.get("team_id") != winner.get("team_id"):
+                    _notify_user_loss(app, player, winner, len(offers),
+                                      club=club)
         except Exception:
             pass
         _fire_headline(app, league, cons, stage="signed", winner=winner,
@@ -520,13 +531,24 @@ def _sign_user_winner(app, league, player, aav, years, signing_bonus=0):
                     f"ban is still in effect.")
             except Exception:
                 pass
-            return
+            return False
         # Pool check (parity with _sign_ai_winner, lane2 round 3):
         # if he already signed elsewhere mid-window, the user path
         # still finalized him onto the user roster -- duplicate.
         _pool = getattr(league, "free_agents", None)
         if isinstance(_pool, list) and player not in _pool:
-            return
+            return False
+        # Cap first, so a refused deal never charges the owner's bonus.
+        from salary_cap_system import signing_fits
+        ok, _why = signing_fits(app.user_team, player, aav, years,
+                                current_date=getattr(app, "current_date",
+                                                     None))
+        if not ok:
+            app._signing_refusal = (
+                "it no longer fits under the salary cap"
+                if _why == "over_cap" else str(_why).replace("_", " "))
+            app._report_refused_signing(player, aav, years, aav, False)
+            return False
         # Owner cash budget: charge the signing bonus (if any).
         try:
             _sb = int(signing_bonus or 0)
@@ -541,7 +563,7 @@ def _sign_user_winner(app, league, player, aav, years, signing_bonus=0):
                             f"-- over the remaining player budget.")
                     except Exception:
                         pass
-                    return
+                    return False
                 _c = getattr(player, "contract", None)
                 if _c is not None:
                     _c.signing_bonus = _sb
@@ -549,9 +571,13 @@ def _sign_user_winner(app, league, player, aav, years, signing_bonus=0):
             pass
         player.salary = aav
         player.contract_years = years
-        app._finalize_contract_signing(player, aav, years, aav, False)
+        if app._finalize_contract_signing(
+                player, aav, years, aav, False) is False:
+            app._report_refused_signing(player, aav, years, aav, False)
+            return False
+        return True
     except Exception:
-        pass
+        return False
 
 
 def _sign_ai_winner(app, league, player, team, aav, years, signing_bonus=0):
@@ -658,7 +684,7 @@ def _sign_ai_winner(app, league, player, team, aav, years, signing_bonus=0):
     return False
 
 
-def _notify_user_loss(app, player, winner, n_bidders):
+def _notify_user_loss(app, player, winner, n_bidders, club=None):
     """Inbox: you lost the bidding war."""
     try:
         from game_classes import EmailMessage
@@ -685,6 +711,9 @@ def _notify_user_loss(app, player, winner, n_bidders):
             msg.date_sent = msg.game_date_sent
         except Exception:
             pass
+        if club is not None:
+            app.send_email_to_team(club, msg)
+            return
         send = getattr(app, "send_email_to_user", None)
         if callable(send):
             send(msg)

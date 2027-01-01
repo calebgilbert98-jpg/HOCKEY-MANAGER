@@ -61,6 +61,8 @@ import threading
 import time
 from typing import Dict, List, Optional, Tuple
 
+import user_paths
+
 from . import PROTOCOL_VERSION
 from . import acting_host as AH
 from . import protocol as P
@@ -79,7 +81,7 @@ WELCOME_TIMEOUT = 10.0
 SEND_TIMEOUT = 10.0
 
 #: Single rotating emergency fallback written on every STATE_SYNC.
-CLIENT_FALLBACK_PATH = os.path.join("saves", "checkpoints",
+CLIENT_FALLBACK_PATH = os.path.join(user_paths.saves_dir(), "checkpoints",
                                     "client_last_sync.hm")
 
 

@@ -1704,11 +1704,19 @@ class PlayoffBracket:
         # Bank the trophy immediately so the player's case shows it even if
         # the user quits before the offseason rollover.
         try:
-            from accolades import bank_accolade
+            from accolades import apply_major_award_bump, bank_accolade
             from coach_records import season_label
             league = getattr(self, "league", None)
             year = int(getattr(league, "season_year", 2025) or 2025)
             bank_accolade(winner, "conn_smythe", season_label(year))
+            # A young winner's ceiling goes up now that the trophy is his
+            # (one bump a season, whichever award lands first).
+            bumped, old, new, _key = apply_major_award_bump(
+                winner, year, ["conn_smythe"])
+            news = getattr(getattr(self, "app", None), "add_news", None)
+            if bumped and callable(news):
+                news(f"🏆 {self.conn_smythe_name} wins the Conn Smythe "
+                     f"Trophy! Potential rises from {old} to {new}.")
         except Exception:
             pass
         return winner

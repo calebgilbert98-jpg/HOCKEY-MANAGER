@@ -7669,8 +7669,25 @@ class MainWindow(QMainWindow):
         self._notify_warning("Multiplayer disconnected", reason)
 
     def _notify_mp_trade_offer(self, *args, **kwargs):
-        self._refresh_inbox_ui()
-        self._notify_info("Trade offer", "A new trade offer is waiting.")
+        """Offers normally reach the Multiplayer screen first; this answers
+        one that arrives while that screen isn't listening."""
+        payload = args[0] if args else {}
+        gm = getattr(self.game, "game_manager", None) or self.game
+        if payload.get("offer_id") not in (
+                getattr(gm, "_mp_pending_offers", None) or {}):
+            return   # answered there already, or on a client
+        from .screens.multiplayer import MultiplayerScreen
+        from .dialogs import modal
+        from PySide6.QtWidgets import QMessageBox
+        reply = modal.question(
+            self, "Trade Offer",
+            f"{payload.get('from_manager', '?')} "
+            f"({payload.get('from_team', '?')}) offers a trade:\n\n"
+            f"{MultiplayerScreen._offer_text(payload.get('offer') or {})}"
+            f"\n\nAccept?", QMessageBox.Yes | QMessageBox.No)
+        gm._mp_answer_trade_offer(
+            payload["offer_id"],
+            "accept" if reply == QMessageBox.Yes else "reject")
 
     def _notify_mp_ntc_request(self, *args, **kwargs):
         self._notify_info("No-trade request",

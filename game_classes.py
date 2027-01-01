@@ -2,6 +2,7 @@
 # game_classes.py
 # A refactored and improved version focusing on structure, scalability, and clarity.
 
+import logging
 import importlib  # R18 deferred Tk-module imports
 import random
 import itertools
@@ -21,6 +22,9 @@ DEBUG_ENABLED = _os.environ.get("PUCK_DYNASTY_DEBUG", "").lower() in ("1", "true
 # First season of a new career. Player, contract and cap data are 2026-27,
 # so the start year must not follow the PC clock into the next year.
 START_SEASON_YEAR = 2026
+
+
+_log = logging.getLogger(__name__)
 
 
 def debug_print(*args, **kwargs):
@@ -187,6 +191,16 @@ def snapshot_team_lines(team):
         lineup = getattr(team, "lineup", None)
         if not isinstance(lineup, dict) or not lineup:
             return None
+        if not (lineup.get("Forwards") or lineup.get("Defense")):
+            # Saved from the Lines screen: one key per slot, no groups.
+            from position_training import canonical_lineup_slots
+            slots = canonical_lineup_slots(lineup)
+            lineup = {
+                "Forwards": [[slots.get(f"{pos}{n}")
+                              for pos in ("LW", "C", "RW")]
+                             for n in range(1, 5)],
+                "Defense": [[slots.get(f"D{2 * n - 1}"), slots.get(f"D{2 * n}")]
+                            for n in range(1, 4)]}
 
         def _pid(p):
             try:
@@ -919,7 +933,7 @@ class Player:
     # Personal information with realistic defaults
     nationality: str = "Canada"
     birthplace: str = "Unknown"
-    height: str = field(default_factory=lambda: f"{random.randint(5, 6)}'{random.randint(6, 11)}\"")  # 5'6" to 6'11"
+    height: str = field(default_factory=lambda: "{}'{}\"".format(*divmod(random.randint(69, 77), 12)))  # 5'9" to 6'5"
     weight: int = field(default_factory=lambda: random.randint(160, 230))  # 160-230 lbs
     handedness: str = field(default_factory=lambda: random.choice(["Left", "Right"]))
     birth_date: str = field(default_factory=lambda: f"{random.randint(1995, 2006)}-{random.randint(1, 12):02d}-{random.randint(1, 28):02d}")
@@ -1294,15 +1308,6 @@ class Player:
     stick_side: int = field(default_factory=lambda: random.randint(GameBalance.DEFAULT_MIN_ATTRIBUTE, GameBalance.DEFAULT_MAX_ATTRIBUTE))
     breakaway_skill: int = field(default_factory=lambda: random.randint(GameBalance.DEFAULT_MIN_ATTRIBUTE, GameBalance.DEFAULT_MAX_ATTRIBUTE))
     
-    # Waiver attributes
-    on_waivers: bool = False
-    waiver_days: int = 0
-    nhl_games_played: int = 0  # career NHL GP; seeded at generation, accrued per game played
-    # New-CBA paper-transaction rule (2026): a player assigned (loaned) to
-    # the AHL must play at least one AHL game before he can be recalled.
-    # None = grandfathered (old save / never assigned) -> recall OK.
-    ahl_games_since_assignment: Optional[int] = None
-
     def __setstate__(self, state):
         """Backfill fields added after old saves were pickled (never raises)."""
         try:
@@ -1327,10 +1332,6 @@ class Player:
             _u = sum(_d[i] for i in range(4)) / 255.0  # 0..4, mean 2
             self.morale = max(35, min(95, int(round(
                 70 + (_u - 2.0) / 0.577 * 11))))
-        if self.primary_position == PlayerPosition.CENTER:
-            self.faceoffs = random.randint(30, 45)
-        elif self.primary_position == PlayerPosition.GOALIE:
-            self.goaltending = random.randint(30, 45)
         # Deal favorite numbers once -- position-aware pools, never re-dealt.
         try:
             if not self.preferred_number:
@@ -1668,8 +1669,8 @@ class Player:
         "C+": {"development_speed": 0.9, "peak_age": 28},
         "C":  {"development_speed": 0.8, "peak_age": 28},
         "C-": {"development_speed": 0.7, "peak_age": 29},
+        "D+": {"development_speed": 0.65, "peak_age": 29},
         "D":  {"development_speed": 0.6, "peak_age": 30},
-        "D+": {"development_speed": 0.6, "peak_age": 30},
         "F":  {"development_speed": 0.5, "peak_age": 31},
     }
 
@@ -2116,9 +2117,11 @@ class Player:
 
     @property
     def value(self):
-        """Calculate player's market value based on attributes and performance."""
-        # Base value determined by overall rating
-        base_value = self.overall_rating() * 100000
+        """Market value from what the league believes he is, and production."""
+        from grade_ladder import grade_value
+        from salary_cap_system import market_pricing_overall
+        rating = market_pricing_overall(self)
+        base_value = rating * 100000
         
         # Age modifier - players in their prime (23-29) get premium
         age_modifier = 1.0
@@ -2136,13 +2139,14 @@ class Player:
             position_modifier = 1.1
         elif self.primary_position == PlayerPosition.GOALIE:
             # Goalies have different value curve
-            position_modifier = 1.0 if self.overall_rating() >= 75 else 0.9
+            position_modifier = 1.0 if rating >= 75 else 0.9
         
         # Potential modifier for young players
         potential_modifier = 1.0
         if self.age <= 25:
-            potential_map = {'A': 1.5, 'B': 1.3, 'C': 1.1, 'D': 1.0, 'F': 0.9}
-            potential_modifier = potential_map.get(self.potential_grade, 1.0)
+            potential_map = {'A+': 1.6, 'A': 1.5, 'B': 1.3, 'C': 1.1, 'D': 1.0, 'F': 0.9}
+            potential_modifier = grade_value(
+                self.potential_grade, potential_map, 1.0)
         
         # Stats performance bonus (simplified for now)
         stats = getattr(self, 'stats', None)
@@ -2527,7 +2531,8 @@ def _shift_staff_attributes(staff, delta) -> None:
         try:
             v = getattr(staff, attr, None)
             if v is not None:
-                setattr(staff, attr, max(25, min(97, int(v) + delta)))
+                v = int(v)
+                setattr(staff, attr, max(min(v, 25), min(99, v + delta)))
         except Exception:
             pass
     try:
@@ -3913,11 +3918,7 @@ class ScoutingReport:
         
         return min(1.0, base_reliability * scout_skill + exp_bonus + interview_bonus)
 
-    def update_report(self, player: Player, scout: Staff):
-        """Updates the report with enhanced EHM-style scouting mechanics."""
-        self.viewings += 1
-        self.last_viewed = datetime.now()
-        
+    def _set_viewing_context(self, player):
         # Determine competition level
         if player.age < 20:
             competition_levels = ["Junior A", "Junior B", "College", "International Junior"]
@@ -3933,7 +3934,17 @@ class ScoutingReport:
             self.region_coverage = random.choice(["Western Canada", "Eastern Canada", "USA West", "USA East", "USA Central"])
         else:
             self.region_coverage = random.choice(["North America", "Europe", "International"])
+
+    def update_report(self, player: Player, scout: Staff):
+        """Updates the report with enhanced EHM-style scouting mechanics."""
+        self.viewings += 1
+        self.last_viewed = datetime.combine(
+            career_today(), datetime.min.time())
         
+        # Where he was first seen stays with the report
+        if self.competition_level in ("", "Unknown"):
+            self._set_viewing_context(player)
+
         # Calculate accuracy based on viewings, scout skill, and role match
         base_viewings = self.viewings
         
@@ -4004,14 +4015,14 @@ class ScoutingReport:
         # Potential scouting accuracy based on JPP
         jpp = scout.judging_player_potential
         
-        potential_grades = ["F", "D", "C-", "C", "C+", "B-", "B", "B+", "A-", "A", "A+"]
+        potential_grades = Player.POTENTIAL_LADDER
         # Scouts see through to the TRUE grade (hidden gem mechanic): a great
         # scout's report centers on what the kid really is, not the label.
         _true_g = (getattr(player, "true_potential_grade", "") or
                    getattr(player, "potential_grade", "C") or "C").strip().upper()
         if _true_g not in potential_grades:
-            _true_g = {"D+": "D"}.get(_true_g, _true_g[:1])
-        true_index = potential_grades.index(_true_g) if _true_g in potential_grades else 5
+            _true_g = _true_g[:1]
+        true_index = potential_grades.index(_true_g) if _true_g in potential_grades else 6
         
         # Variance decreases with higher JPP (normalize 1-100 -> 1-20
         # first; raw JPP made this always 1, so scout quality never
@@ -4282,6 +4293,24 @@ class ScoutingReport:
         except Exception:
             return None
 
+# The career's calendar. Mail, reports and pick dates run on it; the PC
+# clock is only for code with no career loaded.
+_career_clock = None
+
+
+def set_career_clock(read):
+    """`read()` gives the running career's date, or None."""
+    global _career_clock
+    _career_clock = read
+
+
+def career_today() -> date:
+    today = _career_clock() if _career_clock is not None else None
+    if isinstance(today, datetime):
+        return today.date()
+    return today if isinstance(today, date) else date.today()
+
+
 # --- Email and Inbox System (EHM-style) ---
 @dataclass
 class EmailMessage:
@@ -4291,7 +4320,7 @@ class EmailMessage:
     sender_type: str = "System"  # "System", "Agent", "Scout", "Media", "Owner", "Player", "Staff"
     subject: str = ""
     content: str = ""
-    date_sent: date = field(default_factory=date.today)
+    date_sent: date = field(default_factory=career_today)
     date_read: Optional[date] = None
     is_read: bool = False
     is_important: bool = False
@@ -4330,17 +4359,17 @@ class EmailMessage:
         """Mark this email as read."""
         if not self.is_read:
             self.is_read = True
-            self.date_read = date.today()
+            self.date_read = career_today()
     
     def is_overdue(self) -> bool:
         """Check if this email's response is overdue."""
         if self.requires_response and self.response_deadline:
-            return date.today() > self.response_deadline
+            return career_today() > self.response_deadline
         return False
     
     def get_age_days(self) -> int:
         """Get the age of this email in days."""
-        return (date.today() - self.date_sent).days
+        return (career_today() - self.date_sent).days
 
     def to_dict(self) -> dict:
         """Pickle-free dict form for save files and multiplayer snapshots."""
@@ -4564,7 +4593,7 @@ class EmailInbox:
         """Remove messages older than the auto-delete threshold."""
         # Age runs on the career's calendar: its newest mail, not the PC clock.
         newest = max((m.date_sent for m in self.messages),
-                     default=date.today())
+                     default=career_today())
         cutoff_date = newest - timedelta(days=self.auto_delete_after_days)
         initial_count = len(self.messages)
         kept = [msg for msg in self.messages
@@ -4578,7 +4607,7 @@ class EmailInbox:
             self.unread_count = max(0, self.unread_count - dropped_unread)
         deleted_count = initial_count - len(self.messages)
         if deleted_count > 0:
-            print(f"Auto-deleted {deleted_count} old email messages")
+            _log.debug("auto-deleted %d old messages", deleted_count)
 
 class EmailGenerator:
     """Generates realistic emails for various game events, similar to EHM."""
@@ -4601,7 +4630,7 @@ class EmailGenerator:
             content=content,
             category="Trade",
             requires_response=True,
-            response_deadline=date.today() + timedelta(days=3),
+            response_deadline=career_today() + timedelta(days=3),
             priority=3,
             related_team=offering_team
         )
@@ -4666,7 +4695,7 @@ class EmailGenerator:
             content=content,
             category="Contracts",
             requires_response=True,
-            response_deadline=date.today() + timedelta(days=7),
+            response_deadline=career_today() + timedelta(days=7),
             priority=2,
             related_player_id=player_name
         )
@@ -4687,7 +4716,7 @@ class EmailGenerator:
             content=content,
             category="Media",
             requires_response=True,
-            response_deadline=date.today() + timedelta(days=2),
+            response_deadline=career_today() + timedelta(days=2),
             priority=1
         )
     
@@ -5250,10 +5279,10 @@ class Team:
     def get_players_by_position(self, position: PlayerPosition) -> List[Player]:
         return [p for p in self.roster if p.primary_position == position]
 
-    def get_starting_goalie(self) -> Player:
+    def get_starting_goalie(self) -> Optional[Player]:
         goalies = self.get_players_by_position(PlayerPosition.GOALIE)
         if not goalies:
-            return Player("Default", "Goalie", 99, PlayerPosition.GOALIE, goaltending=1)
+            return None
         return max(goalies, key=lambda g: g.overall_rating())
     
     def validate_staff_structure(self) -> Dict[str, List[str]]:
@@ -5471,7 +5500,7 @@ class Team:
         # Update pick ownership
         pick.traded_from = self.team_name
         pick.current_team = to_team
-        pick.trade_date = str(date.today())
+        pick.trade_date = str(career_today())
         
         # Remove from this team's picks
         self.draft_picks[pick.year].remove(pick)
@@ -5654,7 +5683,7 @@ def _clear_career_caches() -> None:
     import sys
     for module, name in _CAREER_CACHES:
         if module in sys.modules:
-            getattr(sys.modules[module], name).clear()
+            getattr(sys.modules[module], name, {}).clear()
 
 
 @dataclass
@@ -5867,7 +5896,8 @@ class League:
     # v6: daily pacing floor scales with league size (universe packs:
     # small slates no longer end at Christmas).
     # v7: fractional rest-day pacing for sub-1-game/day slates.
-    SCHEDULE_CACHE_VERSION = 7
+    # v8: games placed last keep out of the breaks and have a start time.
+    SCHEDULE_CACHE_VERSION = 8
     SCHEDULE_CACHE_DIR = _os.path.join("saves", "schedule_cache")
 
     def _schedule_cache_path(self, season_year, seed):
@@ -5878,7 +5908,13 @@ class League:
         raw = (f"v{self.SCHEDULE_CACHE_VERSION}|{season_year}|{seed}|"
                f"g{getattr(self, 'season_games_count', 84)}|{teams_key}")
         digest = hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
-        return _os.path.join(self.SCHEDULE_CACHE_DIR,
+        # Next to the saves, wherever the game was started from. A test or
+        # tool that sets its own folder keeps it.
+        folder = self.SCHEDULE_CACHE_DIR
+        if folder == League.SCHEDULE_CACHE_DIR and not _os.path.isabs(folder):
+            import user_paths
+            folder = _os.path.join(user_paths.saves_dir(), "schedule_cache")
+        return _os.path.join(folder,
                              f"template_{season_year}_{digest}.json.gz")
 
     def _load_schedule_template(self, season_year, seed):
@@ -6599,6 +6635,10 @@ class League:
                     if team1_name in teams_playing_today or team2_name in teams_playing_today:
                         continue  # Skip - one of the teams already has a game today
                     
+                    is_back_to_back_team1 = team1_name in games_by_date.get(
+                        current_date - timedelta(days=1), set())
+                    is_back_to_back_team2 = team2_name in games_by_date.get(
+                        current_date - timedelta(days=1), set())
                     # Relaxed constraints in emergency mode
                     if not emergency_mode:
                         # ENHANCED RULE: Prevent 3+ consecutive games with stricter enforcement
@@ -6619,9 +6659,6 @@ class League:
                             continue  # Would create 3+ consecutive games - forbidden
                         
                         # PROGRESSIVE back-to-back limits with IMPROVED logic
-                        is_back_to_back_team1 = team1_played_yesterday
-                        is_back_to_back_team2 = team2_played_yesterday
-                        
                         # Realistic back-to-back budget: 12-16 per team over the
                         # season, matching the real NHL. Tighter early (when
                         # dates are plentiful), slightly looser late.
@@ -6675,12 +6712,11 @@ class League:
                     team_games_scheduled[team1_name] += 1
                     team_games_scheduled[team2_name] += 1
                     
-                    # Update back-to-back counters only if not in emergency mode
-                    if not emergency_mode or (is_back_to_back_team1 or is_back_to_back_team2):
-                        if is_back_to_back_team1:
-                            team_back_to_backs[team1_name] += 1
-                        if is_back_to_back_team2:
-                            team_back_to_backs[team2_name] += 1
+                    # Update back-to-back counters
+                    if is_back_to_back_team1:
+                        team_back_to_backs[team1_name] += 1
+                    if is_back_to_back_team2:
+                        team_back_to_backs[team2_name] += 1
                     
                     # Remove this matchup from remaining
                     remaining_matchups.pop(i)
@@ -6792,7 +6828,11 @@ class League:
             remaining_matchups = self._force_schedule_remaining(
                 remaining_matchups, nhl_teams, nhl_games, games_by_date,
                 team_last_played, team_second_last_played, team_games_scheduled,
-                season_start, season_end
+                season_start, season_end,
+                breaks=[b for b in (calendar_events.get(k) for k in (
+                    'thanksgiving_break', 'christmas_break',
+                    'all_star_break', 'olympic_break'))
+                    if isinstance(b, tuple) and len(b) == 2]
             )
             print(f"After force-schedule: {len(remaining_matchups)} still unscheduled")
         
@@ -6846,15 +6886,31 @@ class League:
     
     def _force_schedule_remaining(self, remaining_matchups, nhl_teams, nhl_games, games_by_date,
                                    team_last_played, team_second_last_played, team_games_scheduled,
-                                   season_start, season_end):
+                                   season_start, season_end, breaks=()):
         """Force-schedule games that couldn't be placed in the main loop.
         
-        Tries every date in the season for each remaining matchup.
+        Tries every date in the season for each remaining matchup, the
+        days outside ``breaks`` first.
         Only enforces hard constraints: no same-day doubleheaders, no 3-in-a-row.
         Returns list of matchups that still couldn't be scheduled (should be empty).
         """
         from datetime import timedelta
-        
+
+        if breaks:
+            on_break = {start + timedelta(days=n) for start, end in breaks
+                        for n in range((end - start).days + 1)}
+            blocked = {d: set(games_by_date.get(d, ())) for d in on_break}
+            everyone = {t.team_name for t in nhl_teams}
+            try:
+                for d in on_break:
+                    games_by_date[d] = everyone
+                remaining_matchups = self._force_schedule_remaining(
+                    remaining_matchups, nhl_teams, nhl_games, games_by_date,
+                    team_last_played, team_second_last_played,
+                    team_games_scheduled, season_start, season_end)
+            finally:
+                games_by_date.update(blocked)
+
         still_remaining = []
         
         for team1, team2, venue in remaining_matchups:
@@ -6903,6 +6959,7 @@ class League:
                     'date': check_date,
                     'home_team': team1 if venue == 'HOME' else team2,
                     'away_team': team2 if venue == 'HOME' else team1,
+                    'time': time(19, 0),
                     'league': 'NHL'
                 }
                 nhl_games.append(game_data)
@@ -8769,6 +8826,7 @@ class League:
             # decrement, so the net effect is the season doesn't burn a
             # year. Only players stamped by finalize_elc_signing carry
             # the slide state -- older saves simply don't slide.
+            _slid = False
             try:
                 _elc_c = getattr(player, "contract", None)
                 _elc_on = bool(getattr(_elc_c, "entry_level", False))
@@ -8790,6 +8848,7 @@ class League:
                             _gp_s,
                             getattr(player, "birth_date", ""),
                             getattr(player, "elc_signed_season", None)):
+                        _slid = True
                         _elc_c.years_remaining = \
                             int(_elc_c.years_remaining) + 1
                         player.elc_slides_used = \
@@ -8862,8 +8921,17 @@ class League:
             except Exception:
                 pass
             player.stats = PlayerStats()
-            player.plus_minus = 0
-            player.penalty_minutes = 0
+            sync_player_stat_mirrors(player)
+            # A signed pro has one more season behind him: waiver exemption,
+            # free agency and arbitration all count these. A season his
+            # entry-level deal slid (or a teenager's short look) is not one.
+            if (player.id in nhl_ids or player.id in ahl_ids) and not _slid \
+                    and getattr(player, "contract", None) is not None \
+                    and not getattr(player, "rights_team", ""):
+                player.pro_seasons_accrued = int(getattr(
+                    player, "pro_seasons_accrued", 0) or 0) + 1
+                player.seasons_played = int(getattr(
+                    player, "seasons_played", 0) or 0) + 1
             # W4 (injury system): days_missed is the SEASON count -- the
             # player card reads it as "Days Missed (Season)". It was seeded
             # at generation and never reset; the recovery tick now
@@ -9035,6 +9103,15 @@ class League:
             # staffer into the free-agent pool (HC expiry auto-promotes
             # an in-house successor). News is flushed to the inbox by
             # _start_offseason.
+            # Retirees go first, or an expiring one is re-signed and the
+            # market hires one who is about to leave.
+            _gone = {id(_s) for _s in _retirees}
+            for _owner, _name in [
+                    (_t, "staff") for _t in self.teams] + [
+                    (self, "free_agent_staff"), (self, "overseas_staff")]:
+                _lst = getattr(_owner, _name, None)
+                if _gone and _lst:
+                    _lst[:] = [_s for _s in _lst if id(_s) not in _gone]
             try:
                 _cn = tick_staff_contracts(self)
                 if _cn:
@@ -9062,24 +9139,6 @@ class League:
                              or []) + [str(_m) for _m in _mn])
             except Exception:
                 pass
-            for _s in _retirees:
-                # Identity removal: Staff dataclass __eq__ compares
-                # every field; `in`/`remove` paid it per element
-                # across every club list.
-                try:
-                    _lists = [getattr(_t, "staff", None)
-                              for _t in self.teams]
-                    _lists.append(getattr(self, "free_agent_staff", None))
-                    _lists.append(getattr(self, "overseas_staff", None))
-                    for _lst in _lists:
-                        if _lst is None:
-                            continue
-                        for _i, _e in enumerate(_lst):
-                            if _e is _s:
-                                del _lst[_i]
-                                break
-                except Exception:
-                    pass
             if _retirees:
                 _box = getattr(self, "staff_retirement_news", None)
                 if not isinstance(_box, list):
@@ -9209,7 +9268,13 @@ class League:
                 self.salary_cap_system = cap_sys
             _old_cap = int(getattr(cap_sys, "current_cap", 0) or 0)
             new_cap = cap_sys.advance_cap_year(self.season_year)
+            from salary_cap_system import MAX_CAP
+            from waiver_logic import _is_nhl_team
             for team in self.teams:
+                if not _is_nhl_team(team):
+                    continue
+                if (getattr(team, "salary_cap", 0) or 0) > MAX_CAP:
+                    continue   # a career started with the cap off
                 team.salary_cap = new_cap
                 team._cap_season_year = int(self.season_year)
                 # An explicit pack floor scales with its cap.
@@ -9535,12 +9600,9 @@ class League:
             # Owner cash budget (Eastside): the ELC signing bonus must
             # fit the remaining player budget.
             if signing_bonus > 0:
-                try:
-                    from salary_cap_system import charge_signing_bonus as _chgb
-                    if not _chgb(team_obj, signing_bonus):
-                        return False
-                except Exception:
-                    pass
+                from salary_cap_system import charge_signing_bonus as _chgb
+                if not _chgb(team_obj, signing_bonus):
+                    return False
             _draft_year = getattr(player, "drafted_year", 0) or 0
             _minor_max = elc_minor_salary_max(_draft_year or season_year)
             if ahl_salary is None:
@@ -9730,7 +9792,8 @@ class League:
                             continue
                         if base_year - dy < 5:
                             continue
-                        if player in fa_pool: fa_pool.remove(player)
+                        fa_pool[:] = [p for p in fa_pool if p is not player]
+                        archive_deleted_player(self, player, base_year)
                         player.team_name = "Retired"
                         player.drafted_year = 0
                         news.append(
@@ -9938,7 +10001,9 @@ class League:
                         existing.add((int(py), int(pr), po))
                     except (TypeError, ValueError):
                         continue
-        for team in self.teams:
+        from waiver_logic import _is_nhl_team
+        nhl = [t for t in self.teams if _is_nhl_team(t)]
+        for team in nhl or self.teams:
             team.initialize_draft_picks(future_years,
                                         existing_identities=existing)
 

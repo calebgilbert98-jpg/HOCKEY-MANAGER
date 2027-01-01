@@ -303,6 +303,10 @@ class MultiplayerScreen(BaseScreen):
             b.clicked.connect(
                 lambda _=False, d=decision: self._on_ruling(d))
             rul_btns.addWidget(b)
+        seat = QPushButton("Release absent GM's club")
+        seat.setCursor(Qt.PointingHandCursor)
+        seat.clicked.connect(self._on_release_club)
+        rul_btns.addWidget(seat)
         rul_lay.addLayout(rul_btns)
         self._rulings_note = QLabel(
             "Violations are shown, never auto-fixed. Exempt stands "
@@ -1032,6 +1036,27 @@ class MultiplayerScreen(BaseScreen):
         elif kind == "mp_refresh":
             pass
 
+    @staticmethod
+    def _offer_text(offer):
+        """A serialized offer (GameManager._mp_serialize_offer) in words,
+        from the side of the GM who is asked."""
+        def side(players, picks):
+            kept = offer.get("retention") or {}
+            rows = []
+            for p in offer.get(players) or []:
+                row = (f"  {p.get('name', '?')} ({p.get('pos', '?')}), "
+                       f"${int(p.get('salary', 0) or 0):,}")
+                if kept.get(str(p.get("id", ""))):
+                    row += f", {kept[str(p['id'])]}% retained"
+                if p.get("clause"):
+                    row += f", {p['clause']}"
+                rows.append(row)
+            rows += [f"  {k.get('desc', '?')} pick"
+                     for k in offer.get(picks) or []]
+            return "\n".join(rows) or "  Nothing"
+        return (f"You get:\n{side('players_out', 'picks_out')}\n\n"
+                f"You send:\n{side('players_in', 'picks_in')}")
+
     def _show_trade_offer_dialog(self, payload):
         game = self._game()
         if game is None:
@@ -1040,7 +1065,7 @@ class MultiplayerScreen(BaseScreen):
         from_team = payload.get("from_team", "?")
         from_manager = payload.get("from_manager", "?")
         offer = payload.get("offer", {})
-        detail = str(offer)[:500] if offer else "(no details)"
+        detail = self._offer_text(offer)
         reply = modal.question(
             self, "Trade Offer",
             f"{from_manager} ({from_team}) offers a trade:\n\n{detail}\n\nAccept?",
@@ -1224,6 +1249,28 @@ class MultiplayerScreen(BaseScreen):
                 f"{r['team']} — {r['detail']}{tag}")
             item.setData(Qt.UserRole, (r["team"], r["kind"]))
             self._rulings_list.addItem(item)
+
+    def _on_release_club(self):
+        """Host: pick a club whose GM is gone and give it back to the AI."""
+        gm = self._game()
+        gm = getattr(gm, "game_manager", None) or gm
+        if self._role != "host" or getattr(gm, "mp_host", None) is None:
+            self._log_msg("Only the host can release a club.")
+            return
+        names = [t.team_name for t in gm.league.teams
+                 if getattr(t, "is_human_managed", False)
+                 and t is not gm.user_team
+                 and gm._mp_peer_session_for_team(t.team_name) is None]
+        if not names:
+            self._log_msg("Every club held by a GM has its GM connected.")
+            return
+        from PySide6.QtWidgets import QInputDialog
+        name, ok = QInputDialog.getItem(
+            self, "Release club",
+            "The AI will run this club and its GM loses the seat:",
+            names, 0, False)
+        if ok:
+            self._log_msg(gm.mp_release_club(name)[1])
 
     def _on_ruling(self, decision):
         if self._role != "host":

@@ -117,6 +117,7 @@ _ENGINE_ALLOWLIST = [
     "game_manager_captaincy",  # 2026-12-31 captaincy extract
     "game_manager_inbox",  # PD-30 2026-12-31 inbox/presser extract
     "gm_difficulty",
+    "event_days",
     "native_ui.screens.club_finances_tab",
     "native_ui.screens.decision_journal",
     "native_ui.screens.universe_packs",
@@ -155,7 +156,6 @@ _ENGINE_ALLOWLIST = [
     "engine_contract",
     "enhanced_practice_system",
     "euro_free_agents",
-    "event_day_hubs",
     "expansion_live",
     "fan_narratives",
     "fan_sentiment",

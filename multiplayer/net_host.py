@@ -17,8 +17,9 @@ Threading model
 * ``state_provider`` is only ever called from the single snapshot
   worker thread (broadcasts, REQUEST_STATE and late-join syncs all
   route through it), never concurrently and never on a peer thread.
-  While ``snapshot_busy`` is set the game layer must not mutate the
-  objects the provider reads; completion is signalled with the
+  While ``snapshot_busy`` is set the game layer holds client actions
+  and day advances; a read torn by the host's own click is retried.
+  Completion is signalled with the
   ``("snapshot_done", {})`` event once the worker is truly idle.
 
 Typical wiring (done by the game, not here)::
@@ -805,9 +806,10 @@ class MultiplayerHost:
         serialization is reading them. Failures also queue an
         ("error", ...) event.
 
-        Threading contract: while snapshot_busy is True, NOBODY may mutate
-        the game objects the state_provider reads -- the GUI enforces this
-        by deferring client actions and refusing day advances.
+        Threading contract: while snapshot_busy is True the game layer
+        defers client actions and refuses day advances. The host's own
+        clicks are not blocked: a read torn by one is taken again
+        (_steady), and the click's own broadcast follows.
         """
         return self._request_snapshot(label, pre_broadcast, None,
                                       checkpoint=checkpoint)
@@ -996,6 +998,19 @@ class MultiplayerHost:
         stripped = SNAP.strip_mp_tokens(data)
         return stripped, game_date, auto_label
 
+    @staticmethod
+    def _steady(read, tries: int = 3):
+        """Read the league, again if the host's own screen changed it
+        meanwhile (a torn read fails the save's count check or trips over
+        a list that changed size)."""
+        for left in range(tries - 1, -1, -1):
+            try:
+                return read()
+            except Exception:
+                if not left:
+                    raise
+                time.sleep(0.25)
+
     def _snapshot_worker(self, label: str,
                          pre_broadcast: Optional[Callable[[], None]],
                          target_session_id: Optional[str] = None,
@@ -1003,10 +1018,11 @@ class MultiplayerHost:
         while True:
             try:
                 if pre_broadcast is not None:
-                    pre_broadcast()
+                    self._steady(pre_broadcast)
                 if self.fog_redact:
                     data, game_date, auto_label = \
-                        self._produce_snapshot_data(label, checkpoint)
+                        self._steady(lambda: self._produce_snapshot_data(
+                            label, checkpoint))
                     self._last_game_date = game_date
                     used_label = label or auto_label
                     if target_session_id is None:
@@ -1022,7 +1038,8 @@ class MultiplayerHost:
                                 "pd-snapshot-1")
                 else:
                     save_bytes, game_date, auto_label, fmt = \
-                        self._produce_snapshot(label, checkpoint)
+                        self._steady(lambda: self._produce_snapshot(
+                            label, checkpoint))
                     self._last_game_date = game_date
                     used_label = label or auto_label
                     if target_session_id is None:

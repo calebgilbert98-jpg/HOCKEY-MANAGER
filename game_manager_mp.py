@@ -93,9 +93,8 @@ class MultiplayerMixin:
         """Toggle host ready state. UI subclasses override."""
         self._ui_notify("mp_host_ready_toggle")
 
-    def _mp_host_ready(self):
-        """Check if host is ready. UI subclasses override."""
-        return False
+    #: The host's own Ready switch.
+    _mp_host_ready = False
 
     def _mp_propose_trade(self, params, team, manager):
         """Route a client's trade proposal: validate + resolve assets
@@ -533,21 +532,11 @@ class MultiplayerMixin:
                     return False, "The trade deadline has passed."
             except Exception:
                 _log.debug("suppressed in _mp_answer_ai_offer", exc_info=True)
-        _orig_ut = getattr(self, "user_team", None)
-        _gm = getattr(self, "game_manager", None)
-        _orig_gm_ut = getattr(_gm, "user_team", None) if _gm else None
-        try:
-            self.user_team = team
-            if _gm is not None:
-                _gm.user_team = team
+        with self._mp_acting_as(team):
             if decision == "accept":
                 ok = tn.accept_negotiation(self, neg.id)
             else:
                 ok = tn.decline_negotiation(self, neg.id)
-        finally:
-            self.user_team = _orig_ut
-            if _gm is not None:
-                _gm.user_team = _orig_gm_ut
         if decision == "decline":
             return (True, "Walked away from the offer.") if ok else \
                 (False, "That offer is no longer on the table.")
@@ -758,9 +747,9 @@ class MultiplayerMixin:
                 return True, f"Kept {player.full_name}."
             _data = getattr(_msg, "action_data", None) or {}
             try:
-                season = int(_data.get("season_year") or season + 1)
+                season = int(_data.get("season_year") or season)
             except Exception:
-                season = season + 1
+                _log.debug("bad season on a buyout card", exc_info=True)
         elif not _buyout:
             return False, "Keeping a player needs the buyout message."
         else:
@@ -821,37 +810,11 @@ class MultiplayerMixin:
             return False, "That player isn't on your club."
         if player not in (getattr(team, "ahl_roster", None) or []):
             return False, "That player isn't in the minors."
-        # New-CBA paper-transaction rule (same as single-player): a
-        # freshly assigned player must play at least one AHL game before
-        # he can be recalled.
-        try:
-            import ahl_system as _ahl_gate_mp
-            _block = _ahl_gate_mp.ahl_recall_block_reason(player)
-        except Exception:
-            _block = None
-        if _block:
-            return False, _block
         if len(getattr(team, "roster", []) or []) >= 23:
             return False, "Roster is full (23)."
-        try:
-            from salary_cap_system import (player_aav as _paav_mp,
-                                           minor_league_cap_charge as _bur_mp)
-            _cost_mp = int(_paav_mp(player) or 0) - int(_bur_mp(player) or 0)
-        except Exception:
-            _cost_mp = int(getattr(getattr(player, "contract", None),
-                                   "salary", 0) or 0)
-        if _cost_mp > self._mp_cap_room(team):
-            return False, "Not enough cap space to recall him."
-        team.ahl_roster.remove(player)
-        team.roster.append(player)
-        # Dressing room: first-time NHL arrival only (guarded inside).
-        try:
-            _dr_arr = importlib.import_module("dressing_room")
-            _dr_arr.cascade_on_arrival(
-                team, player, how="callup",
-                date_str=str(getattr(self, "current_date", "")))
-        except Exception:
-            _log.debug("suppressed in _mp_call_up", exc_info=True)
+        ok, why = self._recall_to_nhl(team, player)
+        if not ok:
+            return False, why
         try:
             self.add_news(f"{player.full_name} recalled by {team.team_name}.")
         except Exception:
@@ -1081,8 +1044,7 @@ class MultiplayerMixin:
         if st.get("team_id") != team.team_name:
             return False, "It's not your pick.", True
         pid = str(params.get("player_id", "") or "")
-        if str(params.get("clock_id", "") or "") \
-                and params.get("clock_id") != st.get("clock_id"):
+        if params.get("clock_id") != st.get("clock_id"):
             return False, "That clock expired -- wait for the next one.", \
                 True
         # Double-submit guard: the first registered pick is final. A
@@ -1445,13 +1407,13 @@ class MultiplayerMixin:
             _legal, _why = True, ""
         if not _legal:
             return False, _why
-        st["done"] = True
         try:
             ok = dm.make_pick(player, enforce_legality=True)
         except Exception as e:
             return False, f"Pick failed: {e}"
         if not ok:
             return False, "Pick didn't commit."
+        st["done"] = True   # only now: a refused pick keeps the clock
         try:
             dm.assign_drafted_player(pick.team, player)
         except Exception:
@@ -1470,11 +1432,19 @@ class MultiplayerMixin:
         view = getattr(self, "_mp_fantasy_view", None)
         if view is not None:
             try:
-                view.after(200, view.continue_auto_draft)
+                self._mp_resume_fantasy_draft(view)
             except Exception:
                 _log.debug("suppressed in _mp_fantasy_draft_pick", exc_info=True)
         return True, (f"Drafted {getattr(player, 'full_name', '?')} "
                       f"(#{st.get('overall', '?')}).")
+
+    @staticmethod
+    def _mp_resume_fantasy_draft(view):
+        if hasattr(view, "after"):
+            view.after(200, view.continue_auto_draft)
+        else:
+            from PySide6.QtCore import QTimer
+            QTimer.singleShot(200, view.continue_auto_draft)
 
     def _mp_find_free_agent(self, player_id):
         pid = str(player_id or "")
@@ -1956,7 +1926,8 @@ class MultiplayerMixin:
                 player, team, aav, years, original_team,
                 league=league, app=self, rng=getattr(self, "_rng", None))
         except Exception:
-            willing, reasons = True, []
+            _log.warning("offer-sheet decision failed", exc_info=True)
+            return False, "His camp couldn't be reached -- try again."
         if not willing:
             _why_txt = f" {reasons[0]}" if reasons else ""
             return False, f"{player.full_name} won't sign.{_why_txt}"
@@ -2072,7 +2043,7 @@ class MultiplayerMixin:
                 view = getattr(self, "_mp_fantasy_view", None)
                 if view is not None:
                     try:
-                        view.after(200, view.continue_auto_draft)
+                        self._mp_resume_fantasy_draft(view)
                     except Exception:
                         _log.debug("suppressed in _mp_on_draft_update", exc_info=True)
             elif _draft == "entry":
@@ -2227,10 +2198,6 @@ class MultiplayerMixin:
         except (TypeError, ValueError):
             duration = 60
         duration = max(15, min(180, duration))
-        try:
-            trainer_quality = int(params.get("trainer_quality", 12))
-        except (TypeError, ValueError):
-            trainer_quality = 12
         _gate_ok, _gate_why = self._practice_gate(player)
         if not _gate_ok:
             return False, _gate_why
@@ -2243,8 +2210,7 @@ class MultiplayerMixin:
             return False, why or "He can't practice right now."
         try:
             session = engine.execute_practice(
-                player, ptype, intensity, duration, trainer_quality,
-                team=team)
+                player, ptype, intensity, duration, team=team)
         except Exception as e:
             return False, f"Session failed: {e}"
         if not session:
@@ -2471,7 +2437,9 @@ class MultiplayerMixin:
         managing their claimed team locally.
         """
         import os
-        _ckpt = os.path.join("saves", "checkpoints", "client_last_sync.hm")
+        from multiplayer.net_client import CLIENT_FALLBACK_PATH
+        _ckpt = getattr(getattr(self, "mp_client", None), "_fallback_path",
+                        None) or CLIENT_FALLBACK_PATH
         if not os.path.exists(_ckpt):
             raise FileNotFoundError(
                 "No fallback checkpoint found (client_last_sync.hm).")
@@ -2537,6 +2505,11 @@ class MultiplayerMixin:
     def _mp_request_save(self, params, team, manager):
         """A client asked the host to save: save canonically and broadcast
         a checkpoint notice so everyone knows the save landed."""
+        import time as _time
+        _now = _time.monotonic()
+        if _now - getattr(self, "_mp_last_client_save", -1e9) < 60:
+            return False, "The host saved less than a minute ago."
+        self._mp_last_client_save = _now
         try:
             _label = f"Save requested by {manager}"
             self.save_manager.save_game()
@@ -3274,7 +3247,8 @@ class MultiplayerMixin:
                     "player_name": getattr(pl, "full_name", ""),
                 }
                 # First session runs now, exactly like the SP assignment.
-                _engine.execute_practice(pl, _ptype, _intensity, 60, 12)
+                _engine.execute_practice(pl, _ptype, _intensity, 60, 12,
+                                         team=team)
                 self._stamp_practice(pl)
                 _applied.append(pl)
             except Exception:
@@ -3489,6 +3463,11 @@ class MultiplayerMixin:
         if decision not in ("accept", "reject"):
             return
         if self.mp_client is None:
+            if getattr(self, "mp_host", None) is not None:
+                self._mp_resolve_trade_response({
+                    "offer_id": offer_id, "decision": decision,
+                    "manager": getattr(self.mp_host, "host_name", "the host")})
+                self.mp_host.broadcast_state_async("trade answered")
             return
         try:
             self.mp_client.send_trade_response(offer_id, decision)
@@ -3859,11 +3838,8 @@ class MultiplayerMixin:
         score_state = str(params.get("score_state", "tied") or "tied")
         if score_state not in ("leading", "trailing", "tied"):
             score_state = "tied"
-        try:
-            rival = bool(params.get("rival", False))
-            streak = int(params.get("streak", 0) or 0)
-        except (TypeError, ValueError):
-            rival, streak = False, 0
+        # What the room knows is the host's to say, not the client's.
+        rival, streak = self._mp_talk_context(team)
         try:
             out = _dr.give_talk(
                 team, tone,
@@ -3876,6 +3852,21 @@ class MultiplayerMixin:
             else "steady"
         return True, f"Team talk delivered ({tone}, {tier})."
 
+    def _mp_talk_context(self, team):
+        """(is tonight's opponent a rival, this club's winning run)."""
+        streak = int(getattr(team, "win_streak", 0) or 0)
+        league = getattr(self, "league", None)
+        today = getattr(self, "current_date", None)
+        for game in getattr(league, "schedule", None) or []:
+            if not isinstance(game, dict) or game.get("date") != today:
+                continue
+            clubs = (game.get("home_team"), game.get("away_team"))
+            if any(club is team for club in clubs):
+                from reputation_system import rivalry_between
+                return bool(rivalry_between(
+                    getattr(league, "rivalries", None) or [], *clubs)), streak
+        return False, streak
+
     def _mp_head_coach(self, team):
         try:
             for stf in getattr(team, "staff", []) or []:
@@ -3887,101 +3878,20 @@ class MultiplayerMixin:
 
     def _mp_offer_to_host(self, proposal, team, partner, out_players,
                           in_players, out_picks, in_picks):
-        """The proposal targets the host's own club: ask the host with the
-        same prompt the trade screen uses (waivers first, then accept)."""
-        # Web UI (Batch E, 2026-10-06): no blocking Tk dialogs on the web
-        # host -- the web layer sets _mp_web_host_offers (a dict) and the
-        # offer surfaces in /api/mp/game for an in-page Accept/Reject.
-        # Desktop path below is untouched.
-        _web_offers = getattr(self, "_mp_web_host_offers", None)
-        if isinstance(_web_offers, dict):
-            try:
-                import uuid as _uuid
-                _oid = _uuid.uuid4().hex[:10]
-                _web_offers[_oid] = {
-                    "proposal": proposal,
-                    "offer_id": _oid,
-                }
-                return (True,
-                        f"Offer sent to {getattr(partner, 'team_name', 'you')} "
-                        f"-- awaiting their answer.",
-                        False)
-            except Exception:
-                _log.debug("suppressed in _mp_offer_to_host", exc_info=True)
-        import trade_engine as te
-        messagebox = importlib.import_module("popup_system").messagebox
-        league = getattr(self, "league", None)
-        # Host's own clause players: single-player askyesnocancel.
-        kept_in = list(in_players)
-        try:
-            for _v in te.trade_vetoes(partner, team, list(in_players),
-                                      league):
-                _p = _v["player"]
-                _pname = getattr(_p, "full_name", "player")
-                _ans = messagebox.askyesnocancel(
-                    "No-trade clause",
-                    f"{_pname} has a {_v.get('detail', 'clause')}.\n\n"
-                    f"Ask him to waive it for a move to {team.team_name}?\n\n"
-                    "Yes = ask him  |  No = remove him from the offer  |  "
-                    "Cancel = stop")
-                if _ans is None:
-                    self._mp_clear_proposal_waivers(proposal)
-                    return False, "You cancelled the offer.", True
-                if _ans is False:
-                    kept_in = [p for p in kept_in if p is not _p]
-                    continue
-                _ok, _why = te.will_waive_ntc(_p, partner, team, league)
-                if _ok:
-                    try:
-                        _p.contract.ntc_waiver_for = team.team_name
-                    except Exception:
-                        _log.debug("suppressed in _mp_offer_to_host", exc_info=True)
-                    messagebox.showinfo("Waiver granted", _why)
-                else:
-                    messagebox.showwarning(
-                        "Waiver refused",
-                        f"{_why}\n\nHe's staying put -- the offer is dead.")
-                    self._mp_clear_proposal_waivers(proposal)
-                    return False, \
-                        f"{_pname} refused to waive -- offer dead.", True
-        except Exception:
-            _log.debug("suppressed in _mp_offer_to_host", exc_info=True)
-        proposal["_in_players"] = kept_in
-        if not kept_in and not in_picks:
-            self._mp_clear_proposal_waivers(proposal)
-            return False, "Nothing left to ask for.", True
-
-        def _names(plist):
-            return ", ".join(getattr(p, "full_name", "?") for p in plist) \
-                or "none"
-
-        def _knames(klist):
-            return ", ".join(
-                f"{getattr(k, 'year', '?')} R{getattr(k, 'round', '?')}"
-                for k in klist) or "none"
-
-        try:
-            accept = messagebox.askyesno(
-                f"Trade offer from {proposal['manager']}",
-                f"{proposal['manager']} ({team.team_name}) offers:\n\n"
-                f"YOU RECEIVE: {_names(out_players)}\n"
-                f"Picks: {_knames(out_picks)}\n\n"
-                f"YOU SEND: {_names(kept_in)}\n"
-                f"Picks: {_knames(in_picks)}\n\n"
-                "Accept this trade?")
-        except Exception:
-            accept = False
-        if not accept:
-            self._mp_clear_proposal_waivers(proposal)
-            try:
-                self.mp_host.broadcast_chat(
-                    f"Trade {team.team_name} -> {partner.team_name} "
-                    f"rejected by {partner.team_name}.")
-            except Exception:
-                _log.debug("suppressed in _mp_offer_to_host", exc_info=True)
-            return False, "You rejected the offer.", True
-        ok, detail = self._mp_execute_mp_trade(proposal)
-        return ok, detail, True
+        """The proposal targets the host's own club: it waits like an offer
+        to any other person, and the host answers it on screen
+        (_mp_answer_trade_offer)."""
+        import uuid
+        offer_id = uuid.uuid4().hex[:10]
+        self._mp_pending_offers[offer_id] = proposal
+        self._mp_show_trade_offer({
+            "offer_id": offer_id,
+            "from_team": team.team_name,
+            "from_manager": proposal["manager"],
+            "offer": self._mp_serialize_offer(
+                proposal, out_players, in_players, out_picks, in_picks)})
+        return (True, f"Offer sent to {partner.team_name} -- awaiting their "
+                      f"answer.", False)
 
     def _mp_serialize_offer(self, proposal, out_players, in_players,
                             out_picks, in_picks):
@@ -3998,7 +3908,7 @@ class MultiplayerMixin:
             return {"id": str(getattr(p, "id", "")),
                     "name": getattr(p, "full_name", "?"),
                     "pos": pos,
-                    "ovr": int(getattr(p, "overall", 0) or 0),
+                    "ovr": int(p.overall_rating()),
                     "salary": int(getattr(getattr(p, "contract", None),
                                           "salary", 0) or 0),
                     "clause": kind}
@@ -4032,12 +3942,22 @@ class MultiplayerMixin:
             _gm = getattr(self, "game_manager", None)
             _orig_gm_ut = getattr(_gm, "user_team", None) \
                 if _gm is not None else None
+            # The career (and its board) is the host's: another club's
+            # deals must not be credited to it or held against it.
+            _career = getattr(self, "career", None)
+            _swap_career = _career is not None and team is not _orig_ut
             try:
+                if _swap_career:
+                    import manager_career
+                    self.career = manager_career.CareerState()
+                    self.career.prompts_enabled = False
                 self.user_team = team
                 if _gm is not None:
                     _gm.user_team = team
                 yield
             finally:
+                if _swap_career:
+                    self.career = _career
                 self.user_team = _orig_ut
                 if _gm is not None:
                     _gm.user_team = _orig_gm_ut

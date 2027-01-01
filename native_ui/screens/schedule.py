@@ -534,12 +534,8 @@ def _run_missed_sim(gm, gdate, home_team, away_team, preseason=False):
     home_score = int(scores[0] or 0)
     away_score = int(scores[1] or 0)
     notable = list(notable or [])
-    went_ot = any(isinstance(e, dict) and e.get("period", 0) > 3
-                  for e in notable)
-    went_so = any(isinstance(e, dict) and
-                  (e.get("period", 0) == 5
-                   or e.get("event") == "Shootout Goal")
-                  for e in notable)
+    from game_manager import engine_ot_flags
+    went_ot, went_so = engine_ot_flags(sim, notable)
     return (sim, winner, loser, (home_score, away_score), events, notable,
             went_ot, went_so)
 
@@ -568,7 +564,8 @@ def _record_missed_result(game, gm, gdate, home_team, away_team, sim, winner, lo
             _user_team = getattr(gm, "user_team", None)
             _npg(sim, home_team, away_team, (home_score, away_score),
                  went_ot=went_ot, shootout=went_so,
-                 roll_incidents=True,
+                 # GameSim plays its fights live; a second roll doubled them.
+                 roll_incidents=False,
                  deliver_headlines=bool(
                      _user_team is not None
                      and _user_team in (home_team, away_team)),

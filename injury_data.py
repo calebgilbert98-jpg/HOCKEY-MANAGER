@@ -335,6 +335,12 @@ def _is_goalie(player):
 # THE ONE DECISION: general (non-hit) in-game injury
 # ---------------------------------------------------------------------------
 
+def injuries_on():
+    """The career's Injuries switch. Every roll in every engine asks."""
+    from gm_difficulty import career_rules
+    return career_rules().injuries
+
+
 def roll_general_injury(team, base_prob=GENERAL_INJURY_BASE_RATE):
     """Shared general-injury decision for all engines.
 
@@ -346,7 +352,7 @@ def roll_general_injury(team, base_prob=GENERAL_INJURY_BASE_RATE):
     Never raises.
     """
     try:
-        if random.random() >= base_prob:
+        if not injuries_on() or random.random() >= base_prob:
             return None, None
         candidates, weights = [], []
         # Only men who dressed can be hurt in the game. A club without a

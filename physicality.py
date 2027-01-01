@@ -694,6 +694,8 @@ def _roll_fight_injury_spec(loser: bool, knockdown: bool) -> Optional[Dict[str, 
         import injury_data as _ij
     except Exception:
         return None
+    if not _ij.injuries_on():
+        return None
     try:
         p = _FIGHT_INJURY_BASE
         if loser:

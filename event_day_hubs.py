@@ -38,55 +38,8 @@ except Exception:  # bundle/headless without CTk (tkinter may exist)
     ctk = _CtkStubModule()
 from player_context_menu import bind_player_context
 from popup_system import InGamePopup
-from datetime import date
-
-
-# ----------------------------------------------------------------------------
-# Event-day detection helpers
-# ----------------------------------------------------------------------------
-def is_draft_day(d=None):
-    """Rookie draft runs June 23-25."""
-    d = d or date.today()
-    return d.month == 6 and 23 <= d.day <= 25
-
-
-def is_free_agency_day(d=None):
-    """Free agency opens July 1."""
-    d = d or date.today()
-    return d.month == 7 and d.day == 1
-
-
-def get_todays_event(d=None):
-    """Return 'draft', 'deadline', 'free_agency', or None for the given date."""
-    d = d or date.today()
-    if is_draft_day(d):
-        return 'draft'
-    if is_free_agency_day(d):
-        return 'free_agency'
-    # Pass5 laneD: the trade_deadline_center import here was dead
-    # (imported, never called; the Mar 8 approximation below is the
-    # actual logic, unchanged). Removing it frees the Tk deadline
-    # center from the native bundle closure.
-    if d.month == 3 and d.day == 8:
-        return 'deadline'
-    return None
-
-
-
-
-# event -> (subject, body, screen the button opens, button text)
-EVENT_MAIL = {
-    'draft': ("Draft day",
-              "The NHL Entry Draft begins today.",
-              "draft_central", "Open Draft Central"),
-    'deadline': ("Trade deadline day",
-                 "The trade deadline is today. The market closes this "
-                 "afternoon.",
-                 "deadline", "Open the deadline screen"),
-    'free_agency': ("Free agency is open",
-                    "The free agent market is open.",
-                    "fa_frenzy", "Open Free Agent Frenzy"),
-}
+from event_days import (  # noqa: F401  (shared with the native screens)
+    EVENT_MAIL, get_todays_event, is_draft_day, is_free_agency_day)
 
 
 # ----------------------------------------------------------------------------

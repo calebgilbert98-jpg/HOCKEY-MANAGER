@@ -908,6 +908,9 @@ def _in_window(league_name: str, d: date) -> Tuple[bool, float]:
 
 def _injury_roll(rng, player, st, route, minutes_factor) -> int:
     """Per-dressed-game injury risk; returns days (0 = healthy)."""
+    from injury_data import injuries_on
+    if not injuries_on():
+        return 0
     proneness = float(getattr(player, "injury_proneness", 45) or 45)
     base = 0.006 if _is_goalie(player) else 0.009
     route_mult = {"ahl": 1.10, "juniors": 1.10, "college": 0.90,

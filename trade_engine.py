@@ -3041,6 +3041,11 @@ def _ai_consider_trade_inner(partner_team, user_assets, partner_assets,
     greed = (1.0 + random.uniform(-0.02 - _gmd.noise, 0.06 + _gmd.noise)
              + _stinginess_delta(partner_team, partner_assets, _ident,
                                  _tiers, situational)) / max(patience, 0.35)
+    # The wizard's trade difficulty is a human GM's bargain, never an AI's.
+    from game_classes import is_human_managed as _ihm_ask
+    if user_team is not None and _ihm_ask(user_team):
+        from gm_difficulty import career_rules
+        greed *= career_rules().trade_ask
     # The rivalry gate's tax multiplies the threshold (D40): bad blood
     # costs extra, but never blocks -- an overwhelming offer still clears.
     greed *= _gate_tax

@@ -3715,6 +3715,10 @@ class SpatialHockeySim:
     def _flush_season_stats(self):
         if self._season_stats_flushed: return
         self._season_stats_flushed = True
+        self.stat_sheets_before = {
+            id(p): dict(vars(p.stats))
+            for t in (self.home_team, self.away_team) for p in t.roster
+            if getattr(p, "stats", None) is not None}
         if not self.preseason:
             try:
                 import parity_engine as _pe_sp2

@@ -13,6 +13,7 @@ from collections import deque
 import math
 from enum import Enum
 from game_classes import Team, Player, PlayerPosition
+import injury_data
 try:
     DressingRoom = importlib.import_module("dressing_room").DressingRoom
 except (ImportError, AttributeError):
@@ -2805,17 +2806,21 @@ class GameSim:
             _added_dir = _prime_dir(self)
         except Exception:
             _added_dir = None
-        _stat_snap = None
-        if not getattr(self, "record_stats", True):
-            _stat_snap = []
-            for _t in (self.home_team, self.away_team):
-                for _pl in (getattr(_t, "roster", []) or []):
-                    _st = getattr(_pl, "stats", None)
-                    if _st is not None:
-                        _stat_snap.append(
-                            (_pl, dict(getattr(_st, "__dict__", {}) or {}),
-                             getattr(_pl, "plus_minus", None),
-                             getattr(_pl, "penalty_minutes", None)))
+        # The sheets as they were before puck drop. The game writes to them
+        # as it is played, so this is what a discarded game goes back to.
+        _stat_snap = []
+        for _t in (self.home_team, self.away_team):
+            for _pl in (getattr(_t, "roster", []) or []):
+                _st = getattr(_pl, "stats", None)
+                if _st is not None:
+                    _stat_snap.append(
+                        (_pl, dict(getattr(_st, "__dict__", {}) or {}),
+                         getattr(_pl, "plus_minus", None),
+                         getattr(_pl, "penalty_minutes", None)))
+        self.stat_sheets_before = {
+            id(_pl): _sheet for _pl, _sheet, _, _ in _stat_snap}
+        if getattr(self, "record_stats", True):
+            _stat_snap = None
         self._ppos_ensure()
         self.goalie_pulled = set()  # no carryover between games
         self._game_elapsed = 0.0  # shift clocks run on cumulative game time
@@ -12614,7 +12619,7 @@ class GameSim:
         # rivalry log carries it into future in-game tension meters; the
         # narrative-ledger bridge carries it into headlines and series
         # storylines. Nothing else about the hit changes.
-        if result == HitResult.INJURY_CAUSED:
+        if result == HitResult.INJURY_CAUSED and injury_data.injuries_on():
             self._apply_hit_injury(target_player, hitting_player,
                                    hitting_team, target_team,
                                    hit_type, impact)

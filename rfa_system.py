@@ -2522,6 +2522,10 @@ def apply_walk_away(app, league, team, player_id,
     if player is None:
         return {"ok": False, "reason": "player_not_found"}
     pname = getattr(player, "full_name", getattr(player, "name", "Unknown"))
+    if team is not None and not any(
+            player is p for bucket in ("roster", "ahl_roster", "prospects")
+            for p in (getattr(team, bucket, None) or [])):
+        return {"ok": False, "reason": "not_on_club"}
     if walk_away:
         _move_to_free_agents(league, player)
         story = (f"{_team_name(team)} walk away from {pname}'s arbitration "

@@ -1453,6 +1453,12 @@ class GameSaveManager(SaveReferencesMixin):
                 # save/load wiped narrative state. Now serialized; old saves
                 # default to empty list.
                 'media_storylines': self._serialize_media_storylines(),
+                # What the day loop already did this season: a reload used
+                # to run the season's end and the renewals a second time.
+                'day_loop_marks': getattr(
+                    getattr(self.game_manager, 'game_manager',
+                            self.game_manager),
+                    'day_loop_marks', dict)(),
                 # Scout region assignments (set_scout_region). Were never
                 # serialized: every load unassigned all scouts.
                 'scout_region_assignments': dict(
@@ -1628,6 +1634,7 @@ class GameSaveManager(SaveReferencesMixin):
                     'salary_cap_enabled': bool(getattr(
                         _gm_r, 'salary_cap_enabled',
                         _ss_r.get('salary_cap', True))),
+                    'career': _gmd_r.career_rules_dict(),
                 }
             except Exception:
                 save_data.setdefault('league_rules', {
@@ -3616,6 +3623,12 @@ class GameSaveManager(SaveReferencesMixin):
                     print(f"shot charts restore failed (non-fatal): {_sce}")
                     self.game_manager.shot_chart_store = None
 
+            _marks = getattr(
+                getattr(self.game_manager, 'game_manager', self.game_manager),
+                'restore_day_loop_marks', None)
+            if callable(_marks):
+                _marks(save_data.get('day_loop_marks'))
+
             for key in ['player_stats_history', 'team_stats_history', 'draft_classes',
                        'scouting_reports', 'scout_region_assignments', 'waiver_claims', 'trade_history',
                        'contract_negotiations', 'inbox_messages', 'news_stories',
@@ -3791,6 +3804,7 @@ class GameSaveManager(SaveReferencesMixin):
             try:
                 _rules = save_data.get('league_rules') or {}
                 import gm_difficulty as _gmd_l
+                _gmd_l.set_career_rules(_rules.get('career'))
                 _diff_l = _gmd_l.normalize(
                     _rules.get('gm_difficulty', 'Normal'))
                 _fog_l = bool(_rules.get('fog_of_war', True))

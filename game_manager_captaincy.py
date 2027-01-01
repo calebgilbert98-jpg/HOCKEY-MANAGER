@@ -392,10 +392,7 @@ class CaptaincyMixin:
                     _story = (
                         f"\u00a9 {caps[0].full_name} has been named captain of "
                         f"the {getattr(team, 'team_name', 'club')}.")
-                    # add_news lives on the GUI; the manager only holds it
-                    # via .app.
-                    _add = getattr(getattr(self, "app", None),
-                                   "add_news", None)
+                    _add = getattr(self, "add_news", None)
                     if callable(_add):
                         _add(_story)
             except Exception:

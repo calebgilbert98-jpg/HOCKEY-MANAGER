@@ -328,8 +328,10 @@ def ai_staff_market_pass(league: Any, user_team: Any = None,
     # empty for a full year.
     try:
         from staff_poaching import offseason_staff_poach
-        news.extend(offseason_staff_poach(league, user_team=user_team,
-                                          rng=rng))
+        # The day loop already ran it on the final-year staff this summer.
+        if not vars(league).pop("_staff_poach_done", False):
+            news.extend(offseason_staff_poach(
+                league, user_team=user_team, rng=rng))
     except Exception:
         pass
     rng.shuffle(teams)
