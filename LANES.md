@@ -343,13 +343,21 @@ An old test failing in lane B's files belongs to lane B.
       section for Claude Code sessions and a read-deny for the six unread archive folders
       (not `archive/legacy_tk_2026-12-29/`, which the guards read). Deletes nothing. Rules
       change, so it is outside the standing bug-fix approval: it waits for Caleb or Chris.
+  23. `claude/c-expansion-protection` (new `native_ui/dialogs/expansion_protection.py`, the
+      expansion call in `native_ui/screens/gm_options.py` only, tests). **Caleb's ruling,
+      2027-01-01 15:11 UTC ("Build the screen"):** before an expansion draft, the human GM
+      picks his own protected list on a screen instead of the game protecting for him. It
+      uses `expansion_live`'s existing `overrides` argument, so `expansion_live.py` (in A's
+      #79) is not touched. `gm_options.py` was lane E's (B), which is marked done; B, say
+      here if you want it back. Remote clubs in multiplayer stay automatic for now (needs a
+      host action; follow-up).
   Queued behind the `game_manager.py` rule (not started): `accept_contract_counter` sends a
   client's UFA counters as `extend_contract`, which the host always rejects
   (`game_manager.py:3258`); the lobby club switch leaves the old club `is_human_managed`
   (`game_manager.py:12907`).
   Left for their owners: `ahl_league.prune_long_run` releases and trims a human club's
   prospects (save-size work, lane C); `expansion_live.build_protection_lists` auto-protects
-  human clubs (needs a protection screen, a call for Caleb or Chris); `ir_system.py:683`
+  human clubs (**Caleb's ruling 2027-01-01 15:11 UTC, "Build the screen": human GMs pick their own list; claimed below, item 23**); `ir_system.py:683`
   LTIR "rust" permanently lowers attributes with the global RNG (rule break, but removing it
   changes balance: B or Chris).
 - **Caleb (2027-01-01 02:35 UTC): don't wait on A or B for the save bugs below; note them and
