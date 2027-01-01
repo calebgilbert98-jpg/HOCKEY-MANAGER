@@ -42,6 +42,12 @@ class EventContext:
         self.is_playoff = is_playoff
         self.rivalries = rivalries if rivalries is not None else []
         self.player_fatigue, self.goaltender_fatigue = {}, {}
+        #: player id -> how well he plays the slot he dressed in (1.0 =
+        #: his own position).
+        self.slot_factor = {}
+
+    def composite_familiarity(self, player) -> float:
+        return self.slot_factor.get(player.id, 1.0)
 
 
 def composite(player, key, ctx, team, invert=False) -> float:

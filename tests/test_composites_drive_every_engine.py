@@ -131,6 +131,10 @@ def test_every_scenario_is_live(world, monkeypatch, engine):
         return real(base, offense, defense, name, **kw)
 
     monkeypatch.setattr(ce, "apply_scenario", spy)
+    # The rarest plays, made common so a dozen games must show them.
+    from simulation import GameSim
+    monkeypatch.setattr(GameSim, "SHORTHANDED_BREAK_SHARE", 0.8)
+    monkeypatch.setattr(GameSim, "BREAKAWAY_SHARE", 0.6)
     for seed in range({"full": 12, "quick": 60, "watch": 5}[engine]):
         play(engine, gm, nhl[2 + seed % 4], nhl[8 + seed % 5], seed)
     missing = set(sc.SCENARIOS) - RARE - seen
@@ -204,6 +208,18 @@ def test_shootout_uses_dressed_shooters(world, monkeypatch):
         return sum(ac.raw_composite(p, "finishing") for p in men) / len(men)
 
     assert level(shooters[:6]) > level(skaters)
+
+
+def test_out_of_position_men_bring_less(world):
+    _gm, nhl = world
+    men = [p for p in nhl[0].roster if not sc._is_goalie(p)]
+    natural, moved = (ce.EventContext(nhl[0], nhl[1]) for _ in range(2))
+    moved.slot_factor[men[0].id] = 0.85
+
+    def battle(ctx):
+        return ce.entry_factor(ctx, men[0], men[1], nhl[0], nhl[1])
+
+    assert battle(moved) < battle(natural)
 
 
 def test_average_sides_are_even(world):

@@ -419,7 +419,10 @@ def game_rating(player, key, sim):
             sim._composite_raw = memo
     who = (player.id, key)
     if who not in memo:
-        memo[who] = float(_raw(player, key))
+        # A man out of position brings less to every battle.
+        familiar = getattr(sim, "composite_familiarity", None)
+        memo[who] = float(_raw(player, key)) * (
+            familiar(player) if familiar else 1.0)
     return memo[who]
 
 

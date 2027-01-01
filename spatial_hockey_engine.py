@@ -1914,6 +1914,7 @@ class SpatialHockeySim:
                 pool = (ctx.goaltender_fatigue if a.role == "G"
                         else ctx.player_fatigue)
                 pool[a.pid] = 100.0 * (1.0 - a.fatigue)
+                ctx.slot_factor[a.pid] = a.oop_factor
         return ctx
 
     def _win_battle(self, first, men):
