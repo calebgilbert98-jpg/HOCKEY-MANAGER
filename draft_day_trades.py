@@ -362,21 +362,23 @@ def _describe_swap(te, proposer, holder, p_overall, h_overall):
 # Trade-up: "we know where we're picking -- go get your guy"
 # ---------------------------------------------------------------------------
 
-def _trade_up_target(team, overall, board, priority_name):
+def _trade_up_target(team, overall, board, priority_name, on_clock=1):
     """Best trade-up target for a team holding `overall`.
 
     Returns (target_overall, prospect) or None. The target is a prospect at
     a need position projected a few slots ahead, with a real talent gap over
     who's likely there at `overall`. Franchise situation filters the chase:
     rebuilders only move up for elite ceilings, contenders only for NHL-ready
-    talent.
+    talent. `board` holds the prospects still available, so its first name
+    is projected at `on_clock`, the pick being made now.
     """
     import trade_engine as te
     needs = _needs_of(team)
     if not needs or overall < 2:
         return None
     reach = 8
-    at_slot = board[overall - 1] if 0 <= overall - 1 < len(board) else None
+    _slot = overall - on_clock
+    at_slot = board[_slot] if 0 <= _slot < len(board) else None
     at_slot_rank = getattr(at_slot, 'draft_ranking', 0) or 0
     # The gap gate must respect the class's own ranking scale: generated
     # classes are dense (a ~30-point span over 224 prospects), so an
@@ -387,7 +389,7 @@ def _trade_up_target(team, overall, board, priority_name):
     gap_needed = max(0.5, (_top - _bot) * 0.025)
     best = None
     for i, p in enumerate(board):
-        proj = i + 1
+        proj = on_clock + i
         if proj >= overall:
             break
         if overall - proj > reach:
@@ -424,15 +426,17 @@ def _trade_up_target(team, overall, board, priority_name):
     return best[1], best[2]
 
 
-def _build_trade_up_offer(te, proposer, proposer_pick, holder, year):
+def _build_trade_up_offer(te, proposer, proposer_pick, holder, year,
+                          holder_pick=None):
     """Proposer's 1st + sweetener for the holder's higher 1st.
 
     Returns (proposer_gives, holder_gives) or None when there's nothing
     sensible to add -- a straight swap up is never fair value.
     """
-    holder_picks = [pk for pk in _owned_picks(holder, year, 1)]
-    # The holder's pick being targeted: the earliest 1st they own.
-    holder_pick = None
+    # The pick being targeted: the one named, else (before the draft, when
+    # none is spent) the earliest 1st they own.
+    holder_picks = [] if holder_pick is not None \
+        else list(_owned_picks(holder, year, 1))
     for pk in holder_picks:
         try:
             if holder_pick is None or int(getattr(pk, 'overall_pick', 99) or 99) < \
@@ -492,15 +496,16 @@ def _attempt_trade_up(team, overall, pick, league, year, board, app,
         return None
     target_overall, prospect = target
     # Who holds that slot right now? (Order may have shifted after a deal.)
-    holder = None
+    holder = target_pick = None
     for o, t, _pk in order:
         if o == target_overall:
-            holder = t
+            holder, target_pick = t, _pk
             break
     if holder is None or holder == team or _is_human(holder):
         return None
     # A holder already shopping... just ask the engine.
-    offer = _build_trade_up_offer(te, team, pick, holder, year)
+    offer = _build_trade_up_offer(te, team, pick, holder, year,
+                                  holder_pick=target_pick)
     if offer is None:
         return None
     gives, gets = offer
@@ -806,15 +811,17 @@ def _scrub_call_waivers(assets, team_names):
             pass
 
 
-def _call_why_lines(te, caller, prosp, board, pname):
-    """'Why they're calling' bullets: target, positional fit, direction."""
+def _call_why_lines(te, caller, prosp, board, pname, on_clock=1):
+    """'Why they're calling' bullets: target, positional fit, direction.
+
+    `board` is who is left, so its first name projects at `on_clock`."""
     try:
         name = getattr(prosp, 'full_name', 'their guy')
         pos = _pos_of(prosp)
     except Exception:
         name, pos = 'their guy', '?'
     try:
-        proj = list(board).index(prosp) + 1
+        proj = on_clock + list(board).index(prosp)
     except Exception:
         proj = None
     bullets = [f"They love {name} ({pos})"

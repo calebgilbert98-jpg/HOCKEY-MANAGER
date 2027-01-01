@@ -6,6 +6,10 @@ What's new in Puck Dynasty 0.26.111
 - The buyout screen tells you when a player's no-trade or no-movement clause blocks it, and the cap charge starts in the right season.
 - A full inbox never throws away a message that still needs your answer.
 - Old mail is cleared by your career's date, not your computer's clock.
+- Draft day trade calls ask for the right picks and show where the player is really expected to go.
+- Draft rounds are right in leagues with expansion clubs.
+- Prospects in every junior and European league can win awards now.
+- Scouts no longer overrate juniors who have not been drafted.
 - Still a playtest build, not beta.
 
 What's new in Puck Dynasty 0.26.110

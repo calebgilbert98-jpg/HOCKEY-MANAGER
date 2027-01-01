@@ -8,8 +8,10 @@ placeholder it replaces (see below).
 On **May 8** each year (lottery day), the game now runs the real NHL draft
 lottery and presents it as a televised reveal:
 
-- **Real odds** (2022+ NHL rules): the bottom 11 teams by regular-season
-  points are eligible; two weighted draws decide **#1 and #2 overall**
+- **Odds**: the chance of picking first matches the NHL's published table
+  (2022+). One difference: in the NHL, clubs ranked 12-16 can also win a
+  draw and move up ten places; here only the bottom 11 teams by
+  regular-season points are eligible; two weighted draws decide **#1 and #2 overall**
   (the first-draw winner is excluded from the second). Picks 3-16 fall by
   reverse standings. A traded pick keeps its ORIGINAL team's lottery slot.
 - **The lottery actually moves the draft.** The old

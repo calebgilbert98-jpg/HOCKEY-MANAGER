@@ -19,7 +19,9 @@ RESULT = re.compile(r"^(?:FAILED|ERROR) (\S+)", re.M)
 
 
 def run(name, out):
-    env = dict(os.environ, COLUMNS="300", QT_QPA_PLATFORM="offscreen")
+    # Unbuffered: an abort at exit would otherwise lose pytest's summary.
+    env = dict(os.environ, COLUMNS="300", QT_QPA_PLATFORM="offscreen",
+               PYTHONUNBUFFERED="1")
     cmd = [sys.executable, "-m", "pytest", f"tests/{name}", "-q",
            "-rfEs", "--tb=short", "-p", "no:cacheprovider"]
     try:
@@ -34,6 +36,17 @@ def run(name, out):
                   encoding="utf-8") as f:
             f.write(text)
     bad = set(RESULT.findall(text))
+    if code == 5:
+        # No pytest tests inside: an older script that checks itself when
+        # run. Counting it as a pass hid whether it still works.
+        p = subprocess.run([sys.executable, f"tests/{name}"], cwd=ROOT,
+                           env=dict(env, PYTHONPATH=ROOT), text=True,
+                           timeout=900, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, encoding="utf-8",
+                           errors="replace")
+        ok = p.returncode == 0
+        return (set() if ok else {f"tests/{name}"}, int(ok), name,
+                [] if ok else p.stdout.splitlines()[-12:], 0)
     # Qt objects can abort the interpreter while it shuts down, after
     # pytest has printed a clean summary. That is not a test failure.
     clean = re.search(r"^\d+ passed(?!.*(failed|error))", text, re.M)
@@ -43,7 +56,9 @@ def run(name, out):
     why = [ln[:240] for ln in text.splitlines() if ln.startswith("E  ")]
     if bad and not why:
         why = [ln[:240] for ln in text.splitlines()[-12:]]
-    return bad, int(passed[-1]) if passed else 0, name, why[:25]
+    skips = re.findall(r"(\d+) skipped", text[-400:])
+    return (bad, int(passed[-1]) if passed else 0, name, why[:25],
+            int(skips[-1]) if skips else 0)
 
 
 def main():
@@ -55,17 +70,19 @@ def main():
         os.makedirs(a.out, exist_ok=True)
     names = sorted(n for n in os.listdir(HERE)
                    if n.startswith("test_") and n.endswith(".py"))
-    failed, passed, details = set(), 0, []
+    failed, passed, skipped, details = set(), 0, 0, []
     with cf.ThreadPoolExecutor(a.jobs) as ex:
-        for bad, ok, name, why in ex.map(lambda n: run(n, a.out), names):
+        for bad, ok, name, why, skip in ex.map(lambda n: run(n, a.out), names):
             failed |= bad
             passed += ok
+            skipped += skip
             details.append((name, bad, why))
     with open(os.path.join(HERE, "known_failures.txt")) as f:
         known = {ln.split("#")[0].strip() for ln in f} - {""}
     new, fixed = sorted(failed - known), sorted(known - failed)
     print(f"{passed} passed, {len(failed)} failed "
-          f"({len(failed & known)} known) in {len(names)} files")
+          f"({len(failed & known)} known) in {len(names)} files, "
+          f"{skipped} skipped")
     for title, rows in (("NEW FAILURES", new),
                         ("known failures that now pass", fixed)):
         if rows:

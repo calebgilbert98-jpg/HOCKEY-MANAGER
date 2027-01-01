@@ -83,14 +83,8 @@ def _section(title):
 
 
 def _is_goalie(p):
-    """primary_position is an enum: str() is 'Position.GOALIE',
-    never 'GOALIE' -- the old equality never matched a goalie."""
-    pos = getattr(p, "primary_position", "")
-    name = str(getattr(pos, "name", "") or "").upper()
-    if name:
-        return name == "GOALIE"
-    s = str(pos or "").upper().split(".")[-1]
-    return s in ("GOALIE", "G")
+    from position_utils import is_goalie
+    return is_goalie(p)
 
 
 def _pill(text, color):

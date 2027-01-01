@@ -55,7 +55,7 @@ def main():
         should_src.count("self.line_change_timer = 0") >= 2)
 
     # on-ice cache key includes shift unit
-    oi_src = inspect.getsource(GameSim._get_on_ice)
+    oi_src = inspect.getsource(GameSim._on_ice_cache_lookup)
     chk("on-ice cache key includes shift unit", "_unit_key" in oi_src
         and oi_src.count("_unit_key") >= 3)
 

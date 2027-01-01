@@ -166,7 +166,7 @@ def belief_prior_mu(player) -> float:
         age = 27.0
     team_name = str(getattr(player, "team_name", "") or "").strip()
     return _belief_prior_mu_cached(
-        age, team_name.lower() == "free agent")
+        age, team_name.lower() in ("free agent", "prospect world"))
 # (JPA anchor, sigma, shrink k, bias sd) -- linearly interpolated.
 _BELIEF_ANCHORS = (
     (1, 10.5, 0.55, 3.2),
@@ -636,9 +636,8 @@ def _veteran_headroom(age, goalie=False) -> float:
 
 
 def _is_goalie_player(player) -> bool:
-    pos = str(getattr(getattr(player, "primary_position", None),
-                      "value", "") or "").strip().upper()
-    return pos in ("G", "GOALIE")
+    from position_utils import is_goalie
+    return is_goalie(player)
 
 
 def veteran_ceiling_grade(age, overall, goalie=False) -> str:

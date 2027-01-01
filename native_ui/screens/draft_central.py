@@ -197,37 +197,17 @@ class DraftCentralScreen(BaseScreen):
     def _next_pick_id(self):
         """ID of the user's next unmade draft pick, or None.
 
-        Maps the draft board's overall pick number to the pick object
-        in the user's ``draft_picks`` for the draft year.
+        The draft session already knows which pick sits in each slot.
         """
         try:
             from .draft import get_draft_state
-            st = get_draft_state(self.game) or {}
-        except Exception:
+            overall = (get_draft_state(self.game) or {})["user_picks"][0]
+            gm = getattr(self.game, "game_manager", None) or self.game
+            slot = next(x for x in gm.league.entry_draft_session.slots
+                        if x.get("overall") == overall)
+            return str(slot.get("pick_id") or "") or None
+        except (AttributeError, IndexError, KeyError, StopIteration):
             return None
-        ups = st.get("user_picks") or []
-        if not ups:
-            return None
-        overall = int(ups[0])
-        year = st.get("year")
-        # Round from overall: 32 picks per round.
-        rnd = (overall - 1) // 32 + 1
-        gm = getattr(self.game, "game_manager", None) or self.game
-        team = getattr(gm, "user_team", None)
-        if team is None:
-            return None
-        try:
-            by_year = dict(getattr(team, "draft_picks", None) or {})
-            picks = list(by_year.get(year) or by_year.get(str(year)) or [])
-        except Exception:
-            return None
-        for pk in picks:
-            try:
-                if int(getattr(pk, "round", -1) or -1) == rnd:
-                    return str(getattr(pk, "id", "") or "")
-            except Exception:
-                continue
-        return None
 
     @staticmethod
     def _clear(layout):
@@ -235,9 +215,11 @@ class DraftCentralScreen(BaseScreen):
 
     def _auto_refresh(self):
         # The wire streams live while the draft runs. Guard against the
-        # screen being destroyed while the timer fires.
+        # screen being destroyed while the timer fires. Nothing to do
+        # while another screen is showing: opening this one refreshes it.
         try:
-            self.refresh()
+            if self.isVisible():
+                self.refresh()
         except Exception:
             pass
 
@@ -390,7 +372,7 @@ class DraftCentralScreen(BaseScreen):
             "Pick trading opens on draft day")
         if active:
             self._tagline.setText(
-                "Seven rounds. 224 picks. One future. Follow every "
+                "Seven rounds. One future. Follow every "
                 "selection live.")
             self._render_clock()
             self._render_prospects()

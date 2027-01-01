@@ -7,6 +7,12 @@ America/Halifax time.
 - Buyouts: a bought-out player joins free agency with no years left on his deal; he used to belong to no club and be unsignable. AI clubs respect the one-year ban on re-signing a player they bought out.
 - Buyout screen: dead cap starts with the coming season, and a refused buyout (no-trade or no-movement clause) says so instead of reporting success. The host refuses it too.
 - Inbox: the 50-message cap and the age-out never remove a decision that is still waiting. Mail ages by the career's calendar, not the PC clock.
+- Draft trade-ups: targets are counted from the pick on the clock, offers use the exact picks involved (not a club's first 1st, which may be spent or be a different slot), and the call shows the right projected slot. Draft Central preloads the pick in your next slot.
+- Expansion: draft rounds follow the real number of clubs (33 or more), not 32.
+- Junior awards cover every junior, college and European league the game has; 15 were left out. Scouts judge world-pool juniors like other unsigned players, so they are no longer read too high.
+- Old saves on the 50-point scale are converted once, never twice.
+- Draft Central no longer redraws every 10 seconds while another screen is open.
+- Tests: ten older self-checking scripts now run in the suite (they had counted as passes). Two that failed are fixed; the remaining goalie checks use `position_utils.is_goalie`.
 
 ## [0.26.110] - 2026-12-31
 - Close-save: the window always writes the Continue save. It skipped unless a day had been advanced, so trades, signings and lines could be lost.

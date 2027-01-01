@@ -170,7 +170,8 @@ def _pos(p):
 
 
 def _is_goalie(p):
-    return bool(getattr(p, "is_goalie", False)) or _pos(p) == "G"
+    from position_utils import is_goalie
+    return is_goalie(p)
 
 
 def _stat(p, field, default=0):

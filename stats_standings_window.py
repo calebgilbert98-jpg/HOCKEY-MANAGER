@@ -3811,10 +3811,8 @@ Analysis will be updated as the season progresses.
     
     def _is_goalie(self, player):
         """True if the player is a goalie (value-based, no substring matching)."""
-        try:
-            return player.primary_position.value == 'G'
-        except Exception:
-            return str(getattr(player, 'primary_position', '')).upper().endswith('GOALIE')
+        from position_utils import is_goalie
+        return is_goalie(player)
 
     def load_all_players_data(self, category):
         """Load all players data for pagination"""

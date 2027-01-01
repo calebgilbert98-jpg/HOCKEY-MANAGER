@@ -324,7 +324,9 @@ def record_draft_class(league, draft_year, picks_made):
     n = 0
     for team_name, overall, p in picks_made or []:
         ov = _i(overall)
-        rnd = ((ov - 1) // 32 + 1) if ov else 0
+        # Stamped from the real number of clubs by persist_draft_grades.
+        rnd = (_i(getattr(p, "draft_round", 0)) or (ov - 1) // 32 + 1) \
+            if ov else 0
         asset = player_asset(p, "in")
         asset["pick"] = {"year": year, "round": rnd,
                          "original_team": _s(team_name),

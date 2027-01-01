@@ -167,13 +167,13 @@ def _inseason():
                   "Detroit Red Wings", "Florida Panthers",
                   "Ottawa Senators", "Tampa Bay Lightning",
                   "NY Rangers", "Carolina Hurricanes"]
-    for n in east_names:
+    for i, n in enumerate(east_names):
         teams.append(_team(n, "Atlantic", "Eastern",
                            roster=[_player(n + " Skater", "C",
                                            stats=_stats(
                                                games_played=55,
                                                goals=10, assists=10),
-                                           id=hash(n) % 1000)]))
+                                           id=1000 + i)]))
     # East points: Toronto 80 ... Boston 64, cut (8th) 65.
     points = {"Toronto Maple Leafs": 80, "Montreal Canadiens": 78,
               "Buffalo Sabres": 76, "Detroit Red Wings": 74,
