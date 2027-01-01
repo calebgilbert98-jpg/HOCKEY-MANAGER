@@ -693,7 +693,10 @@ def cooking(league, limit=15, min_gp=10):
 
 PROSPECT_MAX_AGE = 23
 VETERAN_MIN_AGE = 27
-COOKING_MULT = 1.4      # farm P/GP vs overall-expected P/GP
+COOKING_MULT = 1.4      # farm P/GP vs what his overall should give
+# ...and by more than luck: this many typical swings (the square root of
+# the points expected). Ten games need about 1.8x, forty games 1.4x.
+COOKING_SWINGS = 1.5
 COOKING_MIN_GP = 10
 SLUMP_MULT = 0.5
 SLUMP_MIN_GP = 15
@@ -702,9 +705,65 @@ GOALIE_SLUMP_SV = 0.875
 GOALIE_MIN_GP = 5
 
 
+def farm_heat(player):
+    """What this season on the farm does to his call-up case, in overall
+    points: -1.5 (lost) to +1.5 (forcing the issue). 0 until he has
+    played enough to judge. The live buzz flag is worth the full push."""
+    if getattr(player, "ahl_callup_buzz", False):
+        return 1.5
+    ledger = getattr(player, "ahl_stats", None)
+    gp = int(getattr(ledger, "games_played", 0) or 0)
+    if _is_goalie(player):
+        if gp < GOALIE_MIN_GP:
+            return 0.0
+        edge = (float(ledger.save_percentage or 0)
+                - _expected_ahl_sv(player)) / 0.020
+    else:
+        if gp < COOKING_MIN_GP:
+            return 0.0
+        points = (ledger.goals or 0) + (ledger.assists or 0)
+        expected = gp * _expected_ahl_ppg(player)
+        edge = (points - expected) / (2.0 * max(1.0, expected) ** 0.5)
+    return max(-1.5, min(1.5, edge))
+
+
+#: League points per game for each point of _scoring_weight, refreshed every
+#: week from the real farm ledgers. Starting value: a typical season.
+_scoring_pace = 0.034
+
+
+def _scoring_weight(player):
+    """His share of a farm club's scoring, as _log_final_for_club deals it."""
+    return (max(0.5, _overall(player) - 50)
+            * (0.45 if _pos_group(player) == "D" else 1.0))
+
+
+def refresh_scoring_pace(league):
+    """Set what an average farm skater of each talent level produces.
+
+    The old fixed curve came from an older farm engine. Against today's
+    it ran 30-50% low, so nearly half the league was "forcing the issue"."""
+    global _scoring_pace
+    points = weight = 0.0
+    for team in getattr(league, "teams", None) or []:
+        for p in getattr(team, "ahl_roster", None) or []:
+            ledger = getattr(p, "ahl_stats", None)
+            games = int(getattr(ledger, "games_played", 0) or 0)
+            if games and not _is_goalie(p):
+                points += (ledger.goals or 0) + (ledger.assists or 0)
+                weight += games * _scoring_weight(p)
+    if weight >= 5000:  # a few weeks of games, league-wide
+        _scoring_pace = points / weight
+
+
 def _expected_ahl_ppg(player):
-    """Expected AHL points/game -- the same curve _skater_game deals from."""
-    return max(0.05, (_overall(player) - 54) * 0.04)
+    """What his talent should give in points per game on the farm."""
+    return max(0.03, _scoring_pace * _scoring_weight(player))
+
+
+def _beyond_luck(points, expected_points):
+    return abs(points - expected_points) >= COOKING_SWINGS * max(
+        1.0, expected_points) ** 0.5
 
 
 def _expected_ahl_sv(player):
@@ -822,6 +881,8 @@ def _evaluate_farm_player(player):
     ppg = pts / max(1, gp)
     expected = _expected_ahl_ppg(player)
     ratio = ppg / expected if expected > 0 else 0
+    if not _beyond_luck(pts, expected * gp):
+        return ""
     if gp >= COOKING_MIN_GP and ratio >= COOKING_MULT:
         if age >= VETERAN_MIN_AGE:
             return "cook_vet"
@@ -844,6 +905,7 @@ def weekly_farm_confidence(league, user_team=None):
         teams = list(getattr(league, "teams", None) or [])
     except Exception:
         return notes
+    refresh_scoring_pace(league)
     for team in teams:
         try:
             is_user = user_team is not None and team is user_team
@@ -867,6 +929,7 @@ def weekly_farm_confidence(league, user_team=None):
             continue
         for p in farm:
             try:
+                p.ahl_wants_callup = False
                 tag = _evaluate_farm_player(p)
             except Exception:
                 continue
@@ -900,6 +963,8 @@ def weekly_farm_confidence(league, user_team=None):
                     p.ahl_callup_buzz = False
                 elif tag == "cook_vet":
                     # Producing, but the phone never rings: frustration.
+                    # check_squad_concerns brings it to the GM.
+                    p.ahl_wants_callup = True
                     _bump_happiness(p, -3)
                     _bump_morale(p, -2 * _adapt_shock_mult(p))
                     p.ahl_callup_buzz = False

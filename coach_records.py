@@ -66,8 +66,10 @@ def playoff_result_for_team(team: Any, bracket: Any,
     "Missed playoffs" when the team appears in no series.
     """
     try:
-        if champion is not None and getattr(team, "id", None) == getattr(
-                champion, "id", None):
+        # Clubs are known by name. They have no id, so comparing ids made
+        # every club in the league a Cup winner.
+        name = getattr(team, "team_name", None)
+        if name and name == getattr(champion, "team_name", None):
             return "Won Stanley Cup"
         series_lists = []
         pbs = getattr(bracket, "playoff_series", None) or {}
@@ -80,16 +82,17 @@ def playoff_result_for_team(team: Any, bracket: Any,
         best_depth = -1
         # Depth order mirrors the real playoff tree.
         depth = {"Wild Card Round": 0, "Division Semifinals": 1,
-                 "Division Finals": 2, "Stanley Cup Final": 3}
-        tid = getattr(team, "id", None)
+                 "Division Finals": 2, "Conference Finals": 3,
+                 "Stanley Cup Final": 4}
         for s in series_lists:
             t1 = getattr(s, "team1", None)
             t2 = getattr(s, "team2", None)
-            if tid not in (getattr(t1, "id", None), getattr(t2, "id", None)):
+            if name not in (getattr(t1, "team_name", None),
+                            getattr(t2, "team_name", None)):
                 continue
             if not getattr(s, "is_complete", False):
                 continue
-            rnd = str(getattr(s, "name", "") or "")
+            rnd = str(getattr(s, "round_name", "") or "")
             d = depth.get(rnd, -1)
             if d > best_depth:
                 best_depth = d

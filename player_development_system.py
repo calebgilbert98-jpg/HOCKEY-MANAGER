@@ -257,8 +257,11 @@ class PlayerDevelopmentEngine:
     
     def calculate_attribute_development(self, player: Player, attribute: str,
                                             coach=None, team=None,
-                                            _ctx=None) -> int:
+                                            _ctx=None, pace=1.0) -> int:
         """Calculate how much an attribute should change.
+
+        ``pace`` scales growth only, never decline: the club's training
+        schedule and the league's rookie development setting.
 
         ``team`` (optional) enables the archetype/system coaching
         dimensions; without it the legacy formula runs unchanged.
@@ -412,6 +415,9 @@ class PlayerDevelopmentEngine:
             except Exception:
                 pass
         
+        if development_points > 0:
+            development_points *= pace
+
         # Monthly roll of the annual expectation: development_points keeps
         # the original formula (stage rates, work ethic/determination, gap
         # slowdown, variance, coach factor) as expected ANNUAL movement per
@@ -473,7 +479,7 @@ class PlayerDevelopmentEngine:
         return attribute_changes
     
     def process_monthly_development(self, player: Player, coach=None,
-                                        team=None) -> Dict[str, int]:
+                                        team=None, pace=1.0) -> Dict[str, int]:
         """Process natural monthly development for a player.
 
         ``team`` (optional) enables the archetype/system coaching
@@ -508,7 +514,8 @@ class PlayerDevelopmentEngine:
         for attribute in developable_attributes:
             if hasattr(player, attribute):
                 change = self.calculate_attribute_development(
-                    player, attribute, coach=coach, team=team, _ctx=_ctx)
+                    player, attribute, coach=coach, team=team, _ctx=_ctx,
+                    pace=pace)
                 if change != 0:
                     # Item 9: single development authority -- ceiling +
                     # shared texture budget (monthly/pipeline/star/

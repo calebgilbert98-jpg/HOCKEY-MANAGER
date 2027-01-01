@@ -369,6 +369,9 @@ class RecallPickerScreen(BaseScreen):
             sub = (f"{_pos_str(p)} · {_fmt_salary(sal)}"
                    + (" · 2-way" if two_way else "")
                    + (" · OVER CAP" if not fits else ""))
+            reason = _rl.callup_reason(p, team)
+            if reason:
+                sub += f"\n{reason}"
             info = QLabel(sub)
             info.setWordWrap(True)
             style_text(info, "muted", 12, 700)

@@ -1092,10 +1092,43 @@ def _overall(p) -> int:
         return 0
 
 
+#: The most a player's situation can add to or take off his overall when
+#: a club picks who to call up. Talent still decides most of them.
+CALLUP_SWING = 3.0
+
+
+def callup_case(player, team) -> float:
+    """How strong his case is right now, on the overall scale.
+
+    The same kid in the same injury crisis gets a different number
+    depending on his head (confidence, composure), his coach, the hole
+    he would fill, and his week on the farm."""
+    from ahl_system import farm_heat
+    from prospect_development import callup_readiness, situational_readiness
+    moment = (situational_readiness(player, team)[0]
+              - callup_readiness(player)) / 5.0  # 5 points per overall
+    return _overall(player) + max(-CALLUP_SWING, min(
+        CALLUP_SWING, moment + farm_heat(player)))
+
+
+def callup_reason(player, team) -> str:
+    """The one thing moving his case most right now, for the recall list.
+    "" when he is simply judged on his overall."""
+    from ahl_system import farm_heat
+    from prospect_development import situational_readiness
+    heat = farm_heat(player)
+    legs = [(label, points / 5.0) for label, points
+            in situational_readiness(player, team)[1]]
+    legs.append(("Forcing the issue on the farm" if heat > 0
+                 else "Struggling on the farm", heat))
+    label, points = max(legs, key=lambda leg: abs(leg[1]))
+    return f"{label} ({points:+.1f})" if abs(points) >= 0.5 else ""
+
+
 def recall_candidates(team, need_skaters=0, need_goalies=0):
     """Best-first list of AHL players legally recallable right now to cover
     a dressed-lineup shortfall. Sorted: goalies first when goalies are
-    needed, then by overall (best available), preferring two-way deals
+    needed, then by call-up case (see callup_case), preferring two-way deals
     (no waiver exposure on re-demotion -- the real NHL recall order).
     Never raises; returns [] when no one is eligible."""
     try:
@@ -1125,11 +1158,9 @@ def recall_candidates(team, need_skaters=0, need_goalies=0):
         skater_first = 0 if (not _is_goalie(p) and need_skaters > 0) else 1
         # Best available for the need first; two-way deals break ties
         # (no waiver exposure on re-demotion -- the real NHL recall order).
-        return (goalie_first, skater_first, -_overall(p), -_two_way(p))
-    try:
-        cands.sort(key=_sort_key)
-    except Exception:
-        pass
+        return (goalie_first, skater_first, -callup_case(p, team),
+                -_two_way(p))
+    cands.sort(key=_sort_key)
     return cands
 
 
@@ -2742,7 +2773,8 @@ def promote_best_available(team, league=None, max_swaps=4, margin=3.0):
                                         dict)
                              and isinstance(
                                  p.pipeline_state.get("loan"), dict))]
-            farm.sort(key=lambda p: -_overall(p))
+            case = {id(p): callup_case(p, team) for p in farm}
+            farm.sort(key=lambda p: -case[id(p)])
             if not farm:
                 break
             actives = [p for p in _unique_players(roster)
@@ -2780,7 +2812,7 @@ def promote_best_available(team, league=None, max_swaps=4, margin=3.0):
                 # clears; waiver-eligible mates go on the wire (needs
                 # a league wire -- without one, try the next mate).
                 for worst in mates:
-                    if _overall(cand) < _overall(worst) + margin:
+                    if case[id(cand)] < _overall(worst) + margin:
                         break  # mates sorted worst-first; gap only shrinks
                     try:
                         from waiver_logic import is_waiver_eligible
