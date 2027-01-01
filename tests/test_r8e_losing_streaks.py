@@ -170,7 +170,9 @@ app = mkapp(teams)
 stories = run_bucket(app, DAY)
 check("worse ledger breaks ties", "Dire" in stories[0])
 
-# Duplicate team names render once, not twice.
+# A club is known by its name (every league has each name once), so the
+# same name twice is one club listed twice. Players go by id: two men may
+# share a name, and test_r8c and test_r8g give each his own story.
 app = mkapp([mkteam("Dupes", ["L"] * 6, 5, 6, 0),
              mkteam("Dupes", ["L"] * 7, 4, 7, 0)])
 stories = run_bucket(app, DAY)

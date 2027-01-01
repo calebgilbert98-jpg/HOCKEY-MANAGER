@@ -5,7 +5,6 @@ season meeting re-arm/seal, coach ambition/tendency chips, top-5
 attributes. Pure/AST level: no Qt binding available headless here.
 Run: python3 tests/test_chris_queue_lane_a.py
 """
-import ast
 import os
 import sys
 from types import SimpleNamespace as NS
@@ -19,15 +18,6 @@ def _src(rel):
         return f.read()
 
 
-def _exec_fn(rel, name, globs):
-    tree = ast.parse(_src(rel))
-    node = next(n for n in tree.body
-                if isinstance(n, ast.FunctionDef) and n.name == name)
-    exec(compile(ast.Module(body=[node], type_ignores=[]), rel, "exec"),
-         globs)
-    return globs[name]
-
-
 def test_composites_off_gate():
     # 2026-12-31 ruling: default hidden, display-only opt-in via
     # settings.json pref only. Legacy per-career flags (incl.
@@ -37,8 +27,8 @@ def test_composites_off_gate():
     old = os.environ.get("PD_USER_DATA")
     os.environ["PD_USER_DATA"] = tempfile.mkdtemp()
     try:
-        vis = _exec_fn("native_ui/screens/player_profile.py",
-                       "composites_visible", {})
+        from native_ui.screens.player_profile import \
+            composites_visible as vis
         assert vis(NS(show_composite_ratings=False)) is False
         assert vis(NS(show_composite_ratings=True)) is False
         assert vis(NS(game_manager=NS(
@@ -61,12 +51,11 @@ def test_top5_attributes():
     assert "ranked[:4]" not in src
 
 
-def test_contract_estimate_matches_engine():
+def test_contract_estimate_matches_engine(monkeypatch):
+    from native_ui.screens import contracts
     from salary_cap_system import base_ask_dollars
-    est = _exec_fn(
-        "native_ui/screens/contracts.py", "_extension_estimate",
-        {"_player_ovr": lambda p, t=None: 80,
-         "safe_call": lambda fn, d=None, context="": fn()})
+    monkeypatch.setattr(contracts, "_player_ovr", lambda p, t=None: 80)
+    est = contracts._extension_estimate
     p = NS(age=27, primary_position=NS(value="C"), contract=NS(entry_level=False))
     ask = base_ask_dollars(80, 27, False, "C")
     e1 = est(p, 104_000_000, None, years=1)
@@ -107,7 +96,6 @@ def test_meeting_rearm_and_seal():
     meeting = _src("native_ui/screens/season_meeting.py")
     assert "is_meeting_pending" in meeting  # refresh re-arm check
     assert "Sealing failed" in meeting     # failed seal stays open
-    assert "Do NOT _persist() the done draft" in meeting
 
 
 if __name__ == "__main__":

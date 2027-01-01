@@ -78,18 +78,20 @@ def test_goalies_distinct_tab():
 
 
 def test_pot_passes_user_team_on_own_screens():
-    # Source guard: no bare pot_band(p)/pot_text(p) left on own
-    # screens (dressing/depth already passed the user team).
-    import pathlib, re
+    # No pot_band(p)/pot_text(p) without a team on any screen, whatever
+    # the player's variable is called.
+    import ast
+    import pathlib
     root = pathlib.Path(__file__).parent.parent / "native_ui"
     bad = []
     for f in list((root / "screens").glob("*.py")) + \
             list((root / "widgets").glob("*.py")):
-        for i, line in enumerate(f.read_text().splitlines(), 1):
-            if re.search(r"pot_(band|text)\(p(lay)?e?r?\)", line) \
-                    and "def " not in line \
-                    and "bare pot_band" not in line:  # docstring history
-                bad.append(f"{f.name}:{i}:{line.strip()}")
+        for node in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Call) and getattr(
+                    node.func, "attr", getattr(node.func, "id", "")) in (
+                    "pot_band", "pot_text") \
+                    and len(node.args) + len(node.keywords) < 2:
+                bad.append(f"{f.name}:{node.lineno}")
     assert not bad, bad
 
 

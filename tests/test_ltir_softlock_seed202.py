@@ -97,6 +97,9 @@ def test_seed202_shape_is_blocked_before_fix_path():
 
 def test_seed202_escalation_activates_healed_ltir():
     t, star, depth, healed_ir = _toronto_shape()
+    core = [(p, p.contract.salary, p.contract.years_remaining)
+            for p in t.roster if "Core" in p.full_name]
+    assert core
     ok, msg = irs.auto_activate_healed_ltir(t, star, date(2032, 1, 15))
     assert ok, msg
     assert irs.ir_status_of(star) == "None"
@@ -104,7 +107,10 @@ def test_seed202_escalation_activates_healed_ltir():
     assert scs.gate_charge(t) <= CAP
     assert rl.can_dress_lineup(t)
     # Core money untouched; shed came from depth / parked depth.
-    assert all(p in t.roster for p in t.roster if p.full_name.startswith("Core"))
+    for p, salary, years in core:
+        assert p in t.roster, p.full_name
+        assert (p.contract.salary, p.contract.years_remaining) \
+            == (salary, years)
     # No unavailable/off-roster player left in a dressed slot.
     roster_ids = {id(p) for p in t.roster}
     for row in t.lineup.get("Forwards") or []:

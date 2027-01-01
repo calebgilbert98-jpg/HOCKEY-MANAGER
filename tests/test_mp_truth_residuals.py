@@ -19,13 +19,36 @@ def test_flat_stat_mirrors():
     assert p.plus_minus == 7 and p.penalty_minutes == 22
 
 
-def test_batch_so_flag_per_game_source():
-    # The stale locals().get('_went_so') read is gone; flag is carried.
-    src = open(os.path.join(os.path.dirname(__file__), "..",
-                            "game_manager.py")).read()
-    assert "locals().get('_went_so')" not in src
-    assert "is_preseason, went_so in batch_results" in src
-    assert "'shootout': bool(went_so)" in src
+def test_batch_so_flag_per_game():
+    """Two games in one batch, the first decided in a shootout."""
+    import contextlib
+    import io
+    from game_manager import GameManager
+    with contextlib.redirect_stdout(io.StringIO()):
+        gm = GameManager()
+        gm._headless_sim = True
+        gm.apply_startup_settings({
+            "database_size": "Small", "fantasy_draft": False,
+            "fog_of_war": True, "user_league": "NHL", "gm_name": "A"})
+        gm.set_user_team("Detroit Red Wings")
+        gm.setup_new_game()
+        gm.current_date = date(2026, 10, 20)
+        clubs = [t for t in gm.league.teams if t is not gm.user_team][:4]
+        calls = []
+
+        def sim(home, away, game, day, preseason):
+            calls.append(home)
+            first = len(calls) == 1
+            gm._last_lightweight_shootout = first
+            return home, away, (4, 3) if first else (4, 1), first, None
+        gm._sim_game_guaranteed = sim
+        before = len(gm.game_results)
+        gm._simulate_games_batch([
+            (gm.current_date, clubs[0], clubs[1]),
+            (gm.current_date, clubs[2], clubs[3])])
+    made = gm.game_results[before:]
+    assert [(g["overtime"], g["shootout"]) for g in made] \
+        == [(True, True), (False, False)], made
 
 
 def test_schedule_stamp_and_preseason_flag():
@@ -140,10 +163,15 @@ def test_host_rulings_toronto_case():
 def test_goalie_coach_upgrade_threshold():
     import roster_limits as rl
     assert rl.COACH_UPGRADE_OVR_GAP == 2
-    src = open(os.path.join(os.path.dirname(__file__), "..",
-                            "native_ui", "screens", "lines.py")).read()
-    assert "Coach upgrade: scratch draws in at" in src
-    assert "COACH_UPGRADE_OVR_GAP" in src
+    from test_jul1_fa_preemption import P, PP, skaters, team
+    for better, plays in ((81, False), (82, True)):
+        club = team("Club", skaters() + [P(PP.GOALIE, 84),
+                                         P(PP.GOALIE, 80)])
+        club.lineup = {"Goalies": list(club.roster[-2:])}
+        scratch = P(PP.GOALIE, better)
+        club.roster.append(scratch)
+        rl.scrub_team_lineup(club)
+        assert (scratch in club.lineup["Goalies"]) is plays, better
 
 
 if __name__ == "__main__":

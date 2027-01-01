@@ -7,6 +7,8 @@
 """
 import os
 import re
+
+import pytest
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -76,10 +78,12 @@ def test_playoff_tied_ot_is_not_complete_no_shootout():
 def test_run_refuses_incomplete_game():
     sim = _sim()
     sim.period, sim.clock = 2, 900.0
-    # Force run_game to truncate by capping via done+incomplete state:
-    # run() uses default max_t, so instead assert the finalize gate.
     assert sim._finalize_if_complete() is False
     assert sim.done is False
+    whole = sim.run_game
+    sim.run_game = lambda: whole(max_t=0)  # cut off before the end
+    with pytest.raises(RuntimeError):
+        sim.run()
 
 
 def _read(rel):

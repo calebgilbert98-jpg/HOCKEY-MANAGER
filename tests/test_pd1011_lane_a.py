@@ -41,10 +41,7 @@ def test_pd11_space_chrome_focus_advances():
 
 
 def test_pd11_space_behavior_offscreen():
-    try:
-        from PySide6.QtWidgets import QApplication, QPushButton
-    except Exception:
-        return  # no Qt binding headless; source guard above covers it
+    from PySide6.QtWidgets import QApplication, QPushButton
     app = QApplication.instance() or QApplication([])
     from native_ui.main_window import MainWindow
     from game_manager import GameManager
@@ -66,10 +63,11 @@ def test_pd11_space_behavior_offscreen():
     inner.show()
     clicked = []
     inner.clicked.connect(lambda: clicked.append(True))
+    win.activateWindow()
     inner.setFocus()
     app.processEvents()
-    if app.focusWidget() is inner:
-        win._shortcut_continue()
-        assert clicked == [True], "screen-focused Space must press button"
-        assert advanced == [True], "screen button Space must not also Continue"
+    assert app.focusWidget() is inner, "the button never took the focus"
+    win._shortcut_continue()
+    assert clicked == [True], "screen-focused Space must press button"
+    assert advanced == [True], "screen button Space must not also Continue"
     win.close()

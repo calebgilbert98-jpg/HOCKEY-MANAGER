@@ -198,8 +198,12 @@ def test_playoff_ot_continuous_no_shootout():
 def test_shootout_decides_with_attempts():
     sim = mk(13)
     sim.home_score = sim.away_score = 3
+    before = {pid: gs.get("goals", 0)
+              for pid, gs in sim.game_stats.items()}
     sim._shootout()
     assert sim.home_score != sim.away_score
+    assert before == {pid: gs.get("goals", 0)
+                      for pid, gs in sim.game_stats.items()}
     attempts = [e for e in sim.event_log if e["type"] == "shootout_attempt"]
     assert len(attempts) >= 4
     # SO winner gets exactly +1 team goal, no player goal credited

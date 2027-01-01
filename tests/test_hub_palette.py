@@ -32,30 +32,36 @@ def test_constant_pops_identical_for_blue_and_gold_clubs():
             bos._strip[key].styleSheet(), key
         assert tbl._strip[key]._lab.styleSheet() == \
             bos._strip[key]._lab.styleSheet(), key
-    # Deep navy tiles; blue panels/strip carry colour,
-    # royal-blue panels (Caleb: green looks weird, go blue),
-    # no yellow/brass warm accent (Caleb).
-    assert {t._hue for t in tbl._nav_tiles.values()} == {"#1d3f7d"}
-    assert {c._hue for c in tbl._strip.values()} == {"#648fd1"}
-    assert tbl.panel_next._hue == "#3d7bff"
-    assert "2px solid rgba(29,63,125,0.95)" in \
-        tbl._nav_tiles["roster"].styleSheet()
-    for hx in ("#648fd1", "#3d7bff"):  # blue carries colour; tiles deep navy
-        rgb = [int(hx[i:i+2], 16) for i in (1, 3, 5)]
-        assert max(rgb) - min(rgb) >= 90, hx  # not grey (Caleb)
-    assert "qlineargradient" in tbl._nav_tiles["roster"].styleSheet()
-    assert "rgba(29,63,125,0.88)" in tbl._nav_tiles["roster"].styleSheet()
-    for panel in (tbl.panel_next, tbl.panel_stand, tbl.panel_lead,
-                  tbl.panel_form, tbl.panel_inj, tbl.panel_prosp,
-                  tbl.panel_mile, tbl.panel_inbox):
-        assert panel._hue == "#3d7bff"  # blue panel body kept
-        # Header boxes: same deep navy as Roster/Inbox/etc tiles.
-        assert panel._head_hue == "#1d3f7d"
-        assert panel._head_hue == tbl._nav_tiles["roster"]._hue
-        assert panel._head_hue == tbl._nav_tiles["standings"]._hue
-        assert "rgba(29,63,125,0.88)" in panel._head.styleSheet()
-        # Header text bright, not muted on navy.
-        assert "color: #b9d4fa" in panel._head.styleSheet()
+    # Tiles are deep navy, panels and strip blue (Caleb: not green, grey
+    # or yellow), and what is written on them can be read.
+    import re
+
+    def rgb(hx):
+        return [int(hx[i:i + 2], 16) for i in (1, 3, 5)]
+
+    def light(hx):
+        vals = [(c / 255 / 12.92) if c / 255 <= 0.03928
+                else ((c / 255 + 0.055) / 1.055) ** 2.4 for c in rgb(hx)]
+        return 0.2126 * vals[0] + 0.7152 * vals[1] + 0.0722 * vals[2]
+
+    navy = {t._hue for t in tbl._nav_tiles.values()}
+    assert len(navy) == 1
+    panels = (tbl.panel_next, tbl.panel_stand, tbl.panel_lead,
+              tbl.panel_form, tbl.panel_inj, tbl.panel_prosp,
+              tbl.panel_mile, tbl.panel_inbox)
+    hues = navy | {c._hue for c in tbl._strip.values()} \
+        | {p._hue for p in panels}
+    for hx in hues:
+        red, green, blue = rgb(hx)
+        assert blue == max(red, green, blue) and blue - red >= 90, hx
+    for panel in panels:
+        # Header boxes wear the tiles' navy, with text that stands out.
+        assert {panel._head_hue} == navy
+        ink = re.search(r"(?<![-\w])color: (#[0-9a-fA-F]{6})",
+                        panel._head.styleSheet()).group(1)
+        high, low = sorted((light(ink), light(panel._head_hue)),
+                           reverse=True)
+        assert (high + 0.05) / (low + 0.05) >= 4.5, (ink, panel._head_hue)
 
 
 def test_team_colour_confined_to_eyebrow_rule_hero_topbar():

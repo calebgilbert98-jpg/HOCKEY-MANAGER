@@ -145,7 +145,8 @@ def test_shortlist_prospect_bars_scaled_not_grey_heat():
     src = open(os.path.join(
         REPO, "native_ui/screens/shortlist.py")).read()
     assert '"value": max(0, _ovr(p) - 40), "max": 60' in src
-    assert "heatmap_panel(\n                    \"Draft prospects" not in src
+    import re
+    assert not re.search(r"heatmap_panel\(\s*['\"]Draft prospects", src)
 
 
 def test_offer_empty_list_capped_media_table_capped():

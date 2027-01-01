@@ -2,8 +2,8 @@
 and cap math. All green in CI on every push (see .github/workflows).
 
 NAMED INVARIANTS (each named in the pipeline log per the R16b spec):
-  I1 "sim-day determinism": two independent boots of the real engine with the
-      same fixed seed, each advanced N sim days, produce byte-identical
+  I1 "sim-day determinism": two boots of the real engine with the same fixed
+      seed, in two processes with different string hashing, each advanced N sim days, produce byte-identical
       standings digests.
   I2 "trade-eval totality": player_trade_value / player_trade_value_breakdown
       never raise on randomized rosters (wide attribute / clause / contract
@@ -34,6 +34,7 @@ import json
 import math
 import os
 import random
+import subprocess
 import sys
 from contextlib import redirect_stdout
 from types import SimpleNamespace
@@ -112,10 +113,29 @@ def _boot_and_digest(seed):
     return hashlib.sha256(blob.encode()).hexdigest(), final_date, team_games
 
 
+def _two_boots():
+    """The same seed in two processes that hash strings differently, so
+    anything that leans on the order of a set shows."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    code = ("import sys; sys.path[:0] = %r\n"
+            "import test_r16b_engine_smoke as t\n"
+            "print('DIGEST', *t._boot_and_digest(t._R16B_SEED))"
+            % [os.path.dirname(here), here])
+    runs = [subprocess.Popen(
+        [sys.executable, "-c", code], stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE, text=True,
+        env=dict(os.environ, PYTHONHASHSEED=seed)) for seed in "12"]
+    for run in runs:
+        out, err = run.communicate(timeout=600)
+        line = [ln for ln in out.splitlines() if ln.startswith("DIGEST")]
+        assert line, err[-2000:]
+        _word, digest, day, games = line[0].split()
+        yield digest, day, int(games)
+
+
 def test_sim_day_determinism_fixed_seed_identical_standings_digest():
     """I1 'sim-day determinism': fixed seed -> identical standings digest."""
-    d1, date1, games1 = _boot_and_digest(_R16B_SEED)
-    d2, date2, games2 = _boot_and_digest(_R16B_SEED)
+    (d1, date1, games1), (d2, date2, games2) = _two_boots()
     # Entropy guard: standings are zero-initialized for every team, so an
     # all-zero digest would pass the equality check vacuously (e.g. if all
     # 25 days stalled on blockers). Require real simulated games.

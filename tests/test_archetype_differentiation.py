@@ -1,8 +1,7 @@
 """Archetype differentiation regression tests (2026-12-24 gate).
 
 Players must play differently by archetype + stats in sim decisions
-AND visualizer movement. These are fast unit checks; the paired
-distribution proof lives in qa_archetype_differentiation.py.
+AND visualizer movement. These are fast unit checks.
 """
 import random
 from types import SimpleNamespace

@@ -3,10 +3,8 @@
 
 Conventions: synthetic SimpleNamespace app/team/player fixtures (same shape
 as the R8a-h/R9 tests); assertions on premises and ledger state, not
-phrasing. dressing_room can't be imported headless (module-level
-customtkinter import), so the coach-firing record (COACH_CAROUSEL) is
-stubbed via sys.modules -- the detector reads only the record's
-name/reason/date fields, the same fields the real fire_coach() writes.
+phrasing. Coach firings are entries in the real
+dressing_room.COACH_CAROUSEL, as fire_coach() writes them.
 
 Covered:
   1. initiation is independent of resolvability (arcs open even when the
@@ -33,12 +31,9 @@ _REPO = os.environ.get(
     "R10_REPO", os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, _REPO)
 
-# Stub dressing_room before story_arcs can lazily import it: the real
-# module needs customtkinter (absent headless). The stub carries the
-# engine's firing record in the exact shape remember_coach() writes.
-_fake_dr = types.ModuleType("dressing_room")
-_fake_dr.COACH_CAROUSEL = []
-sys.modules["dressing_room"] = _fake_dr
+# The engine's own record of fired coaches, empty to begin with.
+import dressing_room
+dressing_room.COACH_CAROUSEL.clear()
 
 import daily_news as dn
 import story_arcs as sa
@@ -163,7 +158,7 @@ check("1e rumor arc opened with zero trades on the log",
 # ---------------------------------------------------------------------------
 # 2. hot-seat -> fired
 # ---------------------------------------------------------------------------
-_fake_dr.COACH_CAROUSEL.append({"coach": coach, "name": "Chip Chill",
+dressing_room.COACH_CAROUSEL.append({"coach": coach, "name": "Chip Chill",
                                 "reason": "fired", "date": "2027-01-15"})
 t_hot.head_coach = None
 t_hot.staff.head_coach = None
@@ -184,7 +179,7 @@ check("2d follow-up burned a per-arc one-shot mark",
 d2 = sa.deliver_followups(app, DAY + timedelta(days=13))
 check("2e one-shot: no second delivery", d2 == 0
       and len(app._surfaced) == 1)
-_fake_dr.COACH_CAROUSEL.clear()
+dressing_room.COACH_CAROUSEL.clear()
 
 # ---------------------------------------------------------------------------
 # 3. hot-seat -> retained past the heat window
@@ -388,7 +383,7 @@ t_ud = mkteam("Udates", [mkplayer("Fill Er", ovr=75, gp=10, goals=2,
               coach=coach9, wins=2, losses=8, otl=0, conf=30.0)
 app9 = mkapp(t_ud)
 dn._coach_stories(app9, DAY, random.Random(22))
-_fake_dr.COACH_CAROUSEL.append({"coach": coach9, "name": "Una Dated",
+dressing_room.COACH_CAROUSEL.append({"coach": coach9, "name": "Una Dated",
                                 "reason": "fired", "date": ""})
 t_ud.head_coach = None
 t_ud.staff.head_coach = None
@@ -396,7 +391,7 @@ n = sa.process_day(app9, DAY + timedelta(days=5))
 check("9d undated firing record: no resolution, arc expired silently",
       n == 0 and len(arcs_of(app9)) == 0
       and len(get_ledger(app9).resolved_arcs()) == 0)
-_fake_dr.COACH_CAROUSEL.clear()
+dressing_room.COACH_CAROUSEL.clear()
 # Render with unusable names -> None (never surfaced).
 bad_arc = {"facts": {"arc_kind": "hot_seat", "resolution": "fired",
                      "coach_name": "Unknown Player",

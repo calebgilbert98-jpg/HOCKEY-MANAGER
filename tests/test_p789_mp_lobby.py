@@ -84,11 +84,9 @@ def test_main_window_redirects_team_analytics():
     src = inspect.getsource(MainWindow.show_screen)
     assert 'name == "team_analytics"' in src
     assert "_focus_team_analytics_tab" in src
-    menu_src = inspect.getsource(MainWindow._build_menus) \
-        if hasattr(MainWindow, "_build_menus") else ""
-    if menu_src:
-        assert "Analytics (Player + Team)" in menu_src
-        assert '"Team Analytics"' not in menu_src
+    menu_src = inspect.getsource(MainWindow._setup_menu_nav)
+    assert "Analytics (Player + Team)" in menu_src
+    assert '"Team Analytics"' not in menu_src
 
 
 # ---------------------------------------------------------------- #39

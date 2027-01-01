@@ -33,7 +33,7 @@ def mgr_name(mgr, pid):
                 if str(p.id) == str(pid))
 
 
-def test_fantasy_draft_real_new_game_path():
+def test_fantasy_draft_real_new_game_path(monkeypatch):
     try:
         from PySide6.QtWidgets import QApplication, QMessageBox
     except Exception:
@@ -41,7 +41,7 @@ def test_fantasy_draft_real_new_game_path():
         pytest.skip("real PySide6 required")
     app = QApplication.instance() or QApplication([])
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    os.chdir(root)
+    monkeypatch.chdir(root)
     from game_manager import GameManager
     from native_ui.main_window import MainWindow
     import native_ui.screens.fantasy_draft as fdmod
@@ -74,7 +74,8 @@ def test_fantasy_draft_real_new_game_path():
     app.processEvents()
     fd = mw._screens["fantasy_draft"].widget()
     assert fd._btn_begin.isVisible() and fd._btn_begin.isEnabled()
-    fdmod.modal.question = lambda *a, **k: QMessageBox.Yes
+    monkeypatch.setattr(fdmod.modal, "question",
+                        lambda *a, **k: QMessageBox.Yes)
     t0 = time.time()
     fd._btn_begin.click()
     app.processEvents()
@@ -106,9 +107,6 @@ def test_fantasy_draft_real_new_game_path():
     fd.refresh(); app.processEvents()
     # Board grid rendered + projected lines have no "None ovr".
     assert fd._board_grid.count() >= 32
-    proj_text = " ".join(
-        fd._proj_list.itemAt(i).widget().findChildren(object)[0].text()
-        if False else "" for i in range(fd._proj_list.count()))
     from PySide6.QtWidgets import QLabel as _QL
     labels = [w.text() for w in fd.findChildren(_QL)]
     assert not any("None ovr" in t for t in labels), [t for t in labels if "None" in t][:5]

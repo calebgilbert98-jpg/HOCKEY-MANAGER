@@ -228,6 +228,7 @@ def test_waiver_sweep_id_precheck_equivalence():
         p.id = pid
         p.team_name = team_name
         p.on_waivers = True
+        p.first_name, p.last_name = "Wire", f"Man {pid}"
         return p
 
     class SubPlayer(Player):
@@ -256,12 +257,11 @@ def test_waiver_sweep_id_precheck_equivalence():
     gm.league = SimpleNamespace(
         teams=[old, claimant, bystander], free_agents=[dupe, mk(13)])
     gm.current_date = None
-    # Hooks past the sweep may need more state; the sweep itself is
-    # what this guard pins, so tolerate a later failure.
-    try:
-        gm._execute_waiver_claim(player, claimant)
-    except Exception:
-        pass
+    news = []
+    gm.add_news = lambda text, *a, **k: news.append(text)
+    gm._execute_waiver_claim(player, claimant)
+    assert player.team_name == "New Club" and not player.on_waivers
+    assert news
     assert old.roster == [other]
     assert old.ahl_roster == []
     assert old.prospects == [idless]

@@ -1,7 +1,6 @@
 """Differentiation gate regression tests (2026-12-24, Lane B).
 
-Fast unit checks for the cosmetic/unwired fixes; paired distribution
-proof lives in qa_differentiation_gate.py.
+Fast unit checks for the cosmetic/unwired fixes.
 """
 import random
 from types import SimpleNamespace

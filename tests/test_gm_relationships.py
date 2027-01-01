@@ -64,13 +64,11 @@ def _signing(monkeypatch, salary, market):
                         seen.append(rs.contract_verdict(aav, expected)) or {})
     team = NS(add_player=lambda *a: None, team_name="A")
     gm = NS(user_team=team, league=None, news_log=[], current_date=None,
+            add_news=lambda *a, **k: None,
             _fa_asking_price=lambda p, team=None: market)
-    try:
-        GameManager._finalize_contract_signing(
-            gm, NS(full_name="P", overall_rating=lambda: 80), salary, 3,
-            salary, True)
-    except AttributeError:
-        pass  # later steps need a full game
+    GameManager._finalize_contract_signing(
+        gm, NS(full_name="P", overall_rating=lambda: 80), salary, 3,
+        salary, True)
     return seen[0]["verdict"]
 
 
@@ -142,12 +140,40 @@ def test_punishment_order_starts_a_coach_feud():
     assert GameSim._game_state_for(sim, away)["opponent"] is home
 
 
-def test_bad_blood_raises_the_controversy_rolls():
-    import inspect
+def test_bad_blood_raises_the_controversy_rolls(monkeypatch):
+    import random
     import controversy_system as cs
-    src = inspect.getsource(cs)
-    assert src.count('["heat"]') == 2
-    rivalries = []
+    stirred = []
+    monkeypatch.setattr(cs, "_on_ice_skaters", lambda sim, team: [team])
+    monkeypatch.setattr(cs, "pick_instigator", lambda men: NS(id=1))
+    monkeypatch.setattr(cs, "instigation_tendency", lambda p: 0.3)
+    monkeypatch.setattr(cs, "_resolve_stirring",
+                        lambda *a: stirred.append(1))
     a, b = _team("A"), _team("B")
-    rs.add_rivalry(rivalries, a, b, "team_team", 80, "playoff_series", "x")
-    assert rs.get_rivalry_heat(rivalries, a, b)["heat"] >= 50
+
+    def times(rivalries):
+        random.seed(4)
+        stirred.clear()
+        for _ in range(1500):
+            cs.maybe_pot_stirring(NS(home_team=a, away_team=b, home_score=0,
+                             away_score=0, period=1, rivalries=rivalries))
+        return len(stirred)
+
+    feud = []
+    rs.add_rivalry(feud, a, b, "team_team", 80, "playoff_series", "x")
+    assert rs.get_rivalry_heat(feud, a, b)["heat"] >= 50
+    assert times(feud) > times([]) * 1.15
+
+
+def test_two_men_with_history_feud_on_the_ice():
+    import attribute_composites as ac
+    import composite_events as ce
+    one, two, other = NS(id=1), NS(id=2), NS(id=3)
+    rivalries = [{"kind": "player_player", "a": ("player", "1"),
+                  "b": ("player", "2"), "intensity": 90}]
+    sim = NS(rivalries=rivalries, home_team=NS(roster=[one, other]),
+             away_team=NS(roster=[two]))
+    assert ce.feud_between(sim, one, two)
+    assert not ce.feud_between(sim, one, other)
+    assert ac._personal_feud(one, sim) == 0.9
+    assert ac._personal_feud(other, sim) == 0.0

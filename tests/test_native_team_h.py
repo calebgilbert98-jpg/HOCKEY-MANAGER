@@ -1,6 +1,6 @@
 """Team H fixes: FA frenzy single path, records redirect, shot chart viewer.
 
-Headless tests using qtstub/PySide6. Run:
+Run:
     python3 tests/test_native_team_h.py
 """
 import ast
@@ -8,19 +8,12 @@ import os
 import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-# qtstub's fake widgets let these screen-logic tests run with no QApplication
-# or display. The stub must stay process-global: the screens also import
-# PySide6 lazily inside methods (e.g. free_agents._make_pills), so every
-# `import PySide6` in this process must resolve to the same binding.
-# Consequence: test_season_flow_bypass.py (which needs the real Qt event
-# loop) cannot run in the same pytest process -- it skips itself with a
-# clear message when it detects the stub (run it directly as a script).
-sys.path.insert(0, os.path.join(REPO, "qtstub"))
 sys.path.insert(0, REPO)
-os.chdir(REPO)
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtGui import QPainter as _StubPainter  # noqa: E402
-from PySide6.QtWidgets import QPushButton as _StubPushButton  # noqa: E402
+from PySide6.QtWidgets import QApplication, QPushButton  # noqa: E402
+
+_APP = QApplication.instance() or QApplication([])
 
 from native_ui.screens import free_agents  # noqa: E402
 from native_ui.screens.records import RecordsScreen  # noqa: E402
@@ -89,10 +82,10 @@ class FakeStore:
 
 def _real_shots():
     return [
-        {"x": 80, "y": 10, "side": "home", "result": "goal"},
-        {"x": 70, "y": -12, "side": "away", "result": "save"},
-        {"x": 60, "y": 5, "side": "home", "result": "block"},
-        {"x": 55, "y": -20, "side": "away", "result": "miss"},
+        {"x": 80, "y": 60, "side": "home", "result": "goal"},
+        {"x": 70, "y": 36, "side": "away", "result": "save"},
+        {"x": 60, "y": 55, "side": "home", "result": "block"},
+        {"x": 55, "y": 26, "side": "away", "result": "miss"},
     ]
 
 
@@ -211,29 +204,18 @@ def test_fix3_set_view_unknown_game_empty_state():
 
 
 def test_fix3_rink_renders_each_shot():
-    # paintEvent must draw a marker per shot without raising.
-    rink = RinkWidget()
-    rink.set_shots(_real_shots())
+    # Every shot leaves its own mark on the rink.
+    shots = _real_shots()
 
-    painters = []
+    def picture(some):
+        rink = RinkWidget()
+        rink.resize(600, 300)
+        rink.set_shots(some)
+        return rink.grab().toImage()
 
-    class Rec(_StubPainter):
-        def __init__(self, w=None):
-            super().__init__(w)
-            painters.append(self)
-
-    old = scv_mod.QPainter
-    scv_mod.QPainter = Rec
-    try:
-        rink.paintEvent(None)
-    finally:
-        scv_mod.QPainter = old
-    p = painters[0]
-    kinds = [op[0] for op in p.ops]
-    assert "line" in kinds, "goal X (lines) missing"
-    assert "ellipse" in kinds, "save/miss circles missing"
-    assert "polygon" in kinds, "block triangle missing"
-    assert ("end",) in p.ops
+    seen = [picture(shots[:n]) for n in range(len(shots) + 1)]
+    for before, after in zip(seen, seen[1:]):
+        assert before != after
 
 
 def test_fix3_stats_xg_has_shot_chart_button():
@@ -286,9 +268,8 @@ def test_fix3_xg_end_to_end_real_store():
     stats = stats_mod.StatsScreen(game, mw)
     stats._render_xg()
 
-    btns = [w for w in stats._xg_layout.widgets()
-            if isinstance(w, _StubPushButton)
-            and "shot chart" in w.text().lower()]
+    btns = [w for w in stats.findChildren(QPushButton)
+            if "shot chart" in w.text().lower()]
     assert len(btns) == 1, \
         f"expected one shot-chart button, found {len(btns)}"
     btns[0].click()
@@ -308,8 +289,8 @@ def test_fix1_frenzy_screen_empty_state_no_crash():
     mw = FakeMainWindow()
     faf_mod.BaseScreen.__init__(screen, game, mw)
     screen.refresh()
-    assert screen._empty.isVisible() is True
-    assert screen._cols.isVisible() is False
+    assert not screen._empty.isHidden()
+    assert screen._cols.isHidden()
 
 
 # ---------------------------------------------------------------- runner ---

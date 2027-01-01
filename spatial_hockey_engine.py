@@ -2106,9 +2106,11 @@ class SpatialHockeySim:
         else:
             if goalie and goalie.on_ice:
                 self.saves[opp] += 1; self.game_stats[goalie.pid]["saves"] += 1
+            # A pulled goalie stopped nothing, so the event names nobody.
             self._emit("save", player=shooter.player,
                        shooter=shooter.player,
-                       goalie=goalie.player if goalie else None,
+                       goalie=(goalie.player if goalie and goalie.on_ice
+                               else None),
                        attacking_team=self._team_name(side),
                        defending_team=self._team_name(opp),
                        team=self._team_name(opp),

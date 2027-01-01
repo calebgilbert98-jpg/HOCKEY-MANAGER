@@ -250,4 +250,4 @@ def test_real_spatial_stream_reconciles():
             for a in sim.agents}
     problems = reconcile(led, sim.game_stats, meta)
     assert led.shots["home"] + led.shots["away"] >= 18
-    assert all("goalie SA" in p for p in problems), problems
+    assert problems == []

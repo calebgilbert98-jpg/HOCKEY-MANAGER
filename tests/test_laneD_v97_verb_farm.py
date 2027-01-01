@@ -82,8 +82,13 @@ class TestTeamTalkVerbFarm(unittest.TestCase):
         # Spaced fake dates used to reset fatigue every call
         # (50 -> 100 in two calls). Host clock now dates all talks
         # today, so repeats diminish and cannot saturate.
+        gain = first - 50
         for yr in range(2021, 2026):
+            before = t.roster[0].morale
             self._crafted(mgr, t, f"{yr}-01-01")
+            step = t.roster[0].morale - before
+            self.assertLessEqual(step, gain)  # each talk worth less
+            gain = step
         self.assertLess(t.roster[0].morale, 100)
         self.assertLessEqual(t.roster[0].morale, first + 15)
 

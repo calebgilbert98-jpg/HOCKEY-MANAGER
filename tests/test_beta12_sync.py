@@ -158,7 +158,7 @@ def test_median_skater_speed_not_slow_motion_creep():
                    if p.on_ice and p.role != "G"]
     assert speeds
     med = statistics.median(speeds)
-    assert med > 1.2, med
+    assert med > 4.0, med
     # And men actually reach skating speed sometimes.
     speeds.sort()
     assert speeds[int(0.9 * len(speeds))] > 8.0

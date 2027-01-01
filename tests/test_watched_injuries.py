@@ -82,7 +82,14 @@ def test_watched_injury_rate_matches_bulk():
                        for e in sim.notable_events)
             assert any(ev["type"] == "injury" for ev in sim.event_log)
     rate = inj / (2 * games)
-    assert 0.22 <= rate <= 0.42, rate  # bulk grounded 0.31/team-game
+    # The same two clubs in bulk games, where injuries come from hits.
+    import bulk_event_model
+    bulk_games = 300
+    bulk = sum(len(bulk_event_model.simulate_bulk_game(
+        T("Home", 0), T("Away", 100), 3.0, 3.0)["injuries"])
+        for _ in range(bulk_games)) / (2 * bulk_games)
+    assert 0.22 <= rate <= 0.42, rate
+    assert abs(rate - bulk) < 0.10, (rate, bulk)
 
 
 def test_exhibition_and_truncated_games_do_not_injure():

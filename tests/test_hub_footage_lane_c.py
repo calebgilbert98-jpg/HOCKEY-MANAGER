@@ -148,8 +148,8 @@ def test_draft_elite_prospects_exist_and_cohere():
     assert st.mean(top_belief) >= 70.0, top_belief   # top scout est
     means = {g: st.mean(v) for g, v in by_grade.items() if len(v) >= 5}
     assert means["A"] > means["B"] > means["C"] > means["F"], means
-    if "A+" in by_grade:
-        assert min(by_grade["A+"]) >= 60, by_grade["A+"]  # not 28-32
+    assert by_grade.get("A+"), "no A+ prospect in any pool"
+    assert min(by_grade["A+"]) >= 60, by_grade["A+"]  # not 28-32
     assert means["A"] >= 62.0, means
 
 

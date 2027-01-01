@@ -111,6 +111,42 @@ def test_nz_chain_mode_gating():
         "TURNOVER", s.home_team, s.away_team) == "TURNOVER"
 
 
+def _play(**dials):
+    """Seeded GameSim games with these dials set."""
+    import contextlib
+    import io
+    import random
+    import qa_balance_proof as Q
+    if "teams" not in Q.W:
+        with contextlib.redirect_stdout(io.StringIO()):
+            Q.init_worker()
+    sims = []
+    for seed in (5, 6):
+        random.seed(seed)
+        sim = GameSim(Q.copy_fast(Q.W["teams"][0]),
+                      Q.copy_fast(Q.W["teams"][1]), league=Q.W["lg"])
+        for name, value in dials.items():
+            setattr(sim, name, value)
+        with contextlib.redirect_stdout(io.StringIO()):
+            sim.run()
+        sims.append(sim)
+    return sims
+
+
+def test_pass_deflections_happen_only_when_dialled_in():
+    def count(sims):
+        return sum(getattr(s, "_pass_deflect_og_count", 0) for s in sims)
+    assert count(_play(PASS_DEFLECT_OG_P=0.0)) == 0
+    assert count(_play(PASS_DEFLECT_OG_P=1.0)) > 0
+
+
+def test_regroups_chain_only_when_dialled_in():
+    def count(sims):
+        return sum(getattr(s, "_nz_chain_count", 0) for s in sims)
+    assert count(_play(NZ_TRANSIT_CHAIN=0)) == 0
+    assert count(_play(NZ_TRANSIT_CHAIN=2)) > 0
+
+
 def test_pass_deflect_gate_present_and_default_off():
     # Consumer guard: mechanism site exists, default off draws
     # no RNG (guarded by _og_p truthiness before random call).
