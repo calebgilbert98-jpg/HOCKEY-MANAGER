@@ -262,11 +262,11 @@ An old test failing in lane B's files belongs to lane B.
   13. PD-82, PR #65: `claude/c-mp-async-host` (`native_ui/screens/async_mp.py`, tests): the async-league
       host controls (Enable, Approve, Resolve, Apply + publish) show and work on clients and
       change the client's own copy; one bad event in `_pump` drops every event after it.
-  14. `claude/c-mp-injured-fill` (`roster_limits.py` `ensure_all_teams_lines` and the
+  14. PR #66: `claude/c-mp-injured-fill` (`roster_limits.py` `ensure_all_teams_lines` and the
       `daily_roster_tick` fill call only, tests): MP client clubs get the AI's injured
       "tier-2" lineup fill every day, which then trips their own ineligible-dressed blocker.
       (My #56 touches the emergency-loan step of the same file; no overlap.)
-  15. `claude/c-mp-async-league` (`async_mp_league.py` caretakers and host consent,
+  15. PR #67: `claude/c-mp-async-league` (`async_mp_league.py` caretakers and host consent,
       `multiplayer/async_bridge.py` retry dedupe, tests): every AI club is listed as an "AI
       caretaker (GM absent)"; host approval can take assets from an absent human GM; a
       client's retry after the round rolls over is booked twice.
