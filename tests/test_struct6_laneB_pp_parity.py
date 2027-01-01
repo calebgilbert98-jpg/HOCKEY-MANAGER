@@ -102,13 +102,6 @@ class PenaltyRateDefinition(unittest.TestCase):
 
     def test_background_penalty_mult_not_masking(self):
         from simulation import GameSim
-        if GameSim.BACKGROUND_PENALTY_MULT < 1.0:
-            self.skipTest(
-                "pass7 verdict: BACKGROUND_PENALTY_MULT=%s < 1.0 "
-                "not shipped -- per-set PP parity FAIL both "
-                "candidates (qa_struct7_laneB REPORT); guard stays "
-                "armed until a per-set pass ships the rate fix"
-                % GameSim.BACKGROUND_PENALTY_MULT)
         self.assertGreaterEqual(GameSim.BACKGROUND_PENALTY_MULT, 1.0)
 
 

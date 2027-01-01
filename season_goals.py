@@ -113,6 +113,14 @@ def _goal_floor(player, goal_type):
     return floor
 
 
+def _gaa_ceiling(player):
+    """The softest GAA goal he may set (250 = 2.50): a little above last
+    season's, and never worse than 3.50. Lower is better, so the 60% rule
+    for the other goals has no meaning here."""
+    last = _last_season_value(player, "gaa")
+    return min(350, int(last * 1.1)) if last else 350
+
+
 # season_history rows use short keys (game_classes.Player.season_history:
 # gp/g/a/w/so/sv/sa...). The floor used to look up "goals"/"wins", which
 # no row has, so "60% of last season" never applied.
@@ -141,6 +149,12 @@ def _last_season_value(player, goal_type):
         if sa > 0:
             return sv / sa * 1000
         return float(rows[-1].get("save_percentage") or 0)
+    if goal_type == "gaa":
+        gp = sum(float(r.get("gp") or 0) for r in rows)
+        ga = sum(float(r.get("ga") or 0) for r in rows)
+        if gp > 0 and ga > 0:
+            return ga / gp * 100
+        return float(rows[-1].get("goals_against_avg") or 0) * 100
     keys = _ROW_KEYS.get(goal_type)
     if keys is None:
         field = ALL_GOAL_TYPES[goal_type][0]
@@ -186,8 +200,11 @@ def set_season_goal(player, goal_type: str, target: int,
     if _floor and target < _floor and goal_type != "gaa":
         return False, (f"Target too easy: {valid[goal_type][1]} goal "
                        f"must be at least {_floor} for this player.")
-    if goal_type == "gaa" and target > 350:
-        return False, "GAA target too easy: must be 3.50 or better."
+    if goal_type == "gaa":
+        _ceiling = _gaa_ceiling(player)
+        if target > _ceiling:
+            return False, (f"GAA target too easy: must be "
+                           f"{_ceiling / 100:.2f} or better for this goalie.")
     lo, hi = GOAL_TARGET_RANGES.get(goal_type, (1, 10 ** 9))
     if not lo <= target <= hi:
         label = valid[goal_type][1]

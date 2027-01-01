@@ -1,10 +1,15 @@
 """July 1-14 belongs to the bidding market; stored games stay light."""
+import os
+import sys
 from datetime import date
 from types import SimpleNamespace as NS
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
 import exploit_rulings_pd21 as rules
 import roster_limits as rl
-from test_jul1_fa_preemption import fa_pool, league, short_team, P, PP, team
+from fa_market_fixtures import fa_pool, league, short_team, P, PP, team
 
 JUL1, JUL20 = date(2027, 7, 1), date(2027, 7, 20)
 

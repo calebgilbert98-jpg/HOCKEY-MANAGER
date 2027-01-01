@@ -6,9 +6,47 @@ import random
 import sys
 from types import SimpleNamespace as NS
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+@pytest.fixture(scope="module")
+def career():
+    """A new Small career and the real screens over it."""
+    import contextlib
+    import io
+    pytest.importorskip("PySide6")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    with contextlib.redirect_stdout(io.StringIO()):
+        from game_manager import GameManager
+        gm = GameManager()
+        gm._headless_sim = True
+        gm.apply_startup_settings({
+            "database_size": "Small", "user_team": "Boston Bruins",
+            "rng_seed": 5})
+        gm.set_user_team("Boston Bruins")
+        gm.setup_new_game()
+    main = NS(game=gm, _navigating=False, show_screen=lambda *a: None,
+              show_player=lambda p: None)
+    return gm, main
+
+
+def _shown(screen):
+    from PySide6.QtWidgets import QLabel, QTextEdit
+    return " | ".join(
+        [w.text() for w in screen.findChildren(QLabel)]
+        + [w.toPlainText() for w in screen.findChildren(QTextEdit)])
+
+
+def _tabs(screen):
+    from PySide6.QtWidgets import QTabWidget
+    return [w.tabText(i) for w in screen.findChildren(QTabWidget)
+            for i in range(w.count())]
 
 
 def _src(rel):
@@ -93,29 +131,50 @@ def test_ahl_scheduled_day_passes_final():
 
 # -- morale scale + fill ---------------------------------------------------
 
-def test_morale_not_times_ten():
-    src = _src("native_ui/screens/morale.py")
-    assert '"morale", 0) or 0) * 10' not in src
-    assert "QHeaderView.Stretch" in src
-    assert "layout.addWidget(resp_frame, 3)" in src
+def test_morale_not_times_ten(career):
+    from PySide6.QtWidgets import QHeaderView, QTableWidget
+    from native_ui.screens.morale import MoraleScreen
+    gm, main = career
+    for p in gm.user_team.roster:
+        p.morale = 63
+    screen = MoraleScreen(gm, main)
+    screen.refresh()
+    table = screen.findChildren(QTableWidget)[0]
+    heads = [table.horizontalHeaderItem(c).text()
+             for c in range(table.columnCount())]
+    col = heads.index("Morale")
+    assert table.rowCount() >= 20
+    assert {table.item(r, col).text()
+            for r in range(table.rowCount())} == {"63/100"}
+    assert table.horizontalHeader().sectionResizeMode(col) == \
+        QHeaderView.Stretch
 
 
 # -- analytics / compare / replay density ---------------------------------
 
-def test_analytics_preseason_fills():
-    src = _src("native_ui/screens/analytics.py")
-    assert "panels=self._preseason_panels()), 1)" in src
-    assert "What lights up after game one" in src
-    assert "ls_rows[:12]" in src
-    base = _src("native_ui/screens/base.py")
-    assert "len(spec) > 3" in base  # grid, not squeezed row
+def test_analytics_preseason_fills(career):
+    from native_ui.screens.analytics import AnalyticsScreen
+    screen = AnalyticsScreen(*career)
+    screen.refresh()
+    shown = _shown(screen)
+    for panel in ("WHAT LIGHTS UP AFTER GAME ONE", "FIRST FIXTURES",
+                  "ROSTER DEPTH BY POSITION", "LAST SEASON'S PRODUCTION"):
+        assert panel in shown
 
 
-def test_compare_scorecard():
-    src = _src("native_ui/screens/compare.py")
-    assert "_render_scorecard" in src
-    assert "Category scorecard" in src
-    assert "Biggest attribute gaps" in src
+def test_compare_scorecard(career):
+    from native_ui.screens.compare import CompareScreen
+    gm, main = career
+    pair = [p for p in gm.user_team.roster
+            if p.primary_position.name == "CENTER"][:2]
+    screen = CompareScreen(gm, main)
+    screen.refresh()
+    assert "scorecard" not in _shown(screen).lower()
+    screen.set_players(pair)
+    shown = _shown(screen).lower()
+    assert all(p.full_name.lower() in shown for p in pair)
+    assert "category scorecard" in shown
+    assert "biggest attribute gaps" in shown
 
 
 def test_bulk_final_replay_log_not_empty():
@@ -158,11 +217,13 @@ def test_bulk_final_replay_log_not_empty():
     assert "'event_log': [],  # No event log" not in gm_src
 
 
-def test_replay_empty_and_strip():
-    src = _src("native_ui/screens/replay.py")
-    assert "_empty_feed_html" in src
-    assert "_info_strip" in src
-    assert "Your next fixtures" in src
+def test_replay_empty_and_strip(career):
+    from native_ui.screens.replay import ReplayScreen
+    screen = ReplayScreen(*career)
+    screen.refresh()
+    shown = _shown(screen)
+    assert "No final on file yet." in shown
+    assert "Your next fixtures" in shown
 
 
 # -- fantasy pending surface ------------------------------------------------
@@ -211,11 +272,46 @@ def test_fantasy_pending_status_and_prequeue():
 
 
 def test_fantasy_pending_ui_surfaces_tabs():
-    src = _src("native_ui/screens/fantasy_draft.py")
-    assert 'st.get("pending")' in src
-    assert "pending_status(self.game)" in src
-    assert "fantasy_prequeue_ids" in src
-    assert "mgr.user_queue = [str(x) for x in pre]" in src
+    """The queue made before the draft is there when it begins."""
+    import contextlib
+    import io
+    from native_ui.screens import fantasy_draft as fd
+    from game_manager import GameManager
+    with contextlib.redirect_stdout(io.StringIO()):
+        gm = GameManager()
+        gm._headless_sim = True
+        gm.apply_startup_settings({
+            "database_size": "Small", "user_team": "Boston Bruins",
+            "rng_seed": 6})
+        gm.set_user_team("Boston Bruins")
+        gm.setup_new_game()
+        gm.pending_fantasy_draft = True
+        wanted = str(fd.pending_status(gm)["available"][3]["id"])
+        assert fd.queue_action(gm, "add", wanted) is None
+        assert fd.begin_fantasy_draft(gm) == ""
+        manager, _err = fd._get_manager(gm)
+    assert [str(x) for x in manager.user_queue] == [wanted]
+
+
+def test_fantasy_tabs_work_before_the_draft(career):
+    from native_ui.screens.fantasy_draft import FantasyDraftScreen
+    gm, main = career
+    gm.pending_fantasy_draft = True
+    try:
+        screen = FantasyDraftScreen(gm, main)
+        screen.refresh()
+        assert {"Available", "Assistant GM", "Queue", "Projected Lines",
+                "Compare"} <= set(_tabs(screen))
+        assert "DRAFT PENDING" in _shown(screen)
+    finally:
+        gm.pending_fantasy_draft = False
+
+
+def test_entry_draft_tabs(career):
+    from native_ui.screens.draft import DraftScreen
+    screen = DraftScreen(*career)
+    screen.refresh()
+    assert {"Assistant GM", "Queue", "Projected"} <= set(_tabs(screen))
 
 
 # -- entry draft parity ------------------------------------------------------
@@ -241,9 +337,6 @@ def test_entry_draft_parity_helpers():
     assert not ok and "not active" in msg.lower()
     depth = dr.projected_depth(gm)
     assert depth["groups"]["NHL roster"]
-    src = _src("native_ui/screens/draft.py")
-    for tab in ('"Assistant GM"', '"Queue"', '"Projected"'):
-        assert tab in src
 
 
 # -- except-pass sample + legacy route ---------------------------------------

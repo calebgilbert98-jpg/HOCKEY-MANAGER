@@ -108,9 +108,54 @@ class TestInboxPresserTotalCap(unittest.TestCase):
         self.assertEqual(p.morale, 53)
 
 
+class TestManagerPresserLive(unittest.TestCase):
+    """The Manager screen's own presser, answered through the screen."""
+
+    def _screen(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        import datetime
+        from PySide6.QtWidgets import QApplication
+        self.app = QApplication.instance() or QApplication([])
+        from native_ui.screens.manager import ManagerScreen
+        club = team("Alpha")
+        club.roster = [player(i) for i in range(1, 4)]
+        game = gm([club])
+        game.current_date = datetime.date(2026, 11, 3)
+        game.manager_career = NS(press_history=[])
+        scr = ManagerScreen(game, NS(show_screen=lambda *_: None))
+        scr._user_team = lambda: club
+        scr._career = lambda: game.manager_career
+        return scr, club, game
+
+    def test_total_cap_daily_refusal_and_next_day(self):
+        import datetime
+        scr, club, game = self._screen()
+        start = [p.morale for p in club.roster]
+        good = {"label": "good", "morale_effect": 2, "reaction": "r"}
+        qs = [{"question": f"q{i}", "answers": [good]} for i in range(5)]
+        scr._presser_questions = lambda focus: list(qs)
+        scr._start_presser("game")
+        for q in qs:
+            scr._answer_presser_question(q, good)
+        self.assertEqual([p.morale for p in club.roster],
+                         [m + 3 for m in start])
+        # Wrapped up by itself after the last question; no second one.
+        self.assertTrue(scr._presser["done"])
+        self.assertEqual(len(game.manager_career.press_history), 1)
+        scr._reset_presser()
+        scr._start_presser("game")
+        self.assertIsNone(scr._presser)
+        scr._answer_presser_question(qs[0], good)
+        self.assertEqual([p.morale for p in club.roster],
+                         [m + 3 for m in start])
+        # The next day the press is back.
+        game.current_date = datetime.date(2026, 11, 4)
+        scr._start_presser("game")
+        self.assertFalse(scr._presser["done"])
+
+
 class TestManagerPresserSource(unittest.TestCase):
-    """The Manager screen needs Qt to instantiate; pin the contract
-    in source (the arithmetic mirrors the inbox cap tested above)."""
+    """And its contract in source."""
 
     @classmethod
     def setUpClass(cls):

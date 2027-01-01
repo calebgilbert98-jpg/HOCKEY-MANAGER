@@ -12,19 +12,18 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from multiplayer import protocol as P
-from multiplayer.net_client import MultiplayerClient
+from multiplayer import snapshot as SNAP
+from multiplayer.net_client import CLIENT_FALLBACK_PATH
 from mp_adversarial.harness import (
-    ChaosNet, check, summary, drain, drain_host, ACTION_COUNT)
-
-PORT = 8472  # my assigned port
+    ChaosNet, check, summary, drain, drain_host, ACTION_COUNT, SECRET)
 
 # ------------------------------------------------------- 1. rejoin restore
-net = ChaosNet(PORT, n_clients=0)
+net = ChaosNet(n_clients=0)
 net.set_client_token("tok-machine-1")
-c1 = MultiplayerClient("Chaos1"); c1.connect("127.0.0.1", PORT)
+c1 = net.join("Chaos1")
 net.clients.append(c1)
 net.set_client_token("tok-machine-2")
-c2 = MultiplayerClient("Chaos2"); c2.connect("127.0.0.1", PORT)
+c2 = net.join("Chaos2")
 net.clients.append(c2)
 net.claim(0, "TOR")
 net.claim(1, "EDM")
@@ -36,8 +35,7 @@ time.sleep(0.5)
 # Reconnect with the SAME rejoin token: the client persists it at
 # ~/.puck-dynasty/mp_client_token and sends it in HELLO automatically.
 net.set_client_token("tok-machine-1")
-c_new = MultiplayerClient("Chaos1")
-c_new.connect("127.0.0.1", PORT)
+c_new = net.join("Chaos1")
 net.clients[0] = c_new
 # The host should restore the TOR claim without requiring a re-claim.
 # (Assert on host lobby: the TEAM_CLAIMED broadcast is racy on the client.)
@@ -57,7 +55,7 @@ check("EDM claim intact",
 net.teardown()
 
 # ------------------------------------------- 2. ready-gate abuse
-net = ChaosNet(PORT + 10, n_clients=2)
+net = ChaosNet(n_clients=2)
 net.claim(0, "TOR")
 net.claim(1, "EDM")
 c0, c1 = net.clients
@@ -74,8 +72,7 @@ check("not all_ready with one waiting", not st["all_ready"])
 st2 = net.host.broadcast_advance_status(host_ready=True)
 check("host stalls when client not ready", not st2["all_ready"])
 # Spectator (no team) readying -> error, not counted.
-spec = MultiplayerClient("Spect")
-spec.connect("127.0.0.1", PORT + 10)
+spec = net.join("Spect")
 spec.send_ready()
 k, p = drain(spec, "error")
 check("spectator ready rejected", "claim a team" in p["message"], str(p))
@@ -83,7 +80,7 @@ spec.disconnect()
 net.teardown()
 
 # ------------------------------------------------- 3. race / ordering
-net = ChaosNet(PORT + 20, n_clients=2)
+net = ChaosNet(n_clients=2)
 net.claim(0, "TOR")
 net.claim(1, "EDM")
 c0 = net.clients[0]
@@ -100,21 +97,44 @@ check("rapid actions queued in order",
       f"{a1['action']}/{a2['action']}")
 net.host.resolve_action(a1["client_id"], a1["seq"], True, "ok1")
 net.host.resolve_action(a2["client_id"], a2["seq"], True, "ok2")
-drain(c0, "action_ack")
-drain(c0, "action_ack")
-check("both actions ACKed", True)
+acks = [drain(c0, "action_ack")[1] for _ in range(2)]
+check("both actions ACKed, each with its own number",
+      [a["seq"] for a in acks] == [s1, s2], str(acks))
 # Rapid-fire two FA offers: both queued, host alive.
 c0.send_action("sign_free_agent", {"team_id": "TOR", "player_id": "x"})
 c0.send_action("sign_free_agent", {"team_id": "TOR", "player_id": "y"})
 ACTION_COUNT["n"] += 2
-drain_host(net.host, "action")
-drain_host(net.host, "action")
-check("rapid FA offers queued without crash", True)
+got = [drain_host(net.host, "action")[1]["params"]["player_id"]
+       for _ in range(2)]
+check("rapid FA offers both queued, in order", got == ["x", "y"], str(got))
+
+# The same frame twice (a resend after a hiccup): one action, two answers.
+for action, params in (
+        ("set_lines", {"lines": {}}), ("set_trade_block", {"player_ids": []}),
+        ("sign_free_agent", {"player_id": "x"}),
+        ("extend_contract", {"player_id": "x"}),
+        ("release_player", {"player_id": "x"}),
+        ("propose_trade", {"partner_team_id": "EDM"})):
+    body = dict(P.action(action, dict(params, team_id="TOR")), seq=c0._next_seq())
+    c0._send(P.ACTION, dict(body))
+    c0._send(P.ACTION, dict(body))
+    ACTION_COUNT["n"] += 2
+    k, a = drain_host(net.host, "action")
+    time.sleep(0.3)
+    again = [e for e in net.host.poll_events() if e[0] == "action"]
+    check(f"duplicate {action} queued once", not again, str(again))
+    net.host.resolve_action(a["client_id"], a["seq"], True, "once")
+    c0._send(P.ACTION, dict(body))      # and once more after the answer
+    drain(c0, "action_ack")
+    drain(c0, "action_ack")
+    again = [e for e in net.host.poll_events() if e[0] == "action"]
+    check(f"late duplicate {action} gets the first answer", not again,
+          str(again))
 check("host still running after races", net.host.running)
 net.teardown()
 
 # ------------------------------------------------- 4. malformed wire input
-net = ChaosNet(PORT + 30, n_clients=1)
+net = ChaosNet(n_clients=1)
 c0 = net.clients[0]
 net.claim(0, "TOR")
 # Action for ANOTHER team's players: net_host must reject.
@@ -141,10 +161,9 @@ c0._send(P.ACTION, {"type": P.ACTION, "action": "set_lines",
                     "params": "notadict"})
 ACTION_COUNT["n"] += 1
 k, p = drain(c0, "action_rejected")
-check("non-dict params rejected", True)
+check("non-dict params rejected", "unsupported" in p["reason"], str(p))
 # Action before claiming a team (fresh client).
-c_nc = MultiplayerClient("NoClaim")
-c_nc.connect("127.0.0.1", PORT + 30)
+c_nc = net.join("NoClaim")
 c_nc.send_action("set_lines", {"team_id": "TOR", "lines": {}})
 ACTION_COUNT["n"] += 1
 k, p = drain(c_nc, "action_rejected")
@@ -153,7 +172,7 @@ check("action before claim rejected", "claim a team" in p["reason"],
 c_nc.disconnect()
 # Oversized frame: raw socket, bogus length prefix -> host drops cleanly.
 s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-s.connect(("127.0.0.1", PORT + 30))
+s.connect(("127.0.0.1", net.port))
 import struct
 s.sendall(struct.pack(">I", 300 * 1024 * 1024))  # > MAX_MESSAGE_SIZE
 s.settimeout(3)
@@ -176,26 +195,27 @@ check("host survives malformed barrage", net.host.running)
 net.teardown()
 
 # ------------------------------------------- 5. host migration
-net = ChaosNet(PORT + 40, n_clients=2)
+net = ChaosNet(n_clients=2)
 net.claim(0, "TOR")
 net.claim(1, "EDM")
 # Both clients have received a STATE_SYNC by now (resolve triggers
 # broadcast). Force one to make sure the fallback file exists.
 seq, a, ack = net.fire(0, "set_lines", {"team_id": "TOR", "lines": {}})
 drain(net.clients[0], "state_sync", timeout=8.0)
-fb = os.path.join("saves", "checkpoints", "client_last_sync.hm")
+fb = CLIENT_FALLBACK_PATH
 check("client fallback file written", os.path.exists(fb))
 # Kill the host hard (no clean stop).
 net.host.stop()
 time.sleep(0.5)
-# The promoted client loads the fallback blob: verify it's a readable
-# save-shaped payload (dict with league key after gunzip+unpickle).
-import gzip, pickle
-blob = open(fb, "rb").read()
+# The promoted client loads the fallback: a data-only envelope (PDSS),
+# never a pickle.
+with open(fb, "rb") as fh:
+    blob = fh.read()
+check("fallback is a data-only envelope", SNAP.is_envelope(blob), blob[:8])
 try:
-    payload = pickle.loads(gzip.decompress(blob))
-    loadable = isinstance(payload, dict)
+    loadable = SNAP.decode_snapshot_local(blob).get("league") == "chaos"
 except Exception as e:
+    print("  ", e)
     loadable = False
 check("fallback blob deserializes", loadable)
 net.teardown()

@@ -170,8 +170,67 @@ AI_DECISION_MODULES = (
 # new one appearing) fails the census -- violations stay honest.
 KNOWN_BELIEF_VIOLATIONS = {}  # pass 4 lane C: last two migrated
 
+# Functions that read the true overall today: own-roster, sim and cap
+# work, and small helpers. A new name here needs a reason in its review;
+# a name that no longer reads it must go.
+KNOWN_TRUTH_READERS = {
+    "trade_engine.py": {
+        "_team_needs_uncached", "asset_label", "clause_annual_value",
+        "clause_demand_score"},
+    "ai_extension_planning.py": {
+        "_gut_grade_index"},
+    "rfa_system.py": {
+        "_ai_cap_compliance_sweep", "_ai_rfa_deal",
+        "_club_elected_arbitration", "_ovr", "_player_tier",
+        "_run_ufa_resign_window", "pending_ufa_reminder",
+        "process_rfa_offseason"},
+    "ai_team_management.py": {
+        "_analyze_roster", "_calculate_fa_priority", "_demote_key",
+        "_enforce_cap", "_enforce_salary_floor",
+        "_evaluate_contract_extensions", "_evaluate_free_agency",
+        "_evaluate_prospect_signings", "_evaluate_roster_moves",
+        "_execute_acquisition_offer", "_execute_contract_extension",
+        "_fovr", "_good_enough", "_identify_position_needs", "_ovr",
+        "_sell_pressure", "_should_extend_player",
+        "_trade_sell_candidates", "_trim_roster_to_best_23",
+        "daily_compliance"},
+    "player_decision.py": {
+        "_ovr", "_roll_ambition"},
+    "game_manager.py": {
+        "_ai_recall_net", "_apply_stats_from_events", "_avg_overall",
+        "_floor_guard", "_generate_contract",
+        "_generate_player_stats", "_handle_contract_offer_staged",
+        "_ovr", "_ovr_ir", "_return_healed_reserve_players",
+        "_select_starting_goalie", "_slate_deterministic_result",
+        "_weights", "conduct_fantasy_draft", "get_starting_goalie"},
+}
+
+
+def _truth_readers(rel):
+    """Functions of a decision module that read a player's true overall
+    and show no sign of the club's own belief about him."""
+    out = set()
+    for node in ast.walk(ast.parse(_src(rel))):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        names = {n.attr for n in ast.walk(node)
+                 if isinstance(n, ast.Attribute)}
+        names |= {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
+        names |= {n.value for n in ast.walk(node)
+                  if isinstance(n, ast.Constant) and isinstance(n.value, str)}
+        if "overall_rating" in names and not any(
+                tok in name for name in names
+                for tok in BELIEF_TOKENS + ("_belief",)):
+            out.add(node.name)
+    return out
+
 
 class TestBeliefDecisionRegistry(unittest.TestCase):
+    def test_no_new_function_decides_on_the_true_overall(self):
+        for rel in AI_DECISION_MODULES:
+            self.assertEqual(_truth_readers(rel),
+                             KNOWN_TRUTH_READERS.get(rel, set()), rel)
+
     def test_decision_modules_consume_belief(self):
         for rel in AI_DECISION_MODULES:
             src = _src(rel)

@@ -11,4 +11,10 @@ def main():
         if exp:
             r=_leader_row(p,'BOS'); assert r['sv_pct']==.92 and r['gaa']==2.5 and r['w']==6,r
     print('goalies tab position OK')
+
+
+def test_everything():
+    assert not main()
+
+
 if __name__=='__main__': main()

@@ -18,6 +18,9 @@ shipped-dead modules. These guards make the current truth a ratchet:
    (literal show_screen caller or depth-menu registration).
 5. CI actually runs the guard suites (workflow text census).
 
+The closure, quarantine and red-list checks run once, in
+tests/test_struct6_laneD_architecture.py, on tests/architecture_census.py.
+
 Run: python -m unittest tests.test_struct3_laneD_architecture
 """
 import ast
@@ -25,7 +28,6 @@ import glob
 import os
 import re
 import sys
-import types
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -35,45 +37,6 @@ if ROOT not in sys.path:
 # rather than forking a second definition (definition drift is the
 # disease). It imports pytest at module level; stub only if absent
 # so unittest runs work on rigs without pytest (CI has the real one).
-try:
-    import pytest  # noqa: F401
-except Exception:
-    sys.modules.setdefault("pytest", types.ModuleType("pytest"))
-
-from tests.test_r18_bundle_hygiene import (  # noqa: E402
-    _closure, _dynamic_imports, _iter_local_modules, _resolve,
-    _spec_allowlist, _static_imports)
-
-# Quarantined from the package: no live closure importer, spec-excluded.
-QUARANTINED = {
-    "main", "ui_components", "player_faces",
-    "player_agency", "development_uncertainty",
-    "advanced_stats_analytics", "rink_geometry", "bulk_ai_club",
-    # Pass4 lane D, after caller migration (see
-    # tests/test_struct4_laneD_architecture.py):
-    "analytics_hub", "new_game_setup", "roster_import_wizard",
-    "ehm_roster_importer",
-    # Pass5 lane D, after caller migration (see
-    # tests/test_struct5_laneD_architecture.py):
-    "windows", "staff_management_window", "trade_deadline_center",
-    "player_filters", "player_view_ui", "ui_widgets",
-    # Pass6 lane D, after caller migration (see
-    # tests/test_struct6_laneD_architecture.py):
-    "GAME_VIEWER", "settings_window", "scroll_manager",
-}
-
-# Shipped-dead remainder (still in closure via these exact importers).
-# Update ONLY with a census rerun + report note; see REPORT.md.
-RED_LIST_IMPORTERS = {
-    "ctk_theme": {"draft_lottery", "dressing_room",
-                  "game_manager", "manager_hub_window", "pbp_visual_sim",
-                  "player_context_menu"},
-    "modern_ui": {"game_manager"},
-    "modern_widgets": {"pbp_visual_sim"},
-    "coordinate_simulation": {"quick_sim"},
-    "pbp_visual_sim": {"game_manager"},
-}
-
 # Screen-package modules that are helpers, not screens.
 # Embedded tabs / shared row+component helpers (2026-12-29 census):
 # club_finances_tab is a tab inside finances, scout_synthesis_tab
@@ -87,77 +50,6 @@ SCREEN_HELPERS = {"base", "depth_common", "fog_display",
                   "spice", "club_finances_tab", "universe_packs",
                   "scout_synthesis_tab", "availability_rows",
                   "lineup_source", "tactical_report_tab"}
-
-_CENSUS = None
-
-
-def _census():
-    """(mods, closure, importer_map) computed once per process."""
-    global _CENSUS
-    if _CENSUS is None:
-        mods = _iter_local_modules()
-        roots = {"puck_dynasty_native"} | {
-            m for m in mods
-            if m == "native_ui" or m.startswith("native_ui.")}
-        closure = _closure(mods, roots)
-        closure.discard("puck_dynasty_native")
-        importers = {}
-        for m in closure:
-            targets = {_resolve(mods, i)
-                       for i in (_static_imports(mods[m], m)
-                                 + _dynamic_imports(mods[m]))}
-            for t in targets:
-                if t:
-                    importers.setdefault(t, set()).add(m)
-        _CENSUS = (mods, closure, importers)
-    return _CENSUS
-
-
-def _spec_excludes():
-    with open(os.path.join(ROOT, "puck_dynasty_native.spec")) as fh:
-        src = fh.read()
-    tree = ast.parse(src)
-    for node in ast.walk(tree):
-        if isinstance(node, ast.keyword) and node.arg == "excludes":
-            return {e.value for e in node.value.elts
-                    if isinstance(e, ast.Constant)}
-    raise AssertionError("spec has no excludes list")
-
-
-class TestBundleClosure(unittest.TestCase):
-    def test_closure_equals_allowlist(self):
-        _mods, closure, _imp = _census()
-        allow = set(_spec_allowlist())
-        self.assertEqual(
-            closure, allow,
-            f"missing={sorted(closure - allow)[:10]} "
-            f"extra={sorted(allow - closure)[:10]}")
-
-    def test_quarantined_stay_out_and_excluded(self):
-        _mods, closure, importers = _census()
-        excludes = _spec_excludes()
-        for mod in sorted(QUARANTINED):
-            self.assertNotIn(mod, closure,
-                             f"{mod} re-entered the bundle closure")
-            self.assertIn(mod, excludes,
-                          f"{mod} dropped from spec excludes")
-            self.assertEqual(importers.get(mod, set()), set(),
-                             f"{mod} gained closure importers: "
-                             f"{sorted(importers.get(mod, ()))}")
-
-
-class TestRedListCensus(unittest.TestCase):
-    def test_red_list_importers_exact(self):
-        _mods, closure, importers = _census()
-        for mod, expected in sorted(RED_LIST_IMPORTERS.items()):
-            self.assertIn(mod, closure,
-                          f"{mod} left closure: quarantine it in the "
-                          "spec and move it to QUARANTINED here")
-            self.assertEqual(
-                importers.get(mod, set()), expected,
-                f"{mod} importer census drifted: "
-                f"now={sorted(importers.get(mod, ()))} "
-                f"registry={sorted(expected)}")
 
 
 class TestScreenRegistryCensus(unittest.TestCase):

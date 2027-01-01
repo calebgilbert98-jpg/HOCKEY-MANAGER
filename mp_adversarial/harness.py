@@ -9,10 +9,8 @@ Two layers:
     a fake app (SimpleNamespace, like qa_mp_parity.py) with synthetic
     teams/players. For malformed params, authz, and event-boundary chaos.
 """
-import gzip
 import json
 import os
-import pickle
 import shutil
 import socket
 import sys
@@ -23,9 +21,18 @@ from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+# Rejoin tokens, fallback files and checkpoints go to a folder of their
+# own: this must be set before the multiplayer modules are imported.
+if not os.environ.get("PD_USER_DATA"):
+    import atexit
+    _home = tempfile.mkdtemp(prefix="pd_chaos_user_")
+    atexit.register(shutil.rmtree, _home, ignore_errors=True)
+    os.environ["PD_USER_DATA"] = _home
+
 from multiplayer.net_host import MultiplayerHost
 from multiplayer.net_client import MultiplayerClient
 from multiplayer import protocol as P
+from multiplayer import snapshot as SNAP
 
 PASS, FAIL = [], []
 ACTION_COUNT = {"n": 0}
@@ -52,7 +59,9 @@ def summary():
 # Transport fixtures
 # ---------------------------------------------------------------------------
 
-FAKE_BLOB = gzip.compress(pickle.dumps({"league": "chaos", "day": 1}))
+#: Every league has a pairing code; host and clients share this one.
+SECRET = "chaos-pairing-code"
+FAKE_BLOB = SNAP.encode_snapshot({"league": "chaos", "day": 1}, SECRET)
 
 
 def fake_state_provider(label="chaos-sync"):
@@ -107,22 +116,26 @@ def drain_host(host, want, timeout=5.0):
 
 
 class ChaosNet:
-    """One host + N clients on a private port, temp cwd."""
+    """One host + N clients on a free port, temp cwd."""
 
-    def __init__(self, port, host_name="ChaosHost", n_clients=2):
-        self.port = port
+    def __init__(self, host_name="ChaosHost", n_clients=2):
         self.tmp = tempfile.mkdtemp(prefix="pd_chaos_")
         self._old_cwd = os.getcwd()
         os.chdir(self.tmp)
         self.host = MultiplayerHost(fake_state_provider(), host_name=host_name,
-                                    port=port)
+                                    port=0, join_secret=SECRET)
         self.host.start()
+        self.port = self.host.port
         assert self.host.running
         self.clients = []
         for i in range(n_clients):
-            c = MultiplayerClient(f"Chaos{i+1}")
-            c.connect("127.0.0.1", port)
-            self.clients.append(c)
+            self.clients.append(self.join(f"Chaos{i+1}"))
+
+    def join(self, name):
+        """One more client, connected with the league's pairing code."""
+        c = MultiplayerClient(name, join_secret=SECRET)
+        c.connect("127.0.0.1", self.port)
+        return c
 
     def claim(self, client_idx, team_id):
         c = self.clients[client_idx]
@@ -183,5 +196,3 @@ class ChaosNet:
             pass
         os.chdir(self._old_cwd)
         shutil.rmtree(self.tmp, ignore_errors=True)
-        # The client persists its rejoin token at ~/.puck-dynasty/ --
-        # keep it (rejoin tests need it) but note it.

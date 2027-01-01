@@ -55,9 +55,23 @@ def main():
         should_src.count("self.line_change_timer = 0") >= 2)
 
     # on-ice cache key includes shift unit
-    oi_src = inspect.getsource(GameSim._on_ice_cache_lookup)
-    chk("on-ice cache key includes shift unit", "_unit_key" in oi_src
-        and oi_src.count("_unit_key") >= 3)
+    shift = SimpleNamespace(f_line=1, d_pair=1, pp_unit=1, pk_unit=1)
+    club = SimpleNamespace(team_name="Home", lineup={})
+    sim = object.__new__(GameSim)
+    sim.__dict__.update(
+        home_team=club, _shift_states={"Home": shift}, _misconduct_bench=[],
+        home_penalties=[], away_penalties=[], period=1, clock=600.0,
+        home_score=0, away_score=0, _on_ice_cache={})
+    key, cache, hit, _ = sim._on_ice_cache_lookup(club, True)
+    cache[key] = ["line 1"]
+    chk("same shift unit hits the on-ice cache",
+        sim._on_ice_cache_lookup(club, True)[2] == ["line 1"])
+    misses = []
+    for field in ("f_line", "d_pair", "pp_unit", "pk_unit"):
+        setattr(shift, field, 2)
+        misses.append(sim._on_ice_cache_lookup(club, True)[2] is None)
+        setattr(shift, field, 1)
+    chk("another shift unit misses the on-ice cache", all(misses))
 
     # battle damp step
     random.seed(20261226)
@@ -114,6 +128,10 @@ def main():
 
     print(f"\n{len(fails)} failures")
     return 1 if fails else 0
+
+
+def test_everything():
+    assert not main()
 
 
 if __name__ == "__main__":

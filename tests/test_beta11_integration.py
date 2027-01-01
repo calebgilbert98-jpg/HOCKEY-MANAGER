@@ -41,3 +41,21 @@ def test_persist_draft_grades_builds_recap():
     # Idempotent: second persist does not rebuild/duplicate.
     persist_draft_grades(league, 2027, picks)
     assert league.draft_recap_history["2027"] is recap
+
+
+def test_finishing_the_draft_leaves_a_recap():
+    """The production caller: the whole entry draft, not the helper."""
+    import contextlib
+    import io
+    from draft_night import conduct_entry_draft
+    from database_generator import (DATABASE_CONFIGURATIONS,
+                                    DatabaseGenerator)
+    random.seed(7)
+    with contextlib.redirect_stdout(io.StringIO()):
+        league = DatabaseGenerator(
+            DATABASE_CONFIGURATIONS["Small"]).generate_comprehensive_database()
+        conduct_entry_draft(league, 2027, seed=7)
+    recap = league.draft_recap_history["2027"]
+    assert recap["draft_type"] == "entry"
+    assert recap["num_picks"] > 32
+    assert not league.draft_prospects

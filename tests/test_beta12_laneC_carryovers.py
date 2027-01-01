@@ -69,6 +69,31 @@ def test_load_management_playoffs_core_plays_hurt():
     assert fw[0].playing_hurt is True
 
 
+def test_watched_and_simmed_games_score_alike():
+    """One engine: a watched game's extra detail must not change how much
+    is scored. 40 paired games each way; the band is three standard errors."""
+    import contextlib
+    import io
+    import random
+    import statistics
+    import qa_sim_truth as ST
+    from simulation import GameSim
+    goals = {False: [], True: []}
+    with contextlib.redirect_stdout(io.StringIO()):
+        ST.init_all()
+        import qa_balance_proof as Q
+        for i, (home, away) in enumerate(Q.pairs_for(40)):
+            for watched in goals:
+                random.seed(5000 + i)
+                sim = GameSim(*[Q.copy_fast(Q.W["teams"][n])
+                                for n in (home, away)],
+                              high_fidelity=watched)
+                sim.run()
+                goals[watched].append(sim.home_score + sim.away_score)
+    gap = statistics.mean(goals[True]) - statistics.mean(goals[False])
+    assert abs(gap) < 1.6, (gap, statistics.mean(goals[False]))
+
+
 def test_watched_is_same_engine_no_fidelity_anchor():
     # Watched (high_fidelity) must not carry its own level anchor:
     # beta12 paired measurement found no residual to correct, and a

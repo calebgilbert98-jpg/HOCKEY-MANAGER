@@ -6,29 +6,9 @@ not pytest, because a game is ~36k steps.
 """
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from spatial_fixtures import P, T  # noqa: F401
 from spatial_hockey_engine import SpatialHockeySim, _attr, _overall
-
-class P:
-    def __init__(self, i, pos, ovr=78):
-        self.id = i; self.primary_position = pos; self.full_name = f"P{i}"
-        self.overall = ovr; self.skating = ovr; self.shooting = ovr
-        self.defense = ovr; self.puck_control = ovr; self.faceoffs = ovr
-        self.goaltending = ovr; self.jersey_number = i % 90 + 1
-        self.hockey_iq = ovr; self.discipline = ovr
-class T:
-    def __init__(self, name, base, tactics=None):
-        self.team_name = name; self.roster = []; self.lineup = {}
-        self.tactics = tactics or {}
-        i = base
-        for ln in range(1, 5):
-            for role in ("LW", "C", "RW"):
-                p = P(i, role, 84 - ln * 2); i += 1; self.roster.append(p)
-                self.lineup[f"F{ln}_{role}"] = p
-        for ln in range(1, 4):
-            for role, key in (("LD", f"D{ln}_L"), ("RD", f"D{ln}_R")):
-                p = P(i, role, 82 - ln * 2); i += 1; self.roster.append(p)
-                self.lineup[key] = p
-        g = P(i, "G", 85); self.roster.append(g); self.lineup["G1"] = g
 
 def mk(seed=1, **kw):
     return SpatialHockeySim(T("Home", 0), T("Away", 100), seed=seed,

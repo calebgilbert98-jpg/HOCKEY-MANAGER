@@ -1813,6 +1813,18 @@ def ensure_dressed_lineup_auto(team, notify=None):
     return summoned
 
 
+def ensure_goalie(team):
+    """A game can't start without someone in net: when no goalie on the
+    roster can play (an injury or a trade since the daily pass), bring in
+    the emergency one. Returns who came. Never raises."""
+    try:
+        if dressable_goalies(team) > 0:
+            return []
+        return summon_emergency_fillers(team, sk_need=0, go_need=1)
+    except Exception:
+        return []
+
+
 def _notify_filler_summon(app, team, summoned):
     """FYI note for an auto-summon (Eastside-style): news_log + inbox.
     Not a blocker. Never raises."""

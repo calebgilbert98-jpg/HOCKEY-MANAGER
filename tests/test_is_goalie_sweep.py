@@ -57,5 +57,9 @@ def main():
     print(f"is_goalie sweep OK ({swept} delegating definitions)")
 
 
+def test_everything():
+    assert not main()
+
+
 if __name__ == "__main__":
     main()

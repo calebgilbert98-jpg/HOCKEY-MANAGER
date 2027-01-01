@@ -163,7 +163,7 @@ def test_host_rulings_toronto_case():
 def test_goalie_coach_upgrade_threshold():
     import roster_limits as rl
     assert rl.COACH_UPGRADE_OVR_GAP == 2
-    from test_jul1_fa_preemption import P, PP, skaters, team
+    from fa_market_fixtures import P, PP, skaters, team
     for better, plays in ((81, False), (82, True)):
         club = team("Club", skaters() + [P(PP.GOALIE, 84),
                                          P(PP.GOALIE, 80)])

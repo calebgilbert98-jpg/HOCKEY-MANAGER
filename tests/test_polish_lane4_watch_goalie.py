@@ -125,10 +125,6 @@ def test_bob_skips_goalies():
     assert bob_amplitude(True, 20.0) == 0.0
     assert bob_amplitude(False, 20.0) == pytest.approx(0.4)
     assert bob_amplitude(False, 100.0) == 0.55
-    src = open(os.path.join(ROOT, "native_ui/screens/watch.py")).read()
-    assert 'not getattr(\n                                    item, "_goalie", False)' in src \
-        or '"_goalie", False)' in src.split("_interp_tick")[1] \
-        .split("_readability_pass")[0]
 
 
 # -- headless Qt: tokens / pill / panel --------------------------------

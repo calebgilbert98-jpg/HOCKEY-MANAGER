@@ -6970,6 +6970,10 @@ class MainWindow(QMainWindow):
     def _hide_onboarding_overlay(self):
         overlay = getattr(self, "_onboarding_overlay", None)
         if overlay is not None:
+            if overlay.isVisible():
+                # Or Qt hands the keys to the first button on the hub, and
+                # Space opens the inbox instead of playing the day.
+                self.setFocus()
             overlay.hide()
 
     def _onboarding_dismissed(self):

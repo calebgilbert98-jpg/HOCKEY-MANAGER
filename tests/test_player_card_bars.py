@@ -45,5 +45,10 @@ def main():
     assert "#e8b34b" in staff._bar.styleSheet()  # gold great
     print("test_player_card_bars: PASS")
 
+
+def test_everything():
+    assert not main()
+
+
 if __name__ == "__main__":
     main()

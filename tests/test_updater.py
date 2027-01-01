@@ -63,5 +63,9 @@ def main():
     print("test_updater: PASS (update, preserve, hash-refusal, rollback)")
 
 
+def test_everything():
+    assert not main()
+
+
 if __name__ == "__main__":
     main()

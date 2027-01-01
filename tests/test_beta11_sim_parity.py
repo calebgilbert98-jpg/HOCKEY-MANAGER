@@ -138,5 +138,9 @@ def main():
     return 1 if fails else 0
 
 
+def test_everything():
+    assert not main()
+
+
 if __name__ == "__main__":
     raise SystemExit(main())

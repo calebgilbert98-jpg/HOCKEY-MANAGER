@@ -64,3 +64,4 @@ qa_output/
 telemetry/games.jsonl
 playthrough_harness*
 /.legacy_rescued.json
+test-results/

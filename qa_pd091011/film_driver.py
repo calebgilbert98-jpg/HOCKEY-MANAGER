@@ -210,9 +210,6 @@ try:
 except Exception as e:
     say('continue state2 FAIL', repr(e))
 shot('07h_hub_cleared'); pump(1.0)
-# The first-visit guide holds the keyboard until it is closed.
-if click_text('Got it'):
-    pump(0.8)
 date_before = getattr(game, 'current_date', None)
 verdict['facts']['date_before_space'] = str(date_before)
 say('date before Space', date_before, 'focus', type(app.focusWidget()).__name__,
@@ -221,6 +218,11 @@ shot('07_hub_before_space'); pump(1.2)
 seg('pd11-space', f'PD-11: Space on hub advances day (was {date_before})')
 glide(QPoint(800, 965), 0.6); pump(0.4)
 QTest.mouseClick(win, Qt.LeftButton, pos=QPoint(800, 965)); pump(0.5)
+win.activateWindow(); pump(0.3)
+# The first-visit guide holds the keyboard until it is closed.
+_card = win._welcome_card()
+if _card is not None:
+    click_widget(_card.gotit_btn, 'Got it'); pump(0.8)
 win.activateWindow(); pump(0.3)
 say('pre-Space active', win.isActiveWindow(), 'focus', type(app.focusWidget()).__name__,
     getattr(app.focusWidget(), 'text', lambda: '')())
@@ -311,7 +313,7 @@ for _nm,_c in (('personality',_pers),('archetype',_arch),('ambition',_amb)):
     check(f'pd09_{_nm}_diverse', len([k for k in _c if k])>=4 and _top/max(_pop,1)<0.55, _c.most_common(3))
 check('personality_tab_found', click_tab('Personality')); pump(1.2); shot('10b_pd09_profile'); pump(1.0)
 _lab=' | '.join(visible_labels())
-check('pd09_profile_shows_identity', any(k in _lab for k in ('Personality','Archetype','Ambition','Grinder','Sniper','Playmaker')), _lab[:200])
+check('pd09_profile_shows_identity', any(k and k in _lab for k in _arch) and any(k and k in _lab for k in _pers), _lab[:200])
 seg('pd11-inbox-analytics', 'PD-11: inbox email + analytics screens')
 click_text('INBOX'); pump(1.8); shot('11b_inbox'); say('inbox screen',win._current_screen)
 check('pd11_inbox_opens', 'inbox' in str(win._current_screen), win._current_screen)
@@ -339,6 +341,14 @@ check('esc_reached_hub', win._current_screen == 'hub', win._current_screen)
 pump(1.5); shot('99_hub_final')
 verdict['pass'] = all(verdict['checks'].values())
 json.dump(segments, open(f'{OUT}/segments.json', 'w'), indent=1)
+import subprocess
+_build = open("VERSION").read().strip()
+verdict['run'] = {
+    'build': _build, 'date': time.strftime('%Y-%m-%d'),
+    'commit': subprocess.run(
+        ['git', 'rev-parse', '--short', 'HEAD'], capture_output=True,
+        text=True, cwd=os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__)))).stdout.strip()}
 json.dump(verdict, open(f'{OUT}/verdict.json', 'w'), indent=1, default=str)
 say('VERDICT', 'PASS' if verdict['pass'] else 'FAIL', json.dumps(verdict['checks']))
 sys.exit(0 if verdict['pass'] else 3)

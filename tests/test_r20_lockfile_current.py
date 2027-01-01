@@ -956,6 +956,140 @@ def verify_lockfile(repo_root=None):
     return locked
 
 
+_WORKFLOW = """name: build
+on: push
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify lockfile is current
+        run: python tests/test_r20_lockfile_current.py
+"""
+_LOCKED = "pip install -r requirements-lock.txt"
+
+# Each is the text of one more step.
+_ALLOWED = {
+    "the lockfile": "      - run: " + _LOCKED,
+    "its long form": "      - run: pip install --requirement=requirements-lock.txt",
+    "its attached form": "      - run: pip install -rrequirements-lock.txt",
+    "upgrading pip": "      - run: python -m pip install --upgrade pip",
+    "a quoted command": "      - run: '" + _LOCKED + "'",
+    "a trailing comment": "      - run: " + _LOCKED + "  # pinned",
+    "a continued line": ("      - run: |\n          pip install \\\n"
+                         "            -r requirements-lock.txt"),
+    "only printing the words": "      - run: echo pip install requests",
+    "a step name": "      - name: pip install requests\n        run: ls",
+    "data in a heredoc": ("      - run: |\n          cat > n.txt <<EOF\n"
+                          "          pip install requests\n"
+                          "          EOF"),
+    "arithmetic, not a heredoc": ("      - run: |\n"
+                                  "          echo $((1 << b))\n"
+                                  "          " + _LOCKED),
+}
+_REFUSED = {
+    "a bare package": "pip install requests",
+    "a range": "pip install 'PySide6>=6'",
+    "the loose list": "pip install -r requirements.txt",
+    "the lock plus one": _LOCKED + " requests",
+    "python -m pip": "python3.11 -m pip install requests",
+    "interpreter flags": "python -W ignore -m pip install requests",
+    "the Windows launcher": "py -3 -m pip install requests",
+    "global pip options": "pip --quiet --index-url x install requests",
+    "after a separator": "ls;pip install requests",
+    "after &&": "ls && pip install requests",
+    "inside an if": "if true; then pip install requests; fi",
+    "sudo": "sudo -E pip install requests",
+    "env": "env -u A FOO=1 pip install requests",
+    "env -S": "env -S 'pip install requests'",
+    "a variable first": "FOO=1 pip install requests",
+    "nohup": "nohup pip install requests",
+    "a named coproc": "coproc P { pip install requests; }",
+    "uv": "uv -q pip install requests",
+    "pipx": "pipx install ruff",
+    "a path": "venv/bin/pip3.11 install requests",
+    "a Windows path": "venv\\Scripts\\pip.exe install requests",
+    "an escaped word": "p\\ip install requests",
+    "ANSI-C quoting": "pip $'install' requests",
+    "xargs": "cat list | xargs pip install -r requirements-lock.txt",
+}
+_REFUSED_STEPS = {
+    "a shell fed by a heredoc": ("      - run: |\n          bash <<EOF\n"
+                                 "          pip install requests\n"
+                                 "          EOF"),
+    "an unterminated heredoc": ("      - run: |\n          cat <<EOF\n"
+                                "          hello"),
+    "a folded block": ("      - run: >\n          pip install\n"
+                       "          requests"),
+    "a quoted key": '      - "run" : pip install requests',
+    "a flow step": "      - {run: pip install requests}",
+    "an alias": "      - run: *install",
+}
+
+
+def _check(tmp_path, text):
+    folder = Path(tmp_path) / ".github" / "workflows"
+    folder.mkdir(parents=True)
+    (folder / "w.yml").write_text(text)
+    _check_workflows_install_only_from_lock(folder)
+
+
+def _refused(tmp_path, text):
+    try:
+        _check(tmp_path, text)
+    except AssertionError:
+        return True
+    return False
+
+
+def test_what_a_workflow_may_install():
+    import tempfile
+    wrong = []
+    for name, step in _ALLOWED.items():
+        with tempfile.TemporaryDirectory() as tmp:
+            try:
+                _check(tmp, _WORKFLOW + step + "\n")
+            except AssertionError as e:
+                wrong.append((name, str(e)[:120]))
+    assert not wrong, wrong
+
+
+def test_what_a_workflow_may_not_install():
+    import tempfile
+    steps = {name: "      - run: |\n          " + cmd
+             for name, cmd in _REFUSED.items()}
+    steps.update(_REFUSED_STEPS)
+    missed = []
+    for name, step in steps.items():
+        with tempfile.TemporaryDirectory() as tmp:
+            if not _refused(tmp, _WORKFLOW + step + "\n"):
+                missed.append(name)
+    assert not missed, missed
+
+
+def test_installing_needs_the_verify_step_and_the_right_python():
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        text = _WORKFLOW.replace("name: Verify lockfile is current",
+                                 "name: Something else")
+        assert _refused(tmp, text + "      - run: " + _LOCKED + "\n")
+    for spelling in ('python-version: "3.12"', '"python-version" : 3.12',
+                     "python-version-file: .python-version"):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root / ".github" / "workflows"
+            folder.mkdir(parents=True)
+            lock = root / "requirements-lock.txt"
+            lock.write_text("# CPython 3.11\n")
+            (folder / "w.yml").write_text(
+                "jobs:\n  a:\n    steps:\n      - with:\n"
+                "          " + spelling + "\n")
+            try:
+                _check_python_version_pinned(lock, folder)
+            except AssertionError:
+                continue
+            raise AssertionError(spelling)
+
+
 def test_lockfile_is_current():
     verify_lockfile()
 

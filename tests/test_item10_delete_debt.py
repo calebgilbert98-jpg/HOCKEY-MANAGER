@@ -38,10 +38,14 @@ ARCHIVE = os.path.join(ROOT, "archive", "legacy_tk_2026-12-29")
 
 def _except_pass_count(path):
     tree = ast.parse(open(path, encoding="utf-8").read())
+    # Silent in any dress: pass, `...`, or only a docstring.
     return sum(
         1 for n in ast.walk(tree)
         if isinstance(n, ast.ExceptHandler)
-        and len(n.body) == 1 and isinstance(n.body[0], ast.Pass))
+        and all(isinstance(s, ast.Pass)
+                or (isinstance(s, ast.Expr)
+                    and isinstance(s.value, ast.Constant))
+                for s in n.body))
 
 
 class TestQuarantine(unittest.TestCase):
@@ -54,10 +58,20 @@ class TestQuarantine(unittest.TestCase):
                 os.path.exists(os.path.join(ARCHIVE, mod + ".py")),
                 f"{mod}.py missing from quarantine archive")
 
-    def test_no_native_imports_quarantined(self):
+    def test_no_shipping_module_imports_quarantined(self):
         banned = set(QUARANTINED)
-        for dirpath, _dirs, files in os.walk(os.path.join(ROOT, "native_ui")):
+        tree_dirs = [os.path.join(ROOT, d) for d in
+                     ("native_ui", "multiplayer", "season_goals")]
+        walk = [(ROOT, [], os.listdir(ROOT))]
+        for d in tree_dirs:
+            walk += list(os.walk(d))
+        for dirpath, _dirs, files in walk:
             for f in files:
+                if f.startswith("qa_") or f.startswith("test_"):
+                    continue
+                # Not shipped and can't run; waits on a yes to delete it.
+                if f == "validate_scoring_season.py":
+                    continue
                 if not f.endswith(".py"):
                     continue
                 tree = ast.parse(open(os.path.join(dirpath, f),
@@ -91,8 +105,10 @@ class TestGameManagerSplit(unittest.TestCase):
         skater = SimpleNamespace(primary_position="C")
         self.assertTrue(gm._mp_is_goalie(goalie))
         self.assertFalse(gm._mp_is_goalie(skater))
+        self.assertFalse(gm._mp_is_claimed(
+            SimpleNamespace(is_user_team=False)))
         self.assertTrue(gm._mp_is_claimed(
-            SimpleNamespace(is_user_team=False)) in (True, False))
+            SimpleNamespace(is_user_team=False, is_human_managed=True)))
 
     def test_no_except_pass_in_extracted_module(self):
         # PD-30 (2026-12-31): inbox extract + silent-except sweep of
@@ -291,7 +307,10 @@ class TestGameManagerSplit(unittest.TestCase):
         with open(os.path.join(ROOT, "game_manager.py"),
                   encoding="utf-8") as fh:
             lines = sum(1 for _ in fh)
-        # Was 21,398 before Item 10 extract; ratchet at 18,500.
+        # Was 21,398 before Item 10 extract; ratchet at 18,500. When a
+        # file nears its limit, move a cluster of methods to a module of
+        # its own (as captaincy and the inbox were). Raising a limit
+        # takes a named yes from Caleb or Chris, old and new number.
         self.assertLessEqual(lines, 18_500,
                              f"game_manager.py crept back to {lines} lines")
 

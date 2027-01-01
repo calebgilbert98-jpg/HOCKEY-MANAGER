@@ -13,7 +13,7 @@ _DEPTH = [
      "LEAGUE", "Almanac", "LEAGUE"),
     ("onboarding", "native_ui.screens.onboarding", "OnboardingScreen",
      "GAME", "Getting Started", None),
-    ("player_editor", "native_ui.screens.player_editor",
+    ("csv_import", "native_ui.screens.player_editor",
      "PlayerEditorScreen", "GAME", "CSV Roster Import", None),
     ("async_mp", "native_ui.screens.async_mp", "AsyncMpScreen",
      "LEAGUE", "Async League (Multiplayer)", "LEAGUE"),

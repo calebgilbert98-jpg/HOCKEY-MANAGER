@@ -7,6 +7,7 @@ Run: python3 -m mp_adversarial.test_boundary_chaos   (from repo root)
 """
 import os
 import sys
+from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -114,11 +115,19 @@ check("deadline: 10-proposal flurry all rejected, none leaked",
 # Accept-after-deadline: seed a pending offer, roll past the freeze,
 # then accept -> execution must die at _mp_execute_mp_trade.
 app.current_date = "2027-01-15"  # before deadline
+# A person runs club B, so the offer waits for an answer instead of being
+# settled by the AI on the spot.
+_peer = SimpleNamespace(session_id="peer-b", name="Bea", team_id=B)
+app.mp_host = SimpleNamespace(
+    find_peer_by_team=lambda tid: _peer if tid == B else None,
+    send_trade_offer=lambda *a, **k: None,
+    send_trade_result=lambda *a, **k: None)
 ok, detail = apply(app, "propose_trade",
                    {"team_id": A, "partner_team_id": B,
                     "offer": offer}, A)
 ACTION_COUNT["n"] += 1
-# (May route to AI evaluation or need human; just check it didn't crash.)
+check("deadline: an offer to a person waits for them",
+      ok and len(app._mp_pending_offers) == 1, detail)
 app.current_date = "2027-04-15"  # now past the freeze
 # Simulate an accept on any pending offer for this pair.
 for _oid in list(app._mp_pending_offers):
@@ -129,6 +138,7 @@ check("deadline: accept-after-freeze executes nothing",
       pa in team_a.roster and pb in team_b.roster,
       "rosters must be unchanged")
 app._mp_pending_offers.clear()
+app.mp_host = None
 app.league.season_year = 2027
 app.current_date = "2027-01-15"
 
@@ -179,18 +189,23 @@ check("playoffs: call-up after elimination works", ok, detail)
 # Contract actions during the rollover advance must not corrupt.
 # (Simulate by firing them back-to-back; handlers must stay consistent.)
 ve = team_a.roster[5]
+# He says yes to this price: the point is the second call, not his mood.
+ve.negotiate_contract = lambda *a, **k: True
 ve.contract.years_remaining = 1
 ve_id = str(getattr(ve, "id", ""))
 ok1, d1 = apply(app, "extend_contract",
                 {"team_id": A, "player_id": ve_id,
                  "salary": 2_500_000, "years": 3}, A)
 ACTION_COUNT["n"] += 1
+_deal = (ve.contract.salary, ve.contract.years_remaining)
 ok2, d2 = apply(app, "extend_contract",
                 {"team_id": A, "player_id": ve_id,
                  "salary": 2_500_000, "years": 3}, A)
 ACTION_COUNT["n"] += 1
-check("rollover: double-extend doesn't corrupt",
-      True, f"{d1} / {d2}")
+check("rollover: the second extension is refused, the first one holds",
+      ok1 and not ok2 and _deal == (ve.contract.salary,
+                                    ve.contract.years_remaining),
+      f"{d1} / {d2}")
 check("rollover: host still consistent",
       app._mp_find_team(A) is team_a and
       app._mp_find_team(B) is team_b)

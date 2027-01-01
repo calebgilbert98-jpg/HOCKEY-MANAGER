@@ -1,4 +1,9 @@
 {
+ "run": {
+  "note": "One recorded run; it covers segments.json too. Newer builds: run film.sh again.",
+  "committed_with": "ddf0c1a",
+  "date": "2026-12-29"
+ },
  "checks": {
   "fantasy_checkbox_found": true,
   "fantasy_off": true,

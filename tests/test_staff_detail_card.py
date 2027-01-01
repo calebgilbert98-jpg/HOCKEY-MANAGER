@@ -136,5 +136,9 @@ def main():
     print("test_staff_detail_card: PASS")
 
 
+def test_everything():
+    assert not main()
+
+
 if __name__ == "__main__":
     main()

@@ -95,9 +95,11 @@ class DatabaseManager:
         contract_gen = PlayerGenerator()
         for player in nhl_players:
             ovr = player.overall_rating()
-            if ovr >= 49:
+            # This pool runs from 50 to about 78: a tenth stars, a quarter
+            # regulars, the rest depth.
+            if ovr >= 66:
                 tier = "NHL_ELITE"
-            elif ovr >= 44:
+            elif ovr >= 60:
                 tier = "NHL_STARTER"
             else:
                 tier = "NHL_DEPTH"
@@ -553,7 +555,10 @@ class DatabaseManager:
         print("Simulating offseason player movement...")
         
         # Some players become free agents
+        from game_classes import is_human_managed
         for team in teams:
+            if is_human_managed(team):
+                continue  # a person decides who leaves
             # 2-5 players per team might leave
             departing_count = random.randint(2, 5)
             
@@ -713,7 +718,7 @@ def initialize_game_database(teams: List[Team], league=None) -> DatabaseManager:
     db_manager.add_international_discovery_pool(300)
     
     # Generate current year draft class
-    current_year = 2024
+    current_year = int(getattr(league, "season_year", 0) or 2026) + 1
     db_manager.generate_draft_class(current_year)
     
     # Print final statistics

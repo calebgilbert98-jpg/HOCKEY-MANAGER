@@ -87,12 +87,12 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdi
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"; IconFilename: "{app}\{#AppExe}"; Comment: "Puck Dynasty hockey manager"
-Name: "{group}\{#AppName} Patch Notes"; Filename: "{app}\CHANGELOG.md"; Comment: "What changed in every version"
+Name: "{group}\{#AppName} Patch Notes"; Filename: "{app}\_internal\CHANGELOG.md"; Comment: "What changed in every version"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; IconFilename: "{app}\{#AppExe}"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "Launch {#AppName} now"; Flags: nowait postinstall skipifsilent
-Filename: "{app}\CHANGELOG.md"; Description: "View patch notes for this version"; Flags: shellexec nowait postinstall skipifsilent unchecked
+Filename: "{app}\_internal\CHANGELOG.md"; Description: "View patch notes for this version"; Flags: shellexec nowait postinstall skipifsilent unchecked
 Filename: "{#RepoUrl}/releases"; Description: "Open the releases page (all versions & downloads)"; Flags: shellexec nowait postinstall skipifsilent unchecked
 
 [UninstallDelete]

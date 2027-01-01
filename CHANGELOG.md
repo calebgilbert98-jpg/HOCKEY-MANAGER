@@ -3,6 +3,17 @@
 All notable changes to Puck Dynasty are documented here. Dates are in
 America/Halifax time.
 
+## [Unreleased]
+- Player faces are cropped to the head: the shipped pictures carried NHL, EA Sports and maker's logos. They take 0.8 MB instead of 8.5.
+- Space plays the day again after the first-day card is closed; it opened the inbox.
+- A club with no goalie left gets an emergency one at puck drop. The full game sim used to stop, and a simpler one stood in without saying so.
+- Watched games: wingers and defence pairs keep to their own side of the ice. Scoring is unchanged.
+- Rebound second chances count in expected goals, the shot map and chance grades.
+- Multiplayer: contract talks on a staff member's page are the host's, like everywhere else; a joined player's deal was made on their own computer only.
+- A goalie's GAA goal has to be near his last season's, not just under 3.50.
+- Shortlists from before careers had their own import again in the installed game. The launcher refuses a download whose two checksums differ. A pulled goalie is no longer named on a save. Filter chips and the hub's strength bar use the shared colours.
+- Tests: the adversarial multiplayer suite, the lockfile rules and the documents' file names are checked in CI.
+
 ## [0.26.114] - 2027-01-01
 Merges #48, #52, #70, #75 and #76 and most of `reviews/quick-fix-queue.md`.
 - Engines: player ratings as composites decide on-ice events in quick sim, GameSim and the watched game. Player traits are dealt and used (they never were in real careers; old saves get them on load). The physicality layer works again. Crowd mood from the season counts in both sims. Two penalties in overtime give 5-on-3.

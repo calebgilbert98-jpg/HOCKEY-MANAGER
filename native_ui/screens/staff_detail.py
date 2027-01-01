@@ -939,6 +939,8 @@ class StaffDetailScreen(BaseScreen):
     def _show_negotiate(self):
         if self._staff is None:
             return
+        if self._mp_host_only("Negotiate Contract"):
+            return
         dlg = NegotiateDialog(self, self.game, self._staff)
         modal.exec_dialog(dlg)
         self.refresh()

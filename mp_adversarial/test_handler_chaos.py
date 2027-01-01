@@ -127,22 +127,22 @@ check("fire_staff applies", ok, detail)
 ok, detail = apply(app, "assign_scout",
                    {"team_id": A, "scout_id": "sx", "region": "OHL"}, A)
 ACTION_COUNT["n"] += 1
-# May fail gracefully if no scout system; must not crash.
-check("assign_scout doesn't crash", True)
+check("assign_scout names a scout who isn't there", ok is False
+      and "isn't on your staff" in detail, detail)
 
 # practice_session / start_practice_plan
 ok, detail = apply(app, "practice_session",
                    {"team_id": A, "player_id": vid,
-                    "practice_type": "skating", "intensity": "medium",
+                    "practice_type": "skating", "intensity": "moderate",
                     "duration": 60, "trainer_quality": 70}, A)
 ACTION_COUNT["n"] += 1
-check("practice_session doesn't crash", True)
+check("practice_session runs", ok, detail)
 ok, detail = apply(app, "start_practice_plan",
                    {"team_id": A, "player_id": vid,
-                    "practice_type": "skating", "intensity": "medium",
+                    "practice_type": "skating", "intensity": "moderate",
                     "total_sessions": 5}, A)
 ACTION_COUNT["n"] += 1
-check("start_practice_plan doesn't crash", True)
+check("start_practice_plan starts", ok, detail)
 
 # claim_waivers
 w = make_player("waiv1", last="WaivGuy", salary=1_000_000)
@@ -158,7 +158,9 @@ check("claim_waivers queues", ok, detail)
 ok, detail = apply(app, "buyout_player",
                    {"team_id": A, "player_id": vid}, A)
 ACTION_COUNT["n"] += 1
-check("buyout_player doesn't crash", True)
+check("buyout_player outside the window is refused and he stays",
+      ok is False and "window" in detail and any(
+          str(p.id) == vid for p in team_a.roster), detail)
 
 # return_to_junior
 jun = make_player("jun1", last="JunKid", age=18)
@@ -167,12 +169,14 @@ team_a.roster.append(jun)
 ok, detail = apply(app, "return_to_junior",
                    {"team_id": A, "player_id": "pjun1"}, A)
 ACTION_COUNT["n"] += 1
-check("return_to_junior doesn't crash", True)
+check("return_to_junior refuses a man without a junior club",
+      ok is False and jun in team_a.roster, detail)
 
 # request_save (no mp_host attached -> must fail gracefully, not crash)
 ok, detail = apply(app, "request_save", {"team_id": A}, A)
 ACTION_COUNT["n"] += 1
-check("request_save without host doesn't crash", True)
+check("request_save without a save manager says it failed",
+      ok is False and "Save failed" in detail, detail)
 
 # release_player
 rel = make_player("rel1", last="RelGuy", salary=1_000_000)
@@ -181,7 +185,15 @@ team_a.roster.append(rel)
 ok, detail = apply(app, "release_player",
                    {"team_id": A, "player_id": "prel1"}, A)
 ACTION_COUNT["n"] += 1
-check("release_player doesn't crash", True)
+check("release_player refuses a man under contract",
+      ok is False and "under contract" in detail and rel in team_a.roster,
+      detail)
+rel.contract.years_remaining = 0
+ok, detail = apply(app, "release_player",
+                   {"team_id": A, "player_id": "prel1"}, A)
+ACTION_COUNT["n"] += 1
+check("release_player lets an expired contract go",
+      ok and rel not in team_a.roster, detail)
 
 # ------------------------------------------------------- 2. hostile params
 HOSTILE = [

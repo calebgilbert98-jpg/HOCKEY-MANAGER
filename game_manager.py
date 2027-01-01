@@ -15064,6 +15064,9 @@ NHL League Office""",
         """
         from simulation import GameSim
         from arena_atmosphere import crowd_hype_for_tension
+        from roster_limits import ensure_goalie
+        for _club in (home_team, away_team):
+            ensure_goalie(_club)
         _atm = _pregame_atmosphere(
             home_team, away_team,
             league=getattr(self, "league", None),

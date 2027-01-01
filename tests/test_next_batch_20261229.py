@@ -95,9 +95,20 @@ def test_calder_series_allocates_player_lines():
     assert leaders and leaders[0]["pts"] >= leaders[-1]["pts"]
     assert all(ld["gp"] <= gp and ld["pts"] == ld["g"] + ld["a"]
                for ld in leaders)
-    # Second series: leaders are the delta, not career-to-date.
+    # Second series: each line is what he added since the first one.
+    def ledger():
+        return {p.full_name: (p.ahl_playoff_stats.games_played,
+                              p.ahl_playoff_stats.goals,
+                              p.ahl_playoff_stats.assists)
+                for p in hfarm + afarm if p.ahl_playoff_stats}
+    before = ledger()
     leaders2 = ahl_league._series_player_lines(teams, 0, 1, games)
-    assert leaders2 and all(ld["gp"] <= gp for ld in leaders2)
+    after = ledger()
+    assert leaders2
+    for ld in leaders2:
+        added = tuple(b - a for a, b in zip(
+            before.get(ld["name"], (0, 0, 0)), after[ld["name"]]))
+        assert (ld["gp"], ld["g"], ld["a"]) == added, ld
 
 
 def test_calder_bracket_carries_scores_and_leaders():

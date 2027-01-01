@@ -166,3 +166,20 @@ def test_ai_seeded_variety_and_defaults():
     # Default identity unchanged.
     assert tx.DEFAULT_TACTICS == tx.IDENTITY_PRESETS[
         "hybrid_transition"]["modules"]
+
+
+def test_a_system_plays_out_differently_against_different_opponents():
+    """The goal ratio is level for everyone, but what a system gives you
+    still depends on who is across: chances, tempo and how the game gets
+    decided. (Nothing yet rewards the advised counter-system with a better
+    ratio; see KNOWN_ISSUES.)"""
+    mine = _team(META)
+    trap = tx.matchup_modifiers(mine, _team(dict(
+        tx.DEFAULT_TACTICS, neutral_zone="nz_trap_131", dzone="dz_box")))
+    rush = tx.matchup_modifiers(mine, _team(dict(
+        tx.DEFAULT_TACTICS, ozone="oz_rush",
+        forecheck="forecheck_212_swarm")))
+    assert trap["home_goals"] < rush["home_goals"]
+    assert trap["pace"] < rush["pace"]
+    assert trap["away_pressure"] != rush["away_pressure"]
+

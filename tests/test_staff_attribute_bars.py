@@ -43,5 +43,9 @@ def main():
     print("test_staff_attribute_bars: PASS")
 
 
+def test_everything():
+    assert not main()
+
+
 if __name__ == "__main__":
     main()

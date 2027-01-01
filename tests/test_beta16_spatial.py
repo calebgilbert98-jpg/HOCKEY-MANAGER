@@ -1,26 +1,8 @@
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from spatial_fixtures import P, T  # noqa: F401
 from spatial_hockey_engine import SpatialHockeySim
-
-class P:
-    def __init__(self,i,pos,ovr=78):
-        self.id=i; self.primary_position=pos; self.full_name=f"P{i}"
-        self.overall=ovr; self.skating=ovr; self.shooting=ovr
-        self.defense=ovr; self.puck_control=ovr; self.faceoffs=ovr
-        self.goaltending=ovr; self.jersey_number=i%90+1
-class T:
-    def __init__(self,name,base):
-        self.team_name=name; self.roster=[]; self.lineup={}
-        i=base
-        for ln in range(1,5):
-            for role in ("LW","C","RW"):
-                p=P(i,role,84-ln*2); i+=1; self.roster.append(p)
-                self.lineup[f"F{ln}_{role}"]=p
-        for ln in range(1,4):
-            for role,key in (("LD",f"D{ln}_L"),("RD",f"D{ln}_R")):
-                p=P(i,role,82-ln*2); i+=1; self.roster.append(p)
-                self.lineup[key]=p
-        g=P(i,"G",85); self.roster.append(g); self.lineup["G1"]=g
 
 def mk(seed=1):
     return SpatialHockeySim(T("Home",0),T("Away",100),seed=seed,record_stats=False)
@@ -35,9 +17,14 @@ def test_lanes_held():
     sim=mk(3)
     lw=[a for a in sim.agents if a.role=="LW" and a.side=="home"]
     rw=[a for a in sim.agents if a.role=="RW" and a.side=="home"]
-    for _ in range(2000): sim.step(0.1)
-    # anchors keep LW left of RW on average (lane discipline)
-    assert sum(a.y for a in lw)/len(lw) > sum(a.y for a in rw)/len(rw)-30
+    left=[]; right=[]
+    for _ in range(2000):
+        sim.step(0.1)
+        left+=[a.y*sim._dir("home") for a in lw if a.on_ice]
+        right+=[a.y*sim._dir("home") for a in rw if a.on_ice]
+    l,r=sum(left)/len(left),sum(right)/len(right)
+    print("LW",l,"RW",r)
+    assert l*r<0 and abs(l-r)>10, (l,r)
 
 def test_coaching_line_change():
     sim=mk(5)

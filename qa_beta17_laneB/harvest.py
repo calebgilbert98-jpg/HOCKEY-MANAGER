@@ -8,11 +8,13 @@ snapshot, monthly VmRSS slope (OLS MB/month within longest process
 segment + overall), plateau test (last-6-census slope vs first-half),
 container growth start->last, gc top-type growth, champions/scoring.
 Writes harvest.json and prints a text summary. Safe to run mid-soak
-(reads monthly-flushed JSONs only).
+(reads monthly-flushed JSONs only). The soak files are run output and
+were never committed: with none beside this script it says so and exits 1.
 """
 import glob, json, os, statistics, sys
 from collections import Counter
 
+SEASON_MONTHS = (10, 11, 12, 1, 2, 3, 4)
 LANE = os.path.dirname(os.path.abspath(__file__))
 
 def ols(xs, ys):
@@ -26,6 +28,18 @@ def ols(xs, ys):
     resid = [y - (my + slope * (x - mx)) for x, y in zip(xs, ys)]
     return {"slope": round(slope, 2), "n": len(xs),
             "resid_sd": round(statistics.pstdev(resid), 1) if len(resid) > 1 else 0}
+
+def plateau(xs, ys):
+    """Has memory stopped climbing? The last six censuses against the
+    first half of the run: a plateau climbs at most a third as fast, or
+    under 1 MB a month. None when the run is too short to say."""
+    if len(xs) < 12:
+        return None
+    early = ols(xs[:len(xs) // 2], ys[:len(ys) // 2])
+    late = ols(xs[-6:], ys[-6:])
+    if early is None or late is None:
+        return None
+    return late["slope"] <= max(1.0, early["slope"] / 3)
 
 def month_index(date):
     y, m = int(date[:4]), int(date[5:7])
@@ -63,7 +77,7 @@ def summarize(path):
     # distinct dress findings: in-season (Oct-Apr) vs trough (May-Sep)
     dd = d.get("dress_findings_distinct") or []
     def inseason(f):
-        return int(f["first_date"][5:7]) in (10, 11, 12, 1, 2, 3, 4)
+        return int(f["first_date"][5:7]) in SEASON_MONTHS
     out["dress_distinct_total"] = len(dd)
     out["dress_distinct_by_code"] = dict(Counter(f["code"] for f in dd))
     out["dress_distinct_inseason"] = [f for f in dd if inseason(f)]
@@ -85,7 +99,7 @@ def summarize(path):
     out["vmrss_n"] = len(vm)
     if vm:
         out["vmrss_first"] = vm[0]; out["vmrss_last"] = vm[-1]
-        out["rss_peak_max"] = max(r["rss_peak_mb"] or 0 for r in vm)
+        out["rss_peak_max"] = max(r.get("rss_peak_mb") or 0 for r in vm)
         # dedupe same date+segment (resume census duplicates), keep last
         seen = {}
         for r in vm:
@@ -106,6 +120,7 @@ def summarize(path):
                 "first_mb": ys[0], "last_mb": ys[-1],
                 "slope_mb_per_month": ols(xs, ys),
                 "last6_slope": ols(xs[-6:], ys[-6:]) if len(xs) >= 6 else None,
+                "plateau": plateau(xs, ys),
                 "series": [[r["date"], r["vmrss_mb"]] for r in longest]}
         out["vmrss_series_all"] = [[r["date"], r.get("segment"), r["vmrss_mb"]]
                                    for r in pts]
@@ -120,10 +135,11 @@ def summarize(path):
                               "after_mb": b["vmrss_mb"],
                               "step_mb": b["vmrss_mb"] - a["vmrss_mb"]})
         out["vmrss_rollover_steps"] = steps
-        # In-season slope: month censuses Sep-Apr only, longest segment.
+        # In-season slope: month censuses Oct-Apr only (the months the
+        # dress findings count as in season), longest segment.
         ins = [r for r in longest
                if str(r.get("tag", "")).startswith("month-")
-               and int(r["date"][5:7]) in (9, 10, 11, 12, 1, 2, 3, 4)]
+               and int(r["date"][5:7]) in SEASON_MONTHS]
         if ins:
             ins = [r for r in ins if r.get("season") == ins[0].get("season")]
         if len(ins) >= 3:
@@ -161,6 +177,8 @@ def summarize(path):
 def main():
     paths = sorted(glob.glob(os.path.join(LANE, "soak_seed*.json")))
     paths = [p for p in paths if "first_cap_over" not in p]
+    if not paths:
+        sys.exit("no soak_seed*.json beside harvest.py: run a soak first")
     res = {"seeds": [summarize(p) for p in paths]}
     dd = os.path.join(LANE, "dress_drive.json")
     if os.path.exists(dd):
@@ -184,7 +202,7 @@ def main():
         if seg:
             print(f"  VmRSS seg{seg['segment']} {seg['from']} {seg['first_mb']}MB -> "
                   f"{seg['to']} {seg['last_mb']}MB n={seg['n']} "
-                  f"slope={seg['slope_mb_per_month']} last6={seg['last6_slope']} "
+                  f"slope={seg['slope_mb_per_month']} last6={seg['last6_slope']} plateau={seg['plateau']} "
                   f"peak={s.get('rss_peak_max')}")
             print(f"  VmRSS inseason_slope={s.get('vmrss_inseason_slope')} "
                   f"rollover_steps={s.get('vmrss_rollover_steps')}")

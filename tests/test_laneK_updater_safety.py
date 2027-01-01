@@ -178,6 +178,10 @@ def test_payload_user_data_never_clobbers():
     with open(os.path.join(stage, "_internal", "settings.json"),
               "w") as f:
         f.write('{"fog":false}')
+    # The same again at the top level of the payload.
+    os.makedirs(os.path.join(stage, "saves"))
+    with open(os.path.join(stage, "saves", "career.hm"), "w") as f:
+        f.write("PAYLOAD")
     updater.apply_update(stage, install, relaunch=False)
     assert _read(os.path.join(install, "saves", "career.hm")) == "MINE"
     assert _read(os.path.join(ud, "saves", "career.hm")) == "MINE"
@@ -277,11 +281,39 @@ def test_wait_for_exit_never_kills_pid0_on_windows_path():
     proc = subprocess.Popen([sys.executable, "-c", "pass"])
     proc.wait()
     assert updater._wait_for_exit(proc.pid, timeout=5) is True
-    # Source guard: os.kill exists only in the POSIX branch, after
-    # the win32 handle wait.
-    src = _read(os.path.join(ROOT, "native_ui", "updater.py"))
-    assert src.index("WaitForSingleObject") < src.index("os.kill(pid")
-    assert src.count("\n            os.kill(pid, 0)") == 1  # POSIX only
+    # On Windows it waits on the process handle and never calls os.kill
+    # (signal 0 there is a Ctrl+C to the whole console).
+    import ctypes
+
+    class _Call:
+        def __init__(self, answers):
+            self.answers = list(answers)
+            self.calls = 0
+
+        def __call__(self, *args):
+            self.calls += 1
+            return self.answers.pop(0) if len(self.answers) > 1 \
+                else self.answers[0]
+
+    def no_kill(*args):
+        raise AssertionError("os.kill on the Windows path")
+    real = (sys.platform, os.kill, getattr(ctypes, "WinDLL", None))
+    try:
+        for waits, want in (([258, 0], True), ([258], False)):
+            kernel = type("K", (), {})()
+            kernel.OpenProcess = _Call([77])
+            kernel.WaitForSingleObject = _Call(waits)
+            kernel.CloseHandle = _Call([1])
+            ctypes.WinDLL = lambda *a, **k: kernel
+            sys.platform, os.kill = "win32", no_kill
+            assert updater._wait_for_exit(4321, timeout=0.05) is want
+            assert kernel.CloseHandle.calls == 1
+    finally:
+        sys.platform, os.kill = real[:2]
+        if real[2] is None:
+            del ctypes.WinDLL
+        else:
+            ctypes.WinDLL = real[2]
     # apply_update refuses to swap under a running game.
     tmp = tempfile.mkdtemp()
     _fresh_userdata(tmp)

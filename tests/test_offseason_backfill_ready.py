@@ -6,7 +6,7 @@ averaging 57 overall, were on NHL rosters days after the draft.
 import random
 
 import rfa_system
-from test_jul1_fa_preemption import P, PP, league, skaters, team
+from fa_market_fixtures import P, PP, league, skaters, team
 
 
 def _club(prospects):

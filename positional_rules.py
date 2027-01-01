@@ -440,6 +440,18 @@ def _records(skaters: Iterable[Any], direction: float) -> List[_Rec]:
 Spot = Tuple[str, float, float, Optional[Tuple[str, ...]], Any]
 
 
+#: Seconds of skating a man will give up to stay on his own side. Without
+#: it the wings (and the pairs) crossed over about half the time.
+SIDE_PREF = 0.7
+
+
+def _own_side(role: str, v: float) -> float:
+    """+1 on the role's side of the ice, -1 across it, less near the middle
+    (left is +v when attacking)."""
+    left = {"LW": 1.0, "LD": 1.0, "RW": -1.0, "RD": -1.0}.get(role, 0.0)
+    return left * _clamp(v / 15.0, -1.0, 1.0)
+
+
 def _assign_spots(recs: List[_Rec], spots: List[Spot],
                   role_bonus: Optional[Dict[Tuple[str, str], float]] = None,
                   prev_jobs: Optional[Dict[Any, str]] = None
@@ -458,6 +470,7 @@ def _assign_spots(recs: List[_Rec], spots: List[Spot],
                 continue
             cost = r.arrival(su, sv)
             cost -= role_bonus.get((r.role, job), 0.0)
+            cost -= SIDE_PREF * _own_side(r.role, sv)
             if prev_jobs.get(r.pid) == job:
                 cost -= 0.55
             pairs.append((cost, r.pid, job, su, sv, _cover))

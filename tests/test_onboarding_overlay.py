@@ -206,6 +206,9 @@ def test_menu_first_frame_uncovered_then_hub_greets(tmp_path):
         win._onboarding_overlay.gotit_btn.click()
         _app().processEvents()
         assert not win._onboarding_overlay.isVisible()
+        # No hub button may inherit the keys: Space plays the day.
+        from PySide6.QtWidgets import QAbstractButton, QApplication
+        assert not isinstance(QApplication.focusWidget(), QAbstractButton)
         from PySide6.QtCore import QSettings
         seen = QSettings("PuckDynasty", "PuckDynasty").value(
             "onboarding/overlay_seen_version", 0)
