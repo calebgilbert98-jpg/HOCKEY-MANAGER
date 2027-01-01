@@ -93,6 +93,7 @@ from datetime import date, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
 from roster_limits import active_roster_count
+from world_leagues import MORE_LEAGUES, codes_on
 
 __all__ = [
     "ensure_state", "player_state", "sync_assignment",
@@ -112,11 +113,12 @@ LOAN_MIN_DAYS = 30
 ROUTE_LEAGUES = {
     # Lane E v102: full prospect pyramid (prospect_world population).
     "juniors": ("OHL", "WHL", "QMJHL", "USHL", "CJHL", "NAHL",
-                "J20", "U20FIN", "MHL", "CZE-U20"),
+                "J20", "U20FIN", "MHL", "CZE-U20") + codes_on("juniors"),
     "college": ("NCAA",),
     "europe": ("SHL", "Liiga", "KHL", "NL", "DEL", "CZE", "SVK",
-               "ICEHL", "Allsvenskan", "Mestis", "VHL"),
-    "minor": ("ECHL",),
+               "ICEHL", "Allsvenskan", "Mestis", "VHL")
+              + codes_on("europe"),
+    "minor": ("ECHL",) + codes_on("minor"),
     "ahl": ("AHL",),
     "nhl": ("NHL",),
 }
@@ -141,6 +143,8 @@ _LEAGUE_WINDOW = {
     "Mestis": ((9, 15), (3, 10), 52), "VHL": ((9, 5), (3, 15), 56),
     "ECHL": ((10, 15), (4, 15), 72),
     "AHL": ((10, 1), (4, 20), 72),
+    **{code: (*row["window"], row["games"])
+       for code, row in MORE_LEAGUES.items()},
 }
 _ROLE_LADDER = ["scratch", "depth", "middle", "top", "star"]
 _ROLE_MINUTES = {"star": 1.25, "top": 1.10, "middle": 0.90,

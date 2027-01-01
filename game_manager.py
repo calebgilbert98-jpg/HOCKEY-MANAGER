@@ -14540,7 +14540,7 @@ NHL League Office""",
         league.event_day_prompted = [list(p) for p in sent]
 
     def _league_sim_detail(self, league_key):
-        """Return the configured sim detail for a league ('full' | 'quick' | 'scores').
+        """Return the configured sim detail for a league ('full' | 'quick').
 
         Set by the new-game setup wizard (gm.sim_detail). Defaults: the user's
         league runs full, everything else runs quick.
@@ -14552,7 +14552,8 @@ NHL League Office""",
         _gm = getattr(self, 'game_manager', None)
         detail = getattr(_gm, 'sim_detail', None) or {}
         if league_key in detail:
-            return detail[league_key]
+            from sim_detail_levels import normalize_level
+            return normalize_level(detail[league_key])
         user_league = getattr(_gm, 'user_league', None)
         if league_key and user_league and league_key == user_league:
             return 'full'

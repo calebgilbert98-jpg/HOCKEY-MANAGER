@@ -11,6 +11,8 @@ from PySide6.QtGui import QAction
 _DEPTH = [
     ("almanac", "native_ui.screens.almanac", "AlmanacScreen",
      "LEAGUE", "Almanac", "LEAGUE"),
+    ("world_leagues", "native_ui.screens.world_leagues",
+     "WorldLeaguesScreen", "LEAGUE", "World Leagues", "LEAGUE"),
     ("onboarding", "native_ui.screens.onboarding", "OnboardingScreen",
      "GAME", "Getting Started", None),
     ("csv_import", "native_ui.screens.player_editor",

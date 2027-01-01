@@ -51,6 +51,7 @@ Then 367: tk_compat, and three multiplayer modules the census missed.
 Then 368: the Vezina ballot dialog.
 Then 373: the multiplayer host handlers, one module per domain.
 Then 376: the player page's tabs and their shared helpers.
+Then 379: the fantasy draft room, the world leagues and their screen.
 
 Packaging beta25/26 attempted local-only and halted on
 execution-risk (VERSION mismatch + tree mutating under concurrent
@@ -82,7 +83,7 @@ class TestBundleClosure(unittest.TestCase):
             closure, allow,
             f"missing={sorted(closure - allow)[:10]} "
             f"extra={sorted(allow - closure)[:10]}")
-        self.assertEqual(len(closure), 377)  # see header census
+        self.assertEqual(len(closure), 379)  # see header census
 
     def test_quarantined_stay_out_and_excluded(self):
         _mods, closure, importers = _census()

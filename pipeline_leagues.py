@@ -72,18 +72,20 @@ from datetime import date, timedelta
 from functools import lru_cache
 from typing import Any, Dict, List, Optional, Tuple
 
+from world_leagues import MORE_LEAGUES, PAR_OFFSET
+
 __all__ = [
     "LEAGUES", "league_codes", "ensure_state", "ensure_season",
     "assign_clubs", "club_for_player", "advance_day", "advance_to",
     "player_game_context", "standings_table", "recent_results",
     "upcoming_fixtures", "playoff_bracket", "champions_history",
-    "tracked_prospects", "summary", "tables_data",
+    "tracked_prospects", "league_players", "summary", "tables_data",
 ]
 
 VERSION = 1
 EXTERNAL_ROUTES = ("juniors", "college", "europe", "minor")
 _RESULTS_CAP = 140          # recent results kept per league
-_HISTORY_CAP = 60           # champion/award records kept
+_HISTORY_CAP = 1500         # champion/award records kept, all leagues
 _CATCHUP_CAP_DAYS = 400
 
 
@@ -391,6 +393,12 @@ _LEAGUE_EXTRA = {
                       "Ghost Pirates", "Bison"])),
 }
 LEAGUES.update(_LEAGUE_EXTRA)
+for _code, _row in MORE_LEAGUES.items():
+    LEAGUES[_code] = dict(
+        {k: _row[k] for k in ("route", "name", "games", "window", "points",
+                              "series_wins", "goals", "trophy")},
+        par=_row["env"]["par"] + PAR_OFFSET, added=True,
+        clubs=_gen_clubs(*map(list, zip(*_row["clubs"]))))
 del _LEAGUE_EXTRA
 
 _CHL = ("OHL", "WHL", "QMJHL")
@@ -424,6 +432,10 @@ def _label(league, code: str) -> str:
         return code
     invented = _invented(league, code)
     return code if invented is None else invented["short"]
+
+
+def league_name(league, code: str) -> str:
+    return (_invented(league, code) or LEAGUES[code])["name"]
 
 
 def _invented(league, code: str):
@@ -603,6 +615,7 @@ def ensure_season(league, season: int) -> Dict[str, Any]:
         state["season"] = int(season)
         return bucket
     if not isinstance(bucket, dict):
+        _record_quiet_champions(league, state, int(season) - 1)
         bucket = {"season": int(season), "leagues": {}, "memorial": None}
         seasons[key] = bucket
     for code in LEAGUES:
@@ -625,6 +638,29 @@ def ensure_season(league, season: int) -> Dict[str, Any]:
         seasons.pop(old, None)
     state["season"] = int(season)
     return bucket
+
+
+def _record_quiet_champions(league, state, season: int) -> None:
+    """Put the champions of the leagues nobody simmed game by game into
+    the history, once their season is over."""
+    if str(season) not in state["seasons"]:
+        return
+    for code in LEAGUES:
+        ls = _league_state(league, code, season)[2]
+        if ls.get("champion") or ls.get("reg_done"):
+            continue    # simmed: _crown_champion keeps the record
+        _start, end = _window_dates(code, season)
+        champ = next((r for r in _view_only_rows(league, code, season, end)
+                      if r["champion"]), None)
+        if champ is None:
+            continue
+        ls["champion"] = champ["club"]
+        state["history"].append(
+            {"season": season, "league": code, "kind": "champion",
+             "label": _trophy(league, code), "club": champ["club"],
+             "club_name": champ["full"], "runner_up": None,
+             "date": end.isoformat()})
+    del state["history"][:-_HISTORY_CAP]
 
 
 def _last_day(league, state) -> date:
@@ -1925,21 +1961,30 @@ def _view_only_rows(league, code: str, season: int,
     else:
         frac = (as_of - start).days / max(1, (end - start).days)
         gp = int(round(total_games * frac))
-    epoch = as_of.toordinal() // 7
+    # The table stops moving when the season does: the champion below is
+    # drawn from it.
+    epoch = min(as_of, end).toordinal() // 7
     par = float(spec["par"])
     three_pt = spec["points"] == "3pt"
+    strengths = {
+        club["id"]: float((ls.get("strengths") or {}).get(
+            club["id"],
+            _base_strength(state, code, season, club["id"])))
+        for club in spec["clubs"]}
+    # Clubs play each other, so each is measured against this league's
+    # own average: wins and losses, goals for and against, then balance.
+    average = sum(strengths.values()) / max(1, len(strengths))
     rows = []
     for club in spec["clubs"]:
         cid = club["id"]
         club = _club(league, code, cid)
-        strength = float((ls.get("strengths") or {}).get(
-            cid, _base_strength(state, code, season, cid)))
+        strength = strengths[cid]
         rng = random.Random(
             f"pipeline-viewonly-{state['base_seed']}-{season}-{code}-"
             f"{cid}-{epoch}")
         # Win share from strength edge; OT share ~22% of games.
         win_share = max(0.18, min(0.82,
-                                  0.5 + (strength - par) * 0.045
+                                  0.5 + (strength - average) * 0.045
                                   + rng.gauss(0, 0.03)))
         wins = int(round(gp * win_share))
         ot_games = int(round(gp * 0.22))
@@ -1952,10 +1997,10 @@ def _view_only_rows(league, code: str, season: int,
         else:
             pts = wins * 2 + otl
         gf = int(round(gp * float(spec["goals"])
-                       * (1.0 + (strength - par) * 0.03)
+                       * (1.0 + (strength - average) * 0.03)
                        + rng.gauss(0, max(1.0, gp * 0.08))))
         ga = int(round(gp * float(spec["goals"])
-                       * (1.0 - (strength - par) * 0.03)
+                       * (1.0 - (strength - average) * 0.03)
                        + rng.gauss(0, max(1.0, gp * 0.08))))
         rows.append({
             "club": cid, "city": club["city"], "name": club["name"],
@@ -2153,6 +2198,26 @@ def tracked_prospects(league, code: Optional[str] = None,
     return rows
 
 
+def league_players(league, code: str) -> List[Dict[str, Any]]:
+    """Every player the game follows in one league, best first: the
+    player, his club, the NHL club holding his rights (or None) and his
+    line this season. Stats only, so it gives no rating away."""
+    rows = []
+    for team, player, st in _tracked_players(league):
+        if st.get("league") != code:
+            continue
+        rows.append({
+            "player": player, "goalie": _is_goalie(player),
+            "club": st.get("club_name") or "",
+            "nhl_team": getattr(team, "team_name", "") or "",
+            "line": dict(st.get("live") or {})})
+    rows.sort(key=lambda r: (-int(r["line"].get("pts", 0) or 0),
+                             -int(r["line"].get("w", 0) or 0),
+                             -int(r["line"].get("gp", 0) or 0),
+                             _name(r["player"])))
+    return rows
+
+
 def summary(league, app=None) -> Dict[str, Any]:
     """One-glance state for hubs: leaders, champions, metrics."""
     state = ensure_state(league)
@@ -2204,7 +2269,7 @@ def tables_data(league, code: Optional[str] = None,
             (r["club"] for r in table if r.get("champion")), None)
         out["leagues"][c] = {
             "code": c, "label": _label(league, c),
-            "name": (_invented(league, c) or LEAGUES[c])["name"],
+            "name": league_name(league, c),
             "route": LEAGUES[c]["route"], "trophy": _trophy(league, c),
             "points_system": LEAGUES[c]["points"],
             "detail": detail,
