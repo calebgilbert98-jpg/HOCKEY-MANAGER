@@ -6883,7 +6883,10 @@ class MainWindow(QMainWindow):
     def _page_title(self, name):
         if name == "hub":
             return getattr(self._user_team(), "team_name", "") or "Home"
-        return sentence(self._breadcrumb_for(name)[1])
+        title = self._breadcrumb_for(name)[1]
+        if name.startswith("systems_"):     # "Systems rivalry"
+            title = name[len("systems_"):]
+        return sentence(title)
 
     @classmethod
     def _section_for_screen(cls, screen_name):

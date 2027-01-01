@@ -232,7 +232,8 @@ class SideBar(QWidget):
                 # "Analytics (Player + Team)": the aside goes in the tip,
                 # and no name may push the sidebar's contents wider.
                 name = action.text()
-                link = QPushButton(name.split(" (")[0])
+                link = QPushButton(
+                    name.split(" (")[0].removesuffix(" Systems"))
                 link._name = name
                 link.setMinimumWidth(0)
                 link.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
