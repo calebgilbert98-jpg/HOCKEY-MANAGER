@@ -177,7 +177,7 @@ def last_hit_context(sim: Any) -> Optional[Dict[str, Any]]:
 # Dirty-hit revival: which hit type the engine throws
 # ---------------------------------------------------------------------------
 
-#: One check in this many is a charge or a board, for an average man.
+#: Share of an average man's checks that are a charge or a board.
 DIRTY_HIT_RATE = 0.012
 #: League mean of instigation_tendency over the 32 NHL rosters (measured
 #: 2027-01-01, 840 skaters), so an average man or room sits at 1.0.

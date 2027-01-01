@@ -5004,7 +5004,7 @@ def fight_probability(tension: float, is_playoff: bool = False,
         # A played season averages tension 11 (8 in October, 13 in March,
         # measured 2027-01-01), which lands near the league average; a
         # boiling rivalry fights at multiples of it.
-        p = NHL_FIGHTS_PER_GAME * (0.58 + 2.6 * (max(0.0, tension) / 100.0))
+        p = NHL_FIGHTS_PER_GAME * (0.66 + 2.6 * (max(0.0, tension) / 100.0))
         if is_playoff:
             p *= 0.75
         if ordered:

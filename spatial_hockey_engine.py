@@ -306,6 +306,7 @@ class SpatialHockeySim:
                 pass
         self.pbp_listeners = []; self.league = kw.get("league")
         self._injuries_rolled = False
+        self._blamed = []    # injuries somebody caused: (victim, games, what)
         self.home_score = self.away_score = 0
         self.period = 1; self.clock = 1200.0; self._period_length = 1200
         self.t = 0.0; self.done = False
@@ -3624,7 +3625,7 @@ class SpatialHockeySim:
             self.fight_night.injured_by(self.rng_streams["fights"].choices(
                 hitters, [self.game_stats[a.pid]["hits"] for a in hitters]
             )[0].player, victim)
-            self.fight_night.remember(victim, games, injury)
+            self._blamed.append((victim, games, injury))
     def is_complete(self):
         """True only when regulation/OT has actually finished.
 
@@ -3670,10 +3671,7 @@ class SpatialHockeySim:
         if self.home_score == self.away_score and not self.is_playoff:
             self._shootout()
         self.done = True
-        if self.record_stats and not self._injuries_rolled:
-            self.fight_night.league = self.league
-            self._roll_watched_injuries()
-            self.fight_night.settle()
+        self._roll_watched_injuries()
         return True
 
     def run_game(self, max_t=None):
@@ -3806,6 +3804,13 @@ class SpatialHockeySim:
             id(p): dict(vars(p.stats))
             for t in (self.home_team, self.away_team) for p in t.roster
             if getattr(p, "stats", None) is not None}
+        # The result stands, so tonight's fights cost what they cost and
+        # both clubs remember them.
+        night = self.fight_night
+        night.league = self.league
+        for hurt in self._blamed:
+            night.remember(*hurt)
+        night.settle()
         if not self.preseason:
             try:
                 import parity_engine as _pe_sp2
