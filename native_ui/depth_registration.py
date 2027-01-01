@@ -13,6 +13,8 @@ _DEPTH = [
      "LEAGUE", "Almanac", "LEAGUE"),
     ("world_leagues", "native_ui.screens.world_leagues",
      "WorldLeaguesScreen", "LEAGUE", "World Leagues", "LEAGUE"),
+    ("looks", "native_ui.screens.looks", "LooksScreen", "GAME", "Themes",
+     None),
     ("onboarding", "native_ui.screens.onboarding", "OnboardingScreen",
      "GAME", "Getting Started", None),
     ("csv_import", "native_ui.screens.player_editor",
@@ -42,7 +44,7 @@ def register_depth_screens(main_window):
             menu.addAction(act)
             # Menu gating (greyed with reason pre-career) tracks these,
             # except Getting Started: it is the pre-career guide itself.
-            if name != "onboarding" and hasattr(main_window,
+            if name not in ("onboarding", "looks") and hasattr(main_window,
                                                  "_menu_actions"):
                 main_window._menu_actions.append(act)
     return [name for name, *_ in _DEPTH]

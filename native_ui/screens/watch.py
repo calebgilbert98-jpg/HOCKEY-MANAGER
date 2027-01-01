@@ -30,9 +30,9 @@ from PySide6.QtWidgets import (
     QScrollArea, QWidget, QVBoxLayout, QFrame,
 )
 from PySide6.QtCore import Qt, QObject, QTimer, QRectF, Signal
-from PySide6.QtGui import (
-    QBrush, QColor, QPen, QPainter, QPainterPath, QKeySequence, QShortcut,
-)
+from PySide6.QtGui import (QBrush, QPen, QPainter, QPainterPath, QKeySequence,
+                           QShortcut)
+from native_ui.skin import QColor, plain
 
 from .base import BaseScreen, clear_layout
 from ..dialogs.boxscore import BoxscoreDialog
@@ -393,10 +393,10 @@ def _is_goalie(p):
 # Rink drawing (shared by the visualizer and the shot chart)
 # ----------------------------------------------------------------------
 
-_ICE = QColor(TOKENS["text"])
-_ICE_EDGE = QColor(TOKENS["text_soft"])
-_RED = QColor(TOKENS["danger"])
-_BLUE = QColor(TOKENS["accent"])
+_ICE = plain(TOKENS["text"])
+_ICE_EDGE = plain(TOKENS["text_soft"])
+_RED = plain(TOKENS["danger"])
+_BLUE = plain(TOKENS["accent"])
 
 
 def draw_rink(scene):

@@ -35,7 +35,7 @@ from PySide6.QtWidgets import (
 import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QColor
+from native_ui.skin import QColor
 
 from .base import (BaseScreen, clear_layout, SortItem, make_table,
                    cross_link_row, decorate_player_row, pill_label,

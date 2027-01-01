@@ -38,9 +38,8 @@ from PySide6.QtWidgets import (
     QGraphicsRectItem, QSlider, QSplitter, QVBoxLayout,
 )
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import (
-    QBrush, QColor, QPen, QPainter, QKeySequence, QShortcut,
-)
+from PySide6.QtGui import QBrush, QPen, QPainter, QKeySequence, QShortcut
+from native_ui.skin import QColor, plain
 
 from .base import BaseScreen
 from ..dialogs.boxscore import BoxscoreDialog
@@ -85,9 +84,9 @@ _SHOT_SPOTS = {
 }
 
 # Dot colors (watch.py parity).
-_HOME_COLOR = QColor(TOKENS["accent"])
-_AWAY_COLOR = QColor(TOKENS["danger"])
-_POSS_COLOR = QColor(TOKENS["gold"])
+_HOME_COLOR = plain(TOKENS["accent"])
+_AWAY_COLOR = plain(TOKENS["danger"])
+_POSS_COLOR = plain(TOKENS["gold"])
 
 
 def _team_name(t):

@@ -623,12 +623,13 @@ class PillDelegate(QStyledItemDelegate):
 
     def paint(self, painter, option, index):
         from PySide6.QtCore import QRectF
-        from PySide6.QtGui import QBrush, QColor, QFont, QPainter
+        from PySide6.QtGui import QPainter
         from PySide6.QtWidgets import QStyle
+        from native_ui.skin import paint_badge, plain
         bg = index.data(Qt.UserRole + 2)
         # Role collision guard: some screens (contracts/schedule) store
         # a row payload in UserRole+2; only a colour string/QColor is a pill.
-        if not isinstance(bg, (str, QColor)):
+        if not isinstance(bg, (str, plain)):
             super().paint(painter, option, index)
             return
         painter.save()
@@ -638,16 +639,11 @@ class PillDelegate(QStyledItemDelegate):
                                 painter, option.widget)
         rect = QRectF(option.rect).adjusted(3, 4, -3, -4)
         painter.setRenderHint(QPainter.Antialiasing)
-        painter.setBrush(QBrush(QColor(bg)))
-        painter.setPen(Qt.NoPen)
-        painter.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
         fg = index.data(Qt.UserRole + 3)
-        painter.setPen(QColor(fg if isinstance(fg, (str, QColor))
-                              else "#ffffff"))
-        f = QFont(option.font)
-        f.setBold(True)
-        painter.setFont(f)
-        painter.drawText(rect, Qt.AlignCenter, str(index.data() or ""))
+        text = str(index.data() or "")
+        paint_badge(painter, rect, text, bg,
+                    fg if isinstance(fg, (str, plain)) else "#ffffff",
+                    option.font, neutral=text in POS_PILL)
         painter.restore()
 
 
@@ -784,8 +780,9 @@ _PORTRAIT_FACE_CACHE = {}
 def avatar_icon(player, team_colours=None, size=28):
     """Face thumb (assets/web_portraits, md5 pick like profile/roster)
     or initials disc in club colour. Cached QIcon."""
-    from PySide6.QtGui import QIcon, QPixmap, QPainter, QColor, QBrush, \
-        QPen, QFont, QPainterPath
+    from PySide6.QtGui import (QIcon, QPixmap, QPainter, QBrush, QPen, QFont,
+                               QPainterPath)
+    from native_ui.skin import QColor
     from PySide6.QtCore import QRectF
     name = str(getattr(player, "full_name", "?") or "?")
     pid = str(getattr(player, "id", "") or name)
@@ -851,7 +848,11 @@ def avatar_icon(player, team_colours=None, size=28):
     return icon
 
 
-def pill_label(text, bg, fg, tooltip=""):
+def pill_label(text, bg, fg, tooltip="", neutral=False):
+    from native_ui.skin import badge, plain
+    # As rgb(): the look has already chosen these.
+    bg, fg = ("rgb(%d,%d,%d)" % plain(c).getRgb()[:3]
+              for c in badge(bg, fg, neutral))
     lab = QLabel(str(text))
     lab.setAlignment(Qt.AlignCenter)
     lab.setStyleSheet(
@@ -868,7 +869,7 @@ def pos_pill(player_or_pos):
            or hasattr(player_or_pos, "primary_position")
            else pos_abbr(player_or_pos))
     bg, fg = POS_PILL.get(pos, ("#263449", "#c7d0e0"))
-    return pill_label(pos, bg, fg)
+    return pill_label(pos, bg, fg, neutral=True)
 
 
 def last_season_line(player):
@@ -1326,8 +1327,8 @@ def team_icon(team_name, size=28):
     if not team_name:
         return None
     try:
-        from PySide6.QtGui import (QBrush, QColor, QFont, QIcon,
-                                   QPainter, QPixmap)
+        from PySide6.QtGui import QBrush, QFont, QIcon, QPainter, QPixmap
+        from native_ui.skin import QColor
         from PySide6.QtCore import QRectF
         from native_ui.team_colors import colors as _c, abbr as _a
         tc = _c(team_name)

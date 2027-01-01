@@ -172,8 +172,8 @@ class _RinkAccent(QFrame):
 
     def paintEvent(self, event):
         from PySide6.QtCore import QPointF, QRectF
-        from PySide6.QtGui import (QColor, QLinearGradient, QPainter,
-                                   QPen)
+        from PySide6.QtGui import QLinearGradient, QPainter, QPen
+        from native_ui.skin import QColor
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
@@ -378,7 +378,7 @@ class CareerProgressOverlay(QFrame):
                 c = colors(team_name)
                 # Near-black primaries (BOS/LAK) would vanish on the
                 # track; their secondary is the visible identity.
-                from PySide6.QtGui import QColor
+                from native_ui.skin import QColor
                 primary = QColor(c["primary"])
                 lum = (0.299 * primary.red() + 0.587 * primary.green()
                        + 0.114 * primary.blue()) / 255.0

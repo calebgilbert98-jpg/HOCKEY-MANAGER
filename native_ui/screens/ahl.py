@@ -426,7 +426,8 @@ class AHLScreen(BaseScreen):
         _uf_name = (_tname(_ahl_teams(league), _uf)
                     if _uf is not None else "")
         from .spice import team_disc_icon as _team_icon
-        from PySide6.QtGui import QBrush as _QBrush, QColor as _QColor
+        from PySide6.QtGui import QBrush as _QBrush
+        from native_ui.skin import QColor as _QColor
         table.setIconSize(table.iconSize().__class__(24, 24))
         for i, r in enumerate(rows):
             for col, txt in enumerate(cells_of(i, r)):

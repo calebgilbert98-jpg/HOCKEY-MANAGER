@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
     QScrollArea,
 )
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QColor
+from native_ui.skin import QColor
 
 from .base import BaseScreen, clear_layout, clear_tab_pages
 from native_ui.theme import TOKENS, style_text

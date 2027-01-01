@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
     QTableWidgetItem, QAbstractItemView, QHeaderView, QFrame, QSplitter,
 )
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor
+from native_ui.skin import QColor
 
 from game_classes import is_human_managed
 

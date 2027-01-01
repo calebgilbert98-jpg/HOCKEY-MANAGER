@@ -7,7 +7,7 @@ front door. Start stays disabled until validation AND the test-sim
 gate pass on the exact pack shown -- no starting on a stale report.
 """
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor
+from native_ui.skin import QColor
 from PySide6.QtWidgets import (
     QComboBox, QFileDialog, QFormLayout, QFrame, QHBoxLayout, QLabel,
     QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit, QPushButton,

@@ -17,7 +17,9 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 from PySide6.QtCore import Qt, QPoint
-from PySide6.QtGui import QColor, QPainter, QPen, QBrush, QPolygon
+from PySide6.QtGui import QPainter, QPen, QBrush, QPolygon
+# The rink picture is the same in every look.
+from native_ui.skin import plain as QColor, tone
 
 from .base import BaseScreen, clear_layout
 from native_ui.theme import TOKENS, style_text
@@ -51,7 +53,7 @@ class RinkWidget(QWidget):
         scale = min(avail_w / 200.0, avail_h / 85.0)
         w, h = int(200 * scale), int(85 * scale)
         ox, oy = (avail_w - w) // 2, (avail_h - h) // 2
-        p.fillRect(0, 0, avail_w, avail_h, QColor(TOKENS["panel"]))
+        p.fillRect(0, 0, avail_w, avail_h, QColor(tone("panel")))
 
         # Ice
         margin = 10

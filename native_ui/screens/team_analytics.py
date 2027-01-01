@@ -36,7 +36,7 @@ from PySide6.QtWidgets import (
     QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton,
     QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
-from PySide6.QtGui import QColor
+from native_ui.skin import QColor
 
 from .base import BaseScreen, clear_layout
 

@@ -887,7 +887,10 @@ class InboxScreen(BaseScreen):
         page.setWidgetResizable(True)
         page.setFrameShape(QFrame.NoFrame)
         host = QWidget()
-        host.setStyleSheet(f"background: {TOKENS['bg']};")
+        # By name: unscoped, it painted over the main button's colour.
+        host.setObjectName("reader")
+        host.setStyleSheet(
+            f"QWidget#reader {{ background: {TOKENS['bg']}; }}")
         layout = QVBoxLayout(host)
         layout.setContentsMargins(18, 14, 18, 14)
         layout.setSpacing(10)
@@ -1019,7 +1022,7 @@ class InboxScreen(BaseScreen):
         totals = external = None    # worked out once, for every part below
         try:
             external = _external_blockers(self.game)
-            self._ensure_name_index()
+            self._ensure_name_index(recheck=True)
             # Same totals as the pills (_tier_totals): decision count
             # includes blockers, exactly like the Decisions view, or
             # pill and summary contradict each other on screen.
@@ -1666,10 +1669,14 @@ class InboxScreen(BaseScreen):
     # left unlinked rather than mislinked).  Links are link-coloured,
     # underline on hover, and carry a pointing-hand cursor.
 
-    def _ensure_name_index(self):
+    def _ensure_name_index(self, recheck=False):
         # Reuse the mention index until the pools actually change
         # (trade/signing/call-up/new career): rebuilding ~10k name
         # forms on every inbox visit was a visible hitch.
+        # Checking the pools walks every player in the world, so once for
+        # a refresh, not once for a name.
+        if self._name_index is not None and not recheck:
+            return self._name_index
         import workflow_inbox as _wi
         try:
             fp = _wi.name_index_fingerprint(self.game)

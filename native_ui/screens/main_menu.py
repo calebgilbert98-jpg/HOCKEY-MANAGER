@@ -10,7 +10,9 @@ screen only (see TopBar.set_main_menu_mode).
 import html
 
 from PySide6.QtCore import Qt, QRectF, QPointF
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen
+from PySide6.QtGui import QLinearGradient, QPainter, QPen
+# The rink picture is the same in every look.
+from native_ui.skin import plain as QColor
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPushButton,
                                QSizePolicy, QVBoxLayout, QWidget)
 
@@ -218,19 +220,22 @@ class MainMenuScreen(BaseScreen):
         lay = QVBoxLayout(hero)
         lay.setContentsMargins(36, 22, 36, 20)
         lay.setSpacing(4)
-        kicker = QLabel("FRANCHISE MODE  ·  32 CLUBS  ·  "
+        from native_ui.skin import on_dark
+        kicker, title, tag = QLabel(), QLabel(), QLabel()
+        on_dark(kicker, title, tag)
+        kicker.setText("FRANCHISE MODE  ·  32 CLUBS  ·  "
                         "ONE CUP")
         style_text(kicker, "accent_light", 12, 800,
                    extra="letter-spacing:4px; background:transparent;")
         kicker.setAlignment(Qt.AlignCenter)
         lay.addWidget(kicker)
-        title = QLabel("PUCK DYNASTY")
+        title.setText("PUCK DYNASTY")
         style_text(title, "text_strong", 58, 900,
                    extra="letter-spacing:3px; background:transparent;")
         title.setAlignment(Qt.AlignCenter)
         lay.addWidget(title)
-        tag = QLabel("Build a dynasty — one shift, one trade, "
-                     "one Cup run at a time.")
+        tag.setText("Build a dynasty — one shift, one trade, "
+                    "one Cup run at a time.")
         style_text(tag, "accent_pale", 15, None,
                    extra="background:transparent;")
         tag.setAlignment(Qt.AlignCenter)
@@ -241,6 +246,7 @@ class MainMenuScreen(BaseScreen):
         pills.addStretch(1)
         for mark, name, _desc in _FEATURES:
             pill = QLabel(f"{mark}  {name.upper()}")
+            on_dark(pill)
             style_text(pill, "text_strong", 11, 800,
                        extra="letter-spacing:2px; padding:5px 14px;"
                              "border:1px solid rgba(255,255,255,0.35);"

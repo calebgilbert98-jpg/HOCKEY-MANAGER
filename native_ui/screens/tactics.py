@@ -46,7 +46,7 @@ from PySide6.QtWidgets import (
 import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
 from PySide6.QtCore import Qt, QTimer, QEvent
-from PySide6.QtGui import QColor
+from native_ui.skin import QColor
 
 import time
 

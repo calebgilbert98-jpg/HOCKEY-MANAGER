@@ -23,7 +23,9 @@ import re
 import time
 
 from PySide6.QtCore import QEvent, QObject, Qt
-from PySide6.QtWidgets import QListWidget, QMenu, QTableWidget
+from PySide6.QtWidgets import QDialog, QListWidget, QMenu, QTableWidget
+
+from native_ui.dialogs import modal
 
 # Screens where double-click has its own meaning -- context menu still works.
 _NO_DBLCLICK_SCREENS = {
@@ -269,11 +271,18 @@ class NameActionFilter(QObject):
     # -- filter ------------------------------------------------------------
     _CTX = QEvent.ContextMenu
     _DBL = QEvent.MouseButtonDblClick
+    _SHOW = QEvent.Show
+    _RESIZE = QEvent.Resize
 
     def eventFilter(self, obj, event):
-        # Beta9 perf: app-level filter, every Qt event passes here.
+        # Every Qt event in the app passes here, tens of thousands while
+        # a page is built, so there is one such filter and not two: it
+        # also keeps dialogs on the screen.
         et = event.type()
         if et is not self._CTX and et is not self._DBL:
+            if (et is self._SHOW or et is self._RESIZE) \
+                    and isinstance(obj, QDialog):
+                modal.fit_dialog(obj, only_shrink=et is self._RESIZE)
             return False
         try:
             widget = obj.parent() if hasattr(obj, "parent") else None

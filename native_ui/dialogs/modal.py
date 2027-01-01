@@ -173,64 +173,51 @@ def confirm(parent, title, text):
 # Tk fix: non-destructive clamp to window, re-fit on resize/DPI, text wraps
 # to card width, Escape closes top card only. Native reality check
 # 2026-12-24: 388 raw QMessageBox/QDialog call sites bypass the wrappers
-# above, so clamping must be app-level, not per-call-site. This filter
+# above, so clamping must be app-level, not per-call-site. This
 # clamps every QDialog on Show to 92% of the available screen, wraps long
 # labels, and re-clamps when the parent window shrinks. Wanted size is
 # remembered and restored when space allows (non-destructive).
 # ---------------------------------------------------------------------------
-from PySide6.QtCore import QEvent, QObject
 
 
-class DialogClampFilter(QObject):
-    # Beta9 perf: app-level filter sees EVERY Qt event (86k in one
-    # news refresh x2). Single type() call + cached enum members;
-    # the old body called event.type() up to twice and re-resolved
-    # QEvent.Show/Resize attributes per event.
-    _SHOW = QEvent.Show
-    _RESIZE = QEvent.Resize
-
-    def eventFilter(self, obj, event):
-        t = event.type()
-        if t is self._SHOW or t is self._RESIZE:
-            try:
-                if isinstance(obj, QDialog):
-                    self._clamp(obj, only_shrink=t is self._RESIZE)
-            except Exception:
-                pass
-        return False
-
-    @staticmethod
-    def _clamp(dlg, only_shrink=False):
-        from PySide6.QtWidgets import QApplication, QLabel
-        screen = dlg.screen() or QApplication.primaryScreen()
-        if screen is None:
-            return
-        avail = screen.availableGeometry()
-        max_w, max_h = int(avail.width() * 0.92), int(avail.height() * 0.92)
-        wanted = getattr(dlg, "_lane_c_wanted", None)
-        if wanted is None:
-            wanted = (dlg.width(), dlg.height())
-            dlg._lane_c_wanted = wanted
-        w = min(wanted[0], max_w)
-        h = min(wanted[1], max_h)
-        if only_shrink:
-            w, h = min(dlg.width(), max_w), min(dlg.height(), max_h)
-        if (w, h) != (dlg.width(), dlg.height()):
-            dlg.resize(max(320, w), max(200, h))
-        # wrap long body text to card width (Tk fix parity)
-        for lbl in dlg.findChildren(QLabel):
-            if len(lbl.text()) > 90 and not lbl.wordWrap():
-                lbl.setWordWrap(True)
-        # keep fully on-screen
-        geo = dlg.frameGeometry()
-        x = min(max(geo.x(), avail.x()), avail.x() + avail.width() - geo.width())
-        y = min(max(geo.y(), avail.y()), avail.y() + avail.height() - geo.height())
-        if (x, y) != (geo.x(), geo.y()):
-            dlg.move(x, y)
+def fit_dialog(dlg, only_shrink=False):
+    """Keep a dialog on the screen and wrap its long lines. Called for
+    every dialog by widgets.name_actions, the app-wide event filter."""
+    try:
+        if not only_shrink:
+            from native_ui import skin
+            from native_ui.screens.base import ui_scale
+            from native_ui.theme import theme_qss
+            skin.dress_dialog(dlg, theme_qss(ui_scale()))
+        _fit_dialog(dlg, only_shrink)
+    except Exception:
+        _log.debug("dialog did not fit", exc_info=True)
 
 
-def install_dialog_clamp(app):
-    """Install once on QApplication; returns the filter (keep a ref)."""
-    f = DialogClampFilter(app)
-    app.installEventFilter(f)
-    return f
+def _fit_dialog(dlg, only_shrink):
+    from PySide6.QtWidgets import QApplication, QLabel
+    screen = dlg.screen() or QApplication.primaryScreen()
+    if screen is None:
+        return
+    avail = screen.availableGeometry()
+    max_w, max_h = int(avail.width() * 0.92), int(avail.height() * 0.92)
+    wanted = getattr(dlg, "_lane_c_wanted", None)
+    if wanted is None:
+        wanted = (dlg.width(), dlg.height())
+        dlg._lane_c_wanted = wanted
+    w = min(wanted[0], max_w)
+    h = min(wanted[1], max_h)
+    if only_shrink:
+        w, h = min(dlg.width(), max_w), min(dlg.height(), max_h)
+    if (w, h) != (dlg.width(), dlg.height()):
+        dlg.resize(max(320, w), max(200, h))
+    # wrap long body text to card width (Tk fix parity)
+    for lbl in dlg.findChildren(QLabel):
+        if len(lbl.text()) > 90 and not lbl.wordWrap():
+            lbl.setWordWrap(True)
+    # keep fully on-screen
+    geo = dlg.frameGeometry()
+    x = min(max(geo.x(), avail.x()), avail.x() + avail.width() - geo.width())
+    y = min(max(geo.y(), avail.y()), avail.y() + avail.height() - geo.height())
+    if (x, y) != (geo.x(), geo.y()):
+        dlg.move(x, y)

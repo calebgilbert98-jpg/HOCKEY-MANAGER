@@ -6,6 +6,15 @@ America/Halifax time.
 ## [Unreleased]
 - Multiplayer: friends pick for their own clubs in the fantasy draft, in the full draft room on their own computer. They get a clock (the room's timer, or 60 seconds) and their own private queue. When time runs out the top of their queue goes, then the Assistant GM's choice. The host still enters the pick of a friend who is offline, and can't undo a friend's pick.
 - Multiplayer: starting a league with a fantasy draft now sends friends into the game first. They used to stay in the lobby without the league until the draft was over.
+- Themes (Game > Themes): ten ready-made looks for the whole app, from Rink Night and Fresh Ice to Nineties and High Contrast. Or make your own from set choices: colours, accent (including your club's), text size, corners, spacing, badges, lettering and movement. Save the ones you like.
+- Any page can have a theme of its own (Game > Theme for This Page). Windows opened from that page match it.
+- New house look, Rink Night: one accent, calm panels and quiet badges on every page. Dynasty Navy brings the old look back.
+- Home: names and headlines are no longer cut off, the leaders list is longer, and it fits a 1280x720 window. Moving, resizing and painting widgets works as before in every theme. Edit Layout now shows the corner you drag to resize, and a wide widget no longer leaves a hole beside it.
+- The news ticker glides instead of jumping a letter at a time. It stops under the mouse.
+- The inbox opens in about a quarter of the time and other busy pages open faster. A long waiver wire shows its first 40 players with a button for the rest.
+- World Leagues (League > World Leagues): 46 leagues now run in the background, 23 of them new. Each has a table, leaders, results, playoffs and champions.
+- New careers choose the simulation detail of every league, the ECHL and KHL included. The KHL no longer drops from Full to Quick after a load.
+- Roster: defencemen's playing styles are no longer cut off at both ends.
 
 ## [0.26.115] - 2027-01-01
 - Player faces are cropped to the head: the shipped pictures carried NHL, EA Sports and maker's logos. They take 0.8 MB instead of 8.5.

@@ -1139,7 +1139,7 @@ class ManagerScreen(BaseScreen):
         t.setRowCount(len(self._rels_rows))
         apply_table_spice(t)
         from .spice import team_disc_icon as _team_icon
-        from PySide6.QtGui import QColor as _QColor
+        from native_ui.skin import QColor as _QColor
         _tier_col = {"warm": TOKENS["good"], "cordial": TOKENS["good_light"],
                      "wary": TOKENS["warn2"], "cold": TOKENS["danger"]}
         for r, row in enumerate(self._rels_rows):

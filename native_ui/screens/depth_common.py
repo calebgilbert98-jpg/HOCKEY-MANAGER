@@ -121,7 +121,8 @@ def fill_table(t, rows):
     headers = [(t.horizontalHeaderItem(c).text().upper()
                 if t.horizontalHeaderItem(c) else "")
                for c in range(t.columnCount())]
-    from PySide6.QtGui import QColor, QFont
+    from PySide6.QtGui import QFont
+    from native_ui.skin import QColor
     from .base import team_icon
     for r in range(t.rowCount()):
         for c, h in enumerate(headers):

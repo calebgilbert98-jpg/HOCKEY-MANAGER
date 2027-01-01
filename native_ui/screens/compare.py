@@ -18,7 +18,7 @@ from PySide6.QtCore import Qt, QTimer
 from .base import (BaseScreen, clear_layout, avatar_icon, pos_pill,
                    pill_label, ovr_pill, player_pos, last_season_line,
                    distribute_column_widths)
-from PySide6.QtGui import QColor
+from native_ui.skin import QColor
 
 from native_ui.safe import safe_call
 from ..widgets.attribute_bar import AttributeBar
@@ -177,7 +177,8 @@ class _DiffBars(QWidget):
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
     def paintEvent(self, _e):
-        from PySide6.QtGui import QColor, QFont, QPainter
+        from PySide6.QtGui import QFont, QPainter
+        from native_ui.skin import QColor
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         w = self.width()

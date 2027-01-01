@@ -1588,7 +1588,8 @@ class _VsBar(QWidget):
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
 
     def paintEvent(self, _e):
-        from PySide6.QtGui import QColor, QFont, QPainter
+        from PySide6.QtGui import QFont, QPainter
+        from native_ui.skin import QColor
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         w, h = self.width(), self.height()
@@ -3599,7 +3600,8 @@ class FantasyDraftScreen(BaseScreen):
         table.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         table.setStyleSheet("QTableWidget{background:transparent;border:none;}"
                             "QTableWidget::item{border:none;padding:0;}")
-        from PySide6.QtGui import QColor as _QC, QFont as _QF
+        from PySide6.QtGui import QFont as _QF
+        from native_ui.skin import QColor as _QC
         from PySide6.QtWidgets import QHeaderView as _QHV
         hdr = table.horizontalHeader()
         if two:

@@ -101,7 +101,8 @@ def team_disc_icon(team_name, size=28):
     pick paints a stock portrait face inside the disc."""
     if not team_name:
         return None
-    from PySide6.QtGui import QBrush, QColor, QFont, QIcon, QPainter, QPixmap
+    from PySide6.QtGui import QBrush, QFont, QIcon, QPainter, QPixmap
+    from native_ui.skin import QColor
     from PySide6.QtCore import QRectF
     try:
         from native_ui.team_colors import abbr, colors
@@ -141,7 +142,8 @@ def initials_disc(name, team_name="", size=30):
     """Initials disc in club colour -- NO portrait. Caleb: portraits
     only on hero/main lists/card grids; reports, tables, bars and
     heatmaps get disc/initials/stripe/chips instead."""
-    from PySide6.QtGui import QBrush, QColor, QFont, QIcon, QPainter, QPixmap
+    from PySide6.QtGui import QBrush, QFont, QIcon, QPainter, QPixmap
+    from native_ui.skin import QColor
     from PySide6.QtCore import QRectF
     from .base import initials
     bg, fg = "#263449", "#ffffff"
@@ -394,7 +396,10 @@ def gauge_colour(frac, invert=False):
 
 # --- QLabel rich-text pills (watch side lineups) ---------------------------
 
-def html_pill(text, bg, fg):
+def html_pill(text, bg, fg, neutral=False):
+    from native_ui.skin import badge, plain
+    bg, fg = ("rgb(%d,%d,%d)" % plain(c).getRgb()[:3]
+              for c in badge(bg, fg, neutral))
     return (f"<span style='background:{bg};color:{fg};font-weight:800;'>"
             f"&nbsp;{_html.escape(str(text))}&nbsp;</span>")
 
@@ -402,7 +407,7 @@ def html_pill(text, bg, fg):
 def html_pos_pill(pos):
     pos = str(pos or "?").upper()
     bg, fg = POS_PILL.get(pos, ("#263449", "#c7d0e0"))
-    return html_pill(pos, bg, fg)
+    return html_pill(pos, bg, fg, neutral=True)
 
 
 def html_ovr_pill(ovr):
@@ -518,7 +523,8 @@ class _TimelineTrack(QWidget):
         self.setMinimumHeight(34)
 
     def paintEvent(self, _ev):
-        from PySide6.QtGui import QColor, QPainter, QPen
+        from PySide6.QtGui import QPainter, QPen
+        from native_ui.skin import QColor
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         w, mid = self.width() - 16, 14
@@ -615,7 +621,8 @@ class _Sparkline(QWidget):
         self.setMinimumHeight(44)
 
     def paintEvent(self, _ev):
-        from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
+        from PySide6.QtGui import QPainter, QPen, QPolygonF
+        from native_ui.skin import QColor
         from PySide6.QtCore import QPointF
         vals = self._vals
         if len(vals) < 2:

@@ -398,6 +398,15 @@ QPushButton#primary-btn:focus {
     border: 2px solid #ffffff;
     padding: 4px 14px;
 }
+QTableView::indicator, QListView::indicator, QTreeView::indicator,
+QCheckBox::indicator {
+    width: 13px; height: 13px; border-radius: 3px;
+    border: 1px solid #5b6b8c; background: #0a0e17;
+}
+QTableView::indicator:checked, QListView::indicator:checked,
+QTreeView::indicator:checked, QCheckBox::indicator:checked {
+    border-color: #3B82F6; background: #3B82F6;
+}
 QCheckBox:focus, QRadioButton:focus {
     border: 1px solid #93c5fd;
     border-radius: 4px;
@@ -575,3 +584,9 @@ def theme_qss(scale: float = 1.0) -> str:
 
     return re.sub(r"(font-size|padding)\s*:([^;]+);", _scale_decl,
                   qss)
+
+
+# Every screen imports this module, so from here on whatever a screen
+# writes in the house palette is drawn in the look being used.
+from native_ui.skin import install as _install_look  # noqa: E402
+_install_look()

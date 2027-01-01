@@ -16,8 +16,9 @@ from PySide6.QtWidgets import (
 import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
 from PySide6.QtCore import Qt, QSize, QRectF, QPoint
-from PySide6.QtGui import (QBrush, QColor, QFont, QIcon, QLinearGradient,
-                           QPainter, QPen, QPixmap)
+from PySide6.QtGui import (QBrush, QFont, QIcon, QLinearGradient, QPainter,
+                           QPen, QPixmap)
+from native_ui.skin import QColor, paint_badge
 
 from .base import BaseScreen, FlowLayout, clear_layout, tier_label
 from .fog_display import (archetype_label, morale_tip, morale_word,
@@ -504,14 +505,10 @@ class _PillDelegate(QStyledItemDelegate):
                                 painter, opt.widget)
         rect = QRectF(option.rect).adjusted(3, 3, -3, -3)
         painter.setRenderHint(QPainter.Antialiasing)
-        painter.setBrush(QBrush(QColor(bg)))
-        painter.setPen(Qt.NoPen)
-        painter.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
-        painter.setPen(QColor(index.data(Qt.UserRole + 3) or "#ffffff"))
-        f = QFont(option.font)
-        f.setBold(True)
-        painter.setFont(f)
-        painter.drawText(rect, Qt.AlignCenter, str(index.data() or ""))
+        text = str(index.data() or "")
+        paint_badge(painter, rect, text, bg,
+                    index.data(Qt.UserRole + 3) or "#ffffff", option.font,
+                    neutral=text in _POS_PILL)
         painter.restore()
 
 
@@ -814,7 +811,9 @@ class RosterTable(PlayerTable):
             g_txt, a_txt, pts_txt = str(g), str(a), str(pts)
         vals = {
             "jersey": f"#{safe_call(lambda: getattr(p, 'jersey_number', ''), '', context='roster/get_jersey_number')}",
-            "name": name, "pos": pos, "archetype": archetype_label(p),
+            "name": name, "pos": pos,
+            # "Offensive Defenseman" was cut off; the POS column says D.
+            "archetype": archetype_label(p).replace(" Defenseman", " D"),
             "age": str(safe_call(lambda: getattr(p, "age", "?"), "?",
                                  context="roster/get_age")),
             "ovr": str(ovr), "tier": tier_label(ovr, p), "pot": pot_text,

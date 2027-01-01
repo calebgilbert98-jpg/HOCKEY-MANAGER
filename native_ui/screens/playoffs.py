@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor
+from native_ui.skin import QColor
 
 from .base import (BaseScreen, bar_panel, clear_layout, left_click,
                    people_panel, soul_hero, team_accent, user_team, _ovr)

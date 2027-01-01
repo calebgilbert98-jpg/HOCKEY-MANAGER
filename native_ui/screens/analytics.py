@@ -19,7 +19,8 @@ from PySide6.QtWidgets import (
     QTabWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QPainter, QPen, QBrush
+from PySide6.QtGui import QPainter, QPen, QBrush
+from native_ui.skin import QColor
 
 from .base import BaseScreen, clear_layout, soul_hero, team_accent
 from native_ui.safe import safe_call

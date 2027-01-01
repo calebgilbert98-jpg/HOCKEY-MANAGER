@@ -19,7 +19,8 @@ from PySide6.QtWidgets import (
     QComboBox, QMenu, QSizePolicy, QLayout,
 )
 from PySide6.QtCore import Qt, QRectF, QPointF
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen
+from PySide6.QtGui import QLinearGradient, QPainter, QPen
+from native_ui.skin import QColor
 
 from .base import BaseScreen, clear_layout, left_click
 from .fog_display import (CHEM_BANDS, archetype_label, chemistry,
@@ -1995,8 +1996,9 @@ class LinesScreen(BaseScreen):
                 row = QHBoxLayout()
                 row.setSpacing(4)
                 unit = QFrame()
-                unit.setStyleSheet(
-                    f"QFrame {{ background:{TOKENS['panel_alt']};"
+                unit.setObjectName("line-unit")
+                unit.setStyleSheet(     # by name: a label is a QFrame too
+                    f"QFrame#line-unit {{ background:{TOKENS['panel_alt']};"
                     f" border-left:4px solid {tc['primary']}; "
                     "border-radius:4px; }")
                 unit.setFixedWidth(168)

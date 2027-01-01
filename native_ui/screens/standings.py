@@ -23,7 +23,8 @@ from PySide6.QtWidgets import (
     QTabWidget, QVBoxLayout, QWidget, QHeaderView,
 )
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QFont
+from PySide6.QtGui import QFont
+from native_ui.skin import QColor
 
 from .base import BaseScreen, clear_layout
 from native_ui.dialogs import modal

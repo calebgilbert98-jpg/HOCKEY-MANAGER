@@ -17,7 +17,8 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QFrame, QSizePolicy,
 )
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QFont
+from PySide6.QtGui import QFont
+from native_ui.skin import QColor
 
 from .base import (BaseScreen, dispose_widget, make_tiles,
                    empty_state_panels, designed_empty_state)

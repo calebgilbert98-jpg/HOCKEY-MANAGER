@@ -49,7 +49,8 @@ import trade_engine as _te
 import draft_day_trades as _ddt
 import scouting as _scmod
 from game_classes import DraftPick
-from PySide6.QtGui import QBrush, QColor
+from PySide6.QtGui import QBrush
+from native_ui.skin import QColor
 from native_ui.dialogs import modal
 from native_ui.theme import TOKENS, style_text
 

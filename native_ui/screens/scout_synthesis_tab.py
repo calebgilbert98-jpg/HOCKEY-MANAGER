@@ -12,7 +12,7 @@ from consensus_board(), which consumes filed opinions + public card.
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor
+from native_ui.skin import QColor
 from PySide6.QtWidgets import (
     QComboBox, QGroupBox, QHBoxLayout, QHeaderView, QLabel,
     QPushButton, QTableWidget, QVBoxLayout, QWidget,

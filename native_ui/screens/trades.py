@@ -45,7 +45,8 @@ from PySide6.QtWidgets import (
     QSizePolicy, QTabWidget, QTableWidget, QVBoxLayout, QWidget,
 )
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QColor, QFont
+from PySide6.QtGui import QFont
+from native_ui.skin import QColor
 
 from .base import (BaseScreen, clear_layout, SortItem, FlowLayout,
                    empty_state_panels)
