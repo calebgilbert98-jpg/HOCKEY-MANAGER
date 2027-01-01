@@ -2032,8 +2032,50 @@ def _tick_narrative(n: Narrative) -> bool:
 # Routing: turn events into headlines / news
 # ---------------------------------------------------------------------------
 
+FINE_ANSWER_SENT = ("Your answer went to the league office. The result "
+                    "shows here once the host confirms it.")
+FINE_NOT_YOURS = "This fine was issued to another club."
+
+
+def _route_fine_answer_to_host(app: Any, data: Dict[str, Any],
+                               choice: str) -> bool:
+    """Multiplayer client: send the answer to the host, which owns the
+    fines ledger. Returns True when routed (caller must not touch local
+    state, which the next sync replaces). False on the host and in
+    single-player."""
+    gm = app if hasattr(app, "_mp_client_mode") else getattr(
+        app, "game_manager", None)
+    probe = getattr(gm, "_mp_client_mode", None)
+    if not callable(probe) or not probe():
+        return False
+    msg_id = ""
+    try:
+        msgs = getattr(getattr(getattr(gm, "user_team", None), "inbox",
+                               None), "messages", None) or []
+        key = (str(data.get("fine_name", "")),
+               str(data.get("fine_team", "")),
+               str(data.get("fine_date", ""))[:10])
+        for m in msgs:
+            if getattr(m, "action_type", None) != "media_fine_response":
+                continue
+            md = getattr(m, "action_data", None) or {}
+            if md is data or (
+                    str(md.get("fine_name", "")),
+                    str(md.get("fine_team", "")),
+                    str(md.get("fine_date", ""))[:10]) == key:
+                msg_id = str(getattr(m, "id", "") or "")
+                break
+    except Exception:
+        msg_id = ""
+    from mp_routes import _mp_route
+    return bool(_mp_route(gm, "media_fine_answer", {
+        "message_id": msg_id,
+        "choice": "accept" if choice == "accept" else "appeal"}))
+
+
 def resolve_fine_appeal(app: Any, action_data: Dict[str, Any],
-                        choice: str = "appeal") -> str:
+                        choice: str = "appeal",
+                        acting_team: Any = None) -> str:
     """Resolve a GM's answer to a league fine (Wave C D36).
 
     Performative by design, per Muck's call: no cap teeth, no suspensions
@@ -2041,6 +2083,11 @@ def resolve_fine_appeal(app: Any, action_data: Dict[str, Any],
     it stands and the league office notes the whining. accept: the fine is
     paid, professionalism noted. Updates the media_fines ledger record and
     stamps the action data. Returns the outcome text. Never raises.
+
+    acting_team is the club answering (the multiplayer host passes the
+    remote club; default is the local user's club). Only the fined club
+    may answer: any other club gets FINE_NOT_YOURS and nothing changes.
+    A multiplayer client routes the answer to the host instead.
     """
     import random
     try:
@@ -2049,6 +2096,21 @@ def resolve_fine_appeal(app: Any, action_data: Dict[str, Any],
             return str(data.get("outcome", ""))
         name = str(data.get("fine_name", ""))
         team = str(data.get("fine_team", ""))
+        if acting_team is None:
+            acting_team = getattr(app, "user_team", None)
+            if acting_team is None:
+                acting_team = getattr(getattr(app, "game_manager", None),
+                                      "user_team", None)
+        acting_name = str(getattr(acting_team, "team_name", "") or "")
+        if team and acting_name and acting_name != team:
+            return FINE_NOT_YOURS
+        try:
+            if _route_fine_answer_to_host(app, data, choice):
+                data["responded"] = True
+                data["outcome"] = FINE_ANSWER_SENT
+                return FINE_ANSWER_SENT
+        except Exception:
+            pass
         amount = int(data.get("fine_amount", 0) or 0)
         fdate = str(data.get("fine_date", ""))[:10]
 
