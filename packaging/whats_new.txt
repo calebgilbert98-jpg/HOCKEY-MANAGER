@@ -1,6 +1,7 @@
 What's new in Puck Dynasty 0.26.111
 ==================================
 0.26.111 (2027-01-01)
+- Fixed a crash that could close the game without any message after moving between screens for a while.
 - Players who are bought out now become free agents that other clubs can sign. They used to vanish from the league.
 - Computer clubs can no longer re-sign a player within a year of buying him out.
 - The buyout screen tells you when a player's no-trade or no-movement clause blocks it, and the cap charge starts in the right season.

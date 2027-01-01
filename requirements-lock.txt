@@ -2,7 +2,7 @@
 #
 # Every installable dependency pinned to an EXACT version. CI installs ONLY
 # from this file (never loose specifiers like "Flask>=3.0.0" and never inline
-# pins like `pip install "PySide6==6.12.0"`); a "Verify lockfile is current"
+# pins like `pip install "PySide6==6.12.1"`); a "Verify lockfile is current"
 # step in every workflow plus tests/test_r20_lockfile_current.py enforce it.
 #
 # Build environment: CPython 3.11 (pinned in .github/workflows via
@@ -16,7 +16,8 @@
 #     python tests/test_r20_lockfile_current.py   # same check, stdlib only (CI uses this)
 #
 # Runtime (mirrors requirements.txt)
-PySide6==6.12.0        # native Qt UI launcher; was already inline-pinned in CI
+PySide6==6.12.1        # native Qt UI launcher. Not 6.12.0: on Python 3.11 it
+                       # frees None too often and the game crashes after a while
 Pillow==11.0.0         # icons/graphics; was already inline-pinned in CI
 customtkinter==5.2.2   # legacy Tk windows (calendar_window.py etc.); latest 5.x --
                        # 6.0.0 exists on PyPI but is untested against the legacy

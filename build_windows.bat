@@ -24,7 +24,7 @@ if errorlevel 1 (
     echo   Removing any broken PySide6 install...
     python -m pip uninstall --quiet -y PySide6 PySide6-Addons PySide6-Essentials 2>nul
     echo   Installing pinned versions...
-    python -m pip install --quiet --force-reinstall --no-cache-dir PySide6==6.12.0 pyinstaller==6.22.3 Pillow==11.0.0
+    python -m pip install --quiet --force-reinstall --no-cache-dir PySide6==6.12.1 pyinstaller==6.22.3 Pillow==11.0.0
     if errorlevel 1 (
         echo ERROR: pip install failed
         echo.

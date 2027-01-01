@@ -4,6 +4,7 @@ All notable changes to Puck Dynasty are documented here. Dates are in
 America/Halifax time.
 
 ## [0.26.111] - 2027-01-01
+- Crash: PySide6 6.12.0 released Python's `None` once too often on every Qt call that returns nothing. On Python 3.11 (the version we ship) the game aborted without an error message after roughly ten visits to the hub. Now on PySide6 6.12.1, with a test that guards it.
 - Buyouts: a bought-out player joins free agency with no years left on his deal; he used to belong to no club and be unsignable. AI clubs respect the one-year ban on re-signing a player they bought out.
 - Buyout screen: dead cap starts with the coming season, and a refused buyout (no-trade or no-movement clause) says so instead of reporting success. The host refuses it too.
 - Inbox: the 50-message cap and the age-out never remove a decision that is still waiting. Mail ages by the career's calendar, not the PC clock.

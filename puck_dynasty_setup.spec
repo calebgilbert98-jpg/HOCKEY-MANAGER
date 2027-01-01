@@ -12,7 +12,7 @@
 #
 # Weight diet (Caleb 2026-12-30: "optimize the launcher if
 # possible make it less heavy"). Measured on Linux with the same
-# PySide6 6.12.0 / PyInstaller 6.22.3 pins (Windows DLL sizes
+# PySide6 6.12.1 / PyInstaller 6.22.3 pins (Windows DLL sizes
 # differ; see puck-launcher-optimize-report.md):
 #   baseline onefile            61.2 MB
 #   + this diet                 55.5 MB (measured, Linux;
