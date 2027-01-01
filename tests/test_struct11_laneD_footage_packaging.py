@@ -220,10 +220,8 @@ class TestBeta31PackagingPrep(unittest.TestCase):
         self.assertIn("[0.26.70]", src)
 
     def test_ci_runs_struct11_laneD_suite_once(self):
-        wf = _read(".github/workflows/build-native.yml")
-        self.assertEqual(
-            wf.count("tests/test_struct11_laneD_footage_packaging.py"),
-            1, "CI step missing or duplicated")
+        from tests._ci_runs import ci_runs
+        self.assertTrue(ci_runs(__file__))
 
 
 if __name__ == "__main__":

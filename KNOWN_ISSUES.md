@@ -52,8 +52,9 @@ is still no attribute editing and no category-average header.
 
 - **Scoring environment:** PP% / OT rate / standings spread
   final targets are a Caleb/Chris call (BETA_QUESTIONS.md).
-- **Save-scumming:** no ironman mode; reload rerolls
-  trades/draft/injuries. Design-accepted for now.
+- **Save-scumming:** no ironman mode. The random state is saved, so
+  reloading and doing the same things gives the same results; doing
+  something different first can change them. Accepted for now.
 - **Team preselected** in New Career (first in list) and menu
   density (69 items) -- blind-play friction, IA call pending.
 

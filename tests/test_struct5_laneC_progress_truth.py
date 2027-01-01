@@ -186,8 +186,8 @@ class TestProgressSourceCensus(unittest.TestCase):
         self.assertIn("set_progress(None,", src)
 
     def test_ci_runs_this_suite(self):
-        ci = self._src(".github/workflows/build-native.yml")
-        self.assertIn("test_struct5_laneC_progress_truth", ci)
+        from tests._ci_runs import ci_runs
+        self.assertTrue(ci_runs(__file__))
 
 
 if __name__ == "__main__":

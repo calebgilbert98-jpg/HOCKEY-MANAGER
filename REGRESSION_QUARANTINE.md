@@ -5,8 +5,9 @@ One-command regression: `python run_regression.py --full`
 pytest collection step). Collection must be clean:
 `python -m pytest tests --collect-only -q` → RC 0.
 
-**Status 2026-12-31 (PD-28 restore lane): quarantine is empty.**
-Every harness below was restored from the dev checkout into the
+**Status 2027-01-01: no file is quarantined as a whole, but
+26 single tests are** (section "Quarantined tests" below).
+Every harness in the next table was restored from the dev checkout into the
 tree, audited against current modules, and runs green headless
 (offscreen). The `tests/_harness_guard.require_harness` calls stay
 as a tripwire: if a harness is deleted again, its module skips
@@ -70,3 +71,27 @@ Soaks (`qa_soak_native_longrun.py`) and balance proofs
 (`qa_balance_proof.py`, restored as a test harness above) stay out
 of the battery tiers by design — hours-long / tuning questions,
 run under their own supervision.
+
+## Quarantined tests
+
+`tests/quarantine.py` names 26 tests that cannot pass on any checkout,
+because they read a QA harness, report or film that was never
+committed. Each is reported as skipped with its reason; the file is the
+list that counts. **Owner:** idris · **Review/expiry:** 2027-01-31:
+commit the missing file, or remove the test.
+
+| Test file | Tests |
+|---|---|
+| `test_fresh_fix2_laneD_planner_horizon` | 1 |
+| `test_gate_lane_a_world` | 1 |
+| `test_struct10_laneD_footage_packaging` | 6 |
+| `test_struct11_laneD_footage_packaging` | 6 |
+| `test_struct3_laneA_coarsening_dt` | 1 |
+| `test_struct4_laneA_sub_events` | 1 |
+| `test_struct5_laneA_regroup` | 2 |
+| `test_struct6_laneC_perf_rss` | 1 |
+| `test_struct7_laneC_perf_rss` | 1 |
+| `test_struct8_laneC_perf_rss` | 1 |
+| `test_struct8_laneD_packaging_blind` | 2 |
+| `test_struct9_laneC_perf_rss` | 1 |
+| `test_struct9_laneD_footage_packaging_blind` | 2 |

@@ -153,11 +153,8 @@ class TestPriorUIFixMarkersStillPresent(unittest.TestCase):
         self.assertIn("incl. Watch Live", main)
 
     def test_ci_runs_struct10_laneD_suite(self):
-        wf = _read(".github/workflows/build-native.yml")
-        self.assertIn(
-            "tests/test_struct10_laneD_footage_packaging.py", wf,
-            "CI does not run struct10 lane D guards "
-            "(evidence substitution)")
+        from tests._ci_runs import ci_runs
+        self.assertTrue(ci_runs(__file__))
 
 
 if __name__ == "__main__":

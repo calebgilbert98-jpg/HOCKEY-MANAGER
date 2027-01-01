@@ -80,11 +80,8 @@ class TestHumanBlindPrepPass7(unittest.TestCase):
                           f"TESTER_PACKET.md missing {marker!r}")
 
     def test_ci_runs_struct7_laneD_suite(self):
-        wf = _read(".github/workflows/build-native.yml")
-        self.assertIn(
-            "tests/test_struct7_laneD_packaging_blind.py", wf,
-            "CI does not run struct7 lane D guards "
-            "(evidence substitution)")
+        from tests._ci_runs import ci_runs
+        self.assertTrue(ci_runs(__file__))
 
 
 if __name__ == "__main__":

@@ -1,5 +1,9 @@
 # D41 Phase 2: Real AHL League — Audit, Design & Build
 
+> Historical (October 2026). The league now has 32 AHL clubs, one for each
+> NHL club, and the wiring described in `main.py` lives in
+> `game_manager.py`.
+
 ## 1. Audit: How Built is the AHL Now?
 
 **Current state: stat ledger only, deliberately not a league sim.**

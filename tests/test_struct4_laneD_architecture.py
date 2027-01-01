@@ -327,12 +327,8 @@ class TestHumanBlindPrep(unittest.TestCase):
                           "(human blind prep regressed)")
 
     def test_ci_runs_struct4_suite(self):
-        with open(os.path.join(
-                ROOT, ".github/workflows/build-native.yml")) as fh:
-            wf = fh.read()
-        self.assertIn("tests/test_struct4_laneD_architecture.py", wf,
-                      "CI does not run struct4 lane D guards "
-                      "(evidence substitution)")
+        from tests._ci_runs import ci_runs
+        self.assertTrue(ci_runs(__file__))
 
 
 if __name__ == "__main__":

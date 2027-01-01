@@ -6,9 +6,6 @@ Never add a test here because the game fails it.
 """
 _HARNESS = ("needs a QA harness, report or film that was never committed "
             "({}). Owner: idris; restore it or delete the test by 2027-01-31")
-_CI = ("asserts that CI runs this one suite; CI runs two suites in total. "
-       "The gap itself stays red in test_struct3_laneD_architecture::"
-       "TestCiRunsGuards. Owner: Claude A, by 2027-01-31")
 
 QUARANTINE = {}
 
@@ -62,21 +59,3 @@ _add("test_struct11_laneD_footage_packaging",
      "TestBeta31PackagingPrep::test_closure_equals_allowlist_and_exclusions",
      "TestBeta31PackagingPrep::test_manifest_refuses_zip_and_bump_spec",
      "TestBeta31PackagingPrep::test_versions_agree_pre_bump")
-_add("test_struct4_laneD_architecture", _CI,
-     "TestHumanBlindPrep::test_ci_runs_struct4_suite")
-_add("test_struct5_laneC_progress_truth", _CI,
-     "TestProgressSourceCensus::test_ci_runs_this_suite")
-_add("test_struct5_laneD_architecture", _CI,
-     "TestHumanBlindPrep::test_ci_runs_struct5_suite")
-_add("test_struct6_laneD_architecture", _CI,
-     "TestHumanBlindPrep::test_ci_runs_struct6_suite")
-_add("test_struct7_laneD_packaging_blind", _CI,
-     "TestHumanBlindPrepPass7::test_ci_runs_struct7_laneD_suite")
-_add("test_struct8_laneD_packaging_blind", _CI,
-     "TestHumanBlindPrepPass8::test_ci_runs_struct8_laneD_suite")
-_add("test_struct9_laneD_footage_packaging_blind", _CI,
-     "TestHumanBlindPrepPass9::test_ci_runs_struct9_laneD_suite")
-_add("test_struct10_laneD_footage_packaging", _CI,
-     "TestPriorUIFixMarkersStillPresent::test_ci_runs_struct10_laneD_suite")
-_add("test_struct11_laneD_footage_packaging", _CI,
-     "TestBeta31PackagingPrep::test_ci_runs_struct11_laneD_suite_once")

@@ -59,7 +59,9 @@ send the same fields in a message:
    *before* the bug if you can (do not re-save over it).
 5. **Crash log** if there is one:
    `logs/crash_<timestamp>_<pid>.txt`
-   (version + traceback only, no save data — CRASH_REPORTING.md).
+   (traceback, version, the last screens you visited, career date,
+   your club name and a redacted log tail; never save contents —
+   CRASH_REPORTING.md).
 
 Severity guide: **blocker** = can't continue the career;
 **major** = wrong result / lost progress; **minor** = visual or

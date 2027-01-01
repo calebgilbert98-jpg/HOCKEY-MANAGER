@@ -64,6 +64,11 @@ def run(name, out):
             int(skips[-1]) if skips else 0)
 
 
+def test_files():
+    return sorted(n for n in os.listdir(HERE)
+                  if n.startswith("test_") and n.endswith(".py"))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out")
@@ -71,8 +76,7 @@ def main():
     a = ap.parse_args()
     if a.out:
         os.makedirs(a.out, exist_ok=True)
-    names = sorted(n for n in os.listdir(HERE)
-                   if n.startswith("test_") and n.endswith(".py"))
+    names = test_files()
     failed, passed, skipped, details = set(), 0, 0, []
     with cf.ThreadPoolExecutor(a.jobs) as ex:
         for bad, ok, name, why, skip in ex.map(lambda n: run(n, a.out), names):

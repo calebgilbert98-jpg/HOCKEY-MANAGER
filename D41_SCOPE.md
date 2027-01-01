@@ -1,5 +1,9 @@
 # D41 Scope: Real AHL League
 
+> Historical (October 2026). The league now has 32 AHL clubs, one for each
+> NHL club, and the wiring described in `main.py` lives in
+> `game_manager.py`.
+
 **Investigation date:** 2026-10-02
 **Status:** Scoping only — no code changes
 

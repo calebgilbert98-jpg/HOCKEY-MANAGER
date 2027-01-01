@@ -145,4 +145,5 @@ module level with a `QUARANTINED (lane I)` reason (see
 `tests/_harness_guard.py`) — they are listed by `-rs`, never
 silently dropped, and re-enable when the harness is restored.
 The quarantine list (module, missing harness, owner, review date)
-is `REGRESSION_QUARANTINE.md`.
+is `REGRESSION_QUARANTINE.md`. Single tests that need a file nobody
+committed are named, with the reason, in `tests/quarantine.py`.

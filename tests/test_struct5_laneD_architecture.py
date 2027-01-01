@@ -358,10 +358,8 @@ class TestHumanBlindPrep(unittest.TestCase):
                           f"TESTER_PACKET.md missing {marker!r}")
 
     def test_ci_runs_struct5_suite(self):
-        with open(os.path.join(
-                ROOT, ".github/workflows/build-native.yml")) as fh:
-            wf = fh.read()
-        self.assertIn("tests/test_struct5_laneD_architecture.py", wf)
+        from tests._ci_runs import ci_runs
+        self.assertTrue(ci_runs(__file__))
 
 
 if __name__ == "__main__":

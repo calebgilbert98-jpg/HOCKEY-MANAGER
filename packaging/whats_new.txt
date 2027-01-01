@@ -132,52 +132,54 @@ What's new in Puck Dynasty 0.26.103
 What's new in Puck Dynasty 0.26.102
 ==================================
 0.26.102 (2026-12-31)
-- Composite ratings are now a show/hide setting (Settings > Interface), hidden by default; when shown they are display-only scout-belief values on the player card -- no sim/AI effect, no attribute editing.
-- Prospect world: 23 prospect leagues (CHL/USHL/NCAA/CJHL/NAHL, Euro junior and pro, ECHL) with a living unowned population feeding the draft; per-league EHM-style detail levels (Enhanced / View Only default / Background) in Settings.
-- Fixes: injured players no longer auto-dressed on your club into an unsaveable lineup; HOME button hidden before a career exists; PP/PK units can no longer double-designate the same skater via repair/role requests; multiplayer fog-redact prototype hardened (still off by default, decision pending).
-- Beta gate: ledger v4 records the composites ruling in G22; still HOLD, late-alpha/playtest, not beta. G00 re-verifies on this head (CI + release).
+- Settings > Interface can now show composite ratings on the player card. They are hidden at first, and what you see is your scouts' estimate.
+- 23 prospect leagues now live alongside yours, from junior to European pro leagues, and feed the draft. Settings lets you choose how much detail each one gets.
+- Injured players are no longer put into your lineup, which could make it impossible to save.
+- A player can no longer be on both power-play units, or both penalty-kill units, after an automatic repair.
+- The HOME button waits until you have a career.
+- Still a playtest build, not beta.
 
 What's new in Puck Dynasty 0.26.101
 ==================================
 0.26.101 (2026-12-31)
-- Cleanup tranche 3 / R21: god-method extraction in game_manager (16->9 methods >200 lines) and simulation (9->4), seeded determinism bit-identical; save/load Tk view split out (core Tk-free). No gameplay/balance changes, no composites.
+- Work under the hood only. Nothing changes in how the game plays.
+- Still a playtest build, not beta.
+
+What's new in Puck Dynasty 0.26.100
+==================================
+0.26.100 (2026-12-31)
+- Calder Cup series now list who scored and who was in goal.
+- Replays and box scores work for far more of the schedule.
+- Still a playtest build, not beta.
 
 What's new in Puck Dynasty 0.26.99
-
-0.26.99  (2026-12-31)
-Cleanup release, no gameplay changes: dead duplicate code removed
-(183 lines of shadowed definitions that never ran), the inbox /
-press-conference / team-talk code split out of the main manager
-module, and 75 silent error-swallowing handlers now log at debug
-instead of vanishing. No composites, no flag changes (fog redact
-and coach mode still off by default). Beta gate G00 re-verifies
-on this head (CI + release).
+==================================
+0.26.99 (2026-12-31)
+- A clean-up release. Nothing changes in how the game plays.
+- Still a playtest build, not beta.
 
 What's new in Puck Dynasty 0.26.98
-
-0.26.98  (2026-12-31)
-Multiplayer exploit fixes: owner meetings and team talks can no
-longer be farmed for morale -- same cooldowns, caps and speech
-fatigue as single-player, and they survive a host restart. Coach
-commands are hardened against crafted inputs (coach mode still off
-by default). Fog-redact prep is faster (still off by default,
-decision pending). Under the hood: captaincy code split out of the
-main manager and silent error-swallowing removed on those paths.
-Beta gate G00 passed on the v0.26.97 head (exact head + green CI +
-release); it re-verifies on this build.
+==================================
+0.26.98 (2026-12-31)
+- Multiplayer: owner meetings and team talks can no longer be repeated to push morale up. The same limits as in single-player apply, also after the host restarts.
+- Still a playtest build, not beta.
 
 What's new in Puck Dynasty 0.26.97
-
-0.26.97  (2026-12-31)
-Regression suite restored: every QA harness now ships in the repo and
-the quick/core checks pass on a clean checkout. Fixed a broken CSV
-Roster Import screen, a camp refresh crash on tied averages, and made
-inbox name links keyboard-accessible. Multiplayer fog-redact prep
-extended (still off by default, decision pending): derived containers
-scrubbed, belief-promotion guard, adversarial sealed-field audit clean.
-Beta gate ledger updated to the v0.26.96 release candidate.
+==================================
+0.26.97 (2026-12-31)
+- The CSV Roster Import screen opens again.
+- Training camp no longer crashes when two players are tied.
+- Names in your inbox can be opened with the keyboard.
+- Still a playtest build, not beta.
 
 What's new in Puck Dynasty 0.26.95
-
-0.26.95  (2026-12-31)
-Polish everywhere: camp and text screens get the roster treatment, empty preseason boxes are designed instead of blank, goalies are readable in watch mode with a proper empty-net pill, loading progress is honest, errors explain themselves, AHL farms always have a full lineup, staff fits one screen, day advance is ~46% faster with identical results, and new GMs get a welcome card. Multiplayer now refuses mismatched builds at join. First-run SmartScreen guidance in the launcher (unsigned build, expected warning).
+==================================
+0.26.95 (2026-12-31)
+- Camp and text screens look like the rest of the game, and empty boxes before the season say what will be there.
+- Goalies are easier to see in Watch, and an empty net is marked.
+- Loading bars show real progress, and error messages explain themselves.
+- AHL clubs always have a full lineup, and your staff fits on one screen.
+- A day advances about 46% faster, with the same results.
+- New GMs get a welcome card, and the launcher explains the Windows warning you may see the first time.
+- Multiplayer refuses to connect two different versions of the game.
+- Still a playtest build, not beta.
