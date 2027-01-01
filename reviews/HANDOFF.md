@@ -11,7 +11,7 @@ each one against the repo before you rely on it, because other Claudes keep work
   Caleb or Chris ("Dont delete anything yet").
 - **Not live, in draft PR #81** (`claude/amazing-cannon-mdz1m4`; its CHANGELOG [Unreleased] lists everything):
   the last queue rows plus Claude A's own audit. It changes balance and needs a new OK to publish:
-  scoring constants (`_GAMESIM_OZ_SHOT_GATE` .279 to .309, `GAMESIM_LEVEL_ANCHOR` .93 to 1.04; three careers
+  scoring constants (`_GAMESIM_OZ_SHOT_GATE` .279 to .309, `GAMESIM_LEVEL_ANCHOR` .93 to 1.00; three careers at 1.04
   measured 3.06 to 3.15 goals a club a game), form, morale that settles, clubs keeping their own systems,
   travel and rest working again, answers to a rival's systems counting.
 - **Tools:** `qa_season_soak.py [days] [seed] [club]` plays a career and lists what broke.
