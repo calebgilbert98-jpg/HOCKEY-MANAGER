@@ -127,6 +127,8 @@ def _entry_preseason(entry, game_date=None):
         if isinstance(entry, dict):
             if "preseason" in entry:
                 return bool(entry.get("preseason"))
+            if entry.get("league", "NHL") != "NHL":
+                return False            # those seasons start in September
             game_date = game_date or entry.get("date")
         elif isinstance(entry, tuple):
             for extra in entry[3:]:
@@ -148,6 +150,8 @@ def _schedule_entries(game):
                   context="schedule/schedule_entries")
     sched = safe_call(lambda: list(getattr(league, "schedule", None) or []), [],
                       context="schedule/schedule_entries") or []
+    from managed_leagues import fixture_code
+    code = fixture_code(getattr(gm, "user_team", None))
     for item in sched:
         try:
             if isinstance(item, tuple) and len(item) >= 3:
@@ -159,7 +163,7 @@ def _schedule_entries(game):
             elif isinstance(item, dict):
                 if item.get("event_type") == "NHL_EVENT":
                     continue
-                if item.get("league", "NHL") != "NHL":
+                if item.get("league", "NHL") != code:
                     continue
                 yield item
         except Exception:
@@ -330,7 +334,8 @@ def _enrich_games(game, games, my_name, today_key):
                 otl = int(getattr(t, "ot_losses", 0)
                           or getattr(t, "otl", 0) or 0)
                 info[_team_name(t)] = {
-                    "rec": f"{w}-{l}-{otl}", "pts": 2 * w + otl,
+                    "rec": f"{w}-{l}-{otl}", "pts": 2 * w + otl
+                    + getattr(t, "bonus_points", 0),
                     "gp": w + l + otl,
                     "streak": str(getattr(t, "streak", "") or ""),
                     "division": str(getattr(t, "division", "") or ""),
@@ -863,7 +868,8 @@ class ScheduleScreen(BaseScreen):
         w = sum(1 for g in played if g["result"] == "W")
         l = sum(1 for g in played if g["result"] == "L")
         otl = sum(1 for g in played if g["result"] == "OTL")
-        pts = 2 * w + otl
+        team = getattr(_resolve_gm(self.game), "user_team", None)
+        pts = 2 * w + otl + (getattr(team, "bonus_points", 0) or 0)
         last10 = played[-10:]
         l10 = (f"{sum(1 for g in last10 if g['result'] == 'W')}-"
                f"{sum(1 for g in last10 if g['result'] == 'L')}-"

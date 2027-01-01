@@ -82,3 +82,13 @@ def test_players_come_mostly_from_home_and_squads_have_no_cap():
 def test_the_day_loop_plays_their_games_but_not_the_ahls():
     assert ml.is_played_daily("NHL") and ml.is_played_daily("KHL")
     assert not ml.is_played_daily("AHL")
+
+
+def test_a_new_career_does_not_hold_them_to_the_nhls_roster_rules():
+    from league_structure_validator import validate_live_league
+    clubs = _clubs("SHL")
+    for club in clubs:
+        club.roster = [NS(id=f"{club.team_name}{i}") for i in range(25)]
+    report = validate_live_league(NS(teams=clubs, schedule=[],
+                                     season_year=2026))
+    assert not [i for i in report.issues if i.code == "roster_size"]

@@ -3700,7 +3700,7 @@ class HubPage(QWidget):
                     self._game_val(g, "event_type") != 'NHL_EVENT'
                     and not self._game_val(g, "playoff")
                     and (self._game_val(g, "league", default="NHL")
-                         or "NHL") == "NHL")
+                         or "NHL") == self._fixture_code)
             hit = (date, self._team_name_of(home),
                    self._team_name_of(away), is_game)
             cache[id(g)] = hit
@@ -3737,9 +3737,11 @@ class HubPage(QWidget):
             return False
         if self._game_val(g, "playoff"):
             return False
-        if (self._game_val(g, "league", default="NHL") or "NHL") != "NHL":
-            return False
-        return True
+        return ((self._game_val(g, "league", default="NHL") or "NHL")
+                == self._fixture_code)
+
+    #: The code on the games of the user's own league, read each refresh.
+    _fixture_code = "NHL"
 
     @staticmethod
     def _norm_date(d):
@@ -3985,6 +3987,9 @@ class HubPage(QWidget):
         if getattr(self, "_refreshing", False):
             return  # re-entrant call from a stage's processEvents
         resolved = self._refresh_resolve_game(game)
+        if resolved is not None:
+            from managed_leagues import fixture_code
+            self._fixture_code = fixture_code(resolved[2])
         if resolved is None:
             self._hub_painted = False
             self._refresh_precareer()
@@ -4386,6 +4391,7 @@ class HubPage(QWidget):
         div_rows = []
         my_row = None
         try:
+            from managed_leagues import is_managed
             from native_ui.screens.standings import (
                 _apply_standings_sort, _rich_team_rows)
             _all_rows, _ = _rich_team_rows(game)
@@ -4394,7 +4400,8 @@ class HubPage(QWidget):
             _division = getattr(team, "division", "") or ""
             div_rows = _apply_standings_sort(
                 [r for r in _all_rows
-                 if _division and r["division"] == _division],
+                 if (_division and r["division"] == _division)
+                 or is_managed(getattr(team, "league_name", ""))],
                 "Points")
         except Exception:
             div_rows = []
@@ -4507,7 +4514,8 @@ class HubPage(QWidget):
                 # Sep 15-22 gap explained: camp runs Sep 15 until
                 # the preseason opener Sep 22 (engine schedule:
                 # exhibitions Sep 22-Oct 5, opener Oct 8).
-                if wins + losses + otl == 0 and hasattr(date, "month"):
+                if wins + losses + otl == 0 and hasattr(date, "month") \
+                        and self._fixture_code == "NHL":
                     from training_camp import CAMP_END
                     if date.month == 9 and date.day < 22:
                         self.record_label.setText("TRAINING CAMP")
@@ -4546,7 +4554,8 @@ class HubPage(QWidget):
         self._strip["record"]._val.setText("%d-%d-%d" % (wins, losses, otl))
         self._strip["record"]._sub.setText("%d GP" % gp)
 
-        division = getattr(team, "division", "") or ""
+        from managed_leagues import is_managed, table_name
+        division = table_name(team)
         try:
             # Canonical division rank: div_rows are built and sorted by
             # the standings screen's own machinery (points desc, wins
@@ -4565,7 +4574,9 @@ class HubPage(QWidget):
             elif rank:
                 suffix = {1: "st", 2: "nd", 3: "rd"}.get(rank, "th")
                 self._strip["points"]._sub.setText(
-                    "%d%s in division" % (rank, suffix))
+                    "%d%s in %s" % (rank, suffix, "the league"
+                                    if is_managed(team.league_name)
+                                    else "division"))
             else:
                 self._strip["points"]._sub.setText(division or "")
         except Exception:
@@ -4683,11 +4694,11 @@ class HubPage(QWidget):
             _log.debug("suppressed in _refresh_strip_special_teams", exc_info=True)
 
         try:
-            from salary_cap_system import cap_breakdown
-            bd = cap_breakdown(team)
-            space = bd.get("space", 0)
-            self._strip["cap"]._val.setText("$%.2fM" % (space / 1e6))
-            self._strip["cap"]._sub.setText("Salary cap")
+            from managed_leagues import money_tile
+            label, value, note = money_tile(team)
+            self._strip["cap"]._lab.setText(label)
+            self._strip["cap"]._val.setText(value)
+            self._strip["cap"]._sub.setText(note)
         except Exception:
             _log.debug("suppressed in _refresh_strip_special_teams", exc_info=True)
 
@@ -4844,10 +4855,8 @@ class HubPage(QWidget):
         if pending:
             return
         try:
-            from salary_cap_system import cap_breakdown
-            space = cap_breakdown(team).get("space", 0)
-            set_cell("cap", "CAP SPACE", "$%.2fM" % (space / 1e6),
-                     "Salary cap")
+            from managed_leagues import money_tile
+            set_cell("cap", *money_tile(team))
         except Exception:
             set_cell("cap", "CAP SPACE", "\u2014", "Salary cap")
 
@@ -4855,6 +4864,8 @@ class HubPage(QWidget):
     def _entry_is_preseason(g, gd=None):
         if isinstance(g, dict) and "preseason" in g:
             return bool(g.get("preseason"))
+        if isinstance(g, dict) and g.get("league", "NHL") != "NHL":
+            return False                # those seasons start in September
         return bool(gd is not None and getattr(gd, "month", None) == 9)
 
     def _skater_points(self, p):
@@ -4873,7 +4884,8 @@ class HubPage(QWidget):
             for k in ("wins", "losses", "ot_losses"))
         record = "%d-%d-%d" % (wins, losses, otl)
         if wins + losses + otl:
-            record += "  \u00b7  %d pts" % (2 * wins + otl)
+            record += "  \u00b7  %d pts" % (
+                2 * wins + otl + getattr(team, "bonus_points", 0))
         skaters = [p for p in (getattr(team, "roster", None) or [])
                    if not getattr(p, "is_goalie", False)]
         star = None
@@ -5107,10 +5119,11 @@ class HubPage(QWidget):
                     if dressed else
                     "Line combinations — set your lines")
                 self._nav_tiles["lines"].setToolTip("Open Lines")
-            division = getattr(team, "division", "") or ""
+            from managed_leagues import is_managed, table_name
+            division = table_name(team)
             self._nav_tiles["standings"]._sub.setText(
                 "%s Division · league table" % division
-                if division else "League table")
+                if division and not is_managed(division) else "League table")
             injured = sum(1 for p in (getattr(team, "roster", None)
                                       or [])
                           if getattr(p, "injury", None)
@@ -5151,7 +5164,8 @@ class HubPage(QWidget):
                             primary, wash):
         """All hub content panels (standings, leaders, form, schedule,
         injuries, morale, prospects, milestones, iconic, inbox)."""
-        division = getattr(team, "division", "") or ""
+        from managed_leagues import table_name
+        division = table_name(team)
         # ---- panels (2 rows; SCHEDULE merged into Next/Opening,
         # MORALE into Injuries, ICONIC into Milestones) ----
         self._fill_standings(div_rows, team_name, division, primary, wash)
@@ -5310,7 +5324,8 @@ class HubPage(QWidget):
                 _fx.append((_gd, _home, _away,
                             self._entry_is_preseason(_g, _gd)))
             _fx.sort(key=lambda r: r[0])
-            if (_fx and _today and _today.month == 9 and _today.day < 22
+            if (_fx and self._fixture_code == "NHL"
+                    and _today and _today.month == 9 and _today.day < 22
                     and _fx[0][0] > _today):
                 _camp = QLabel("Training camp until %s %d" % (
                     _fx[0][0].strftime("%b"), _fx[0][0].day))
@@ -5338,9 +5353,12 @@ class HubPage(QWidget):
         sorter: points desc, wins desc, name asc. PTS/W/L/OTL come from the
         engine's standings table (Points = 2*W + 1*OTL).
         """
+        from managed_leagues import is_managed
         panel = self.panel_stand
         panel._head.setText(
-            ("%s DIVISION" % division.upper()) if division else "DIVISION STANDINGS")
+            "%s %s" % (division.upper(), "TABLE" if is_managed(division)
+                       else "DIVISION")
+            if division else "DIVISION STANDINGS")
         self._style_panel_head(panel, "stand")
         self._clear_panel(panel)
         if not div_rows:

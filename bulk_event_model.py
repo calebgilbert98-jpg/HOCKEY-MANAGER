@@ -367,6 +367,7 @@ def _chemistry(unit):
 
 class _Side:
     def __init__(self, team, expectation, goalie=None):
+        self._slot_factor = {}   # (player id, slot) -> factor
         self.team = team
         self.name = getattr(team, "team_name", "?")
         self.exp = max(0.4, min(5.5, float(expectation or 2.6)))
@@ -586,11 +587,16 @@ class _Side:
             pos = self.slot_pos.get(player.id)
         if pos is None:
             return 1.0
-        try:
-            from position_training import performance_modifier
-            return performance_modifier(player, pos)
-        except Exception:
-            return 1.0
+        # How well he knows a slot can't change during the game.
+        known = self._slot_factor.get((player.id, pos))
+        if known is None:
+            try:
+                from position_training import performance_modifier
+                known = performance_modifier(player, pos)
+            except Exception:
+                known = 1.0
+            self._slot_factor[(player.id, pos)] = known
+        return known
 
     def unit(self, rng, strength):
         """On-ice unit for an episode at the given strength state.

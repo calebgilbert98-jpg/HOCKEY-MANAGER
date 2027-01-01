@@ -486,14 +486,61 @@ def _personal_feud(player, sim) -> float:
         foes = {str(p.id) for t in (sim.home_team, sim.away_team)
                 for p in t.roster}
         sim._composite_dressed = foes
+    feuds = getattr(sim, "_composite_grudges", None)
+    if feuds is None:
+        # The league keeps hundreds of feuds; sorted out once a game.
+        feuds = sim._composite_grudges = [
+            (tuple(map(str, r["a"])), tuple(map(str, r["b"])),
+             float(r.get("intensity", 0)))
+            for r in rivalries if r.get("kind") == "player_player"]
     worst = 0.0
-    for r in rivalries:
-        if r.get("kind") != "player_player":
-            continue
-        a, b = tuple(map(str, r["a"])), tuple(map(str, r["b"]))
+    for a, b, heat in feuds:
         if mine in (a, b) and (b if mine == a else a)[1] in foes:
-            worst = max(worst, float(r.get("intensity", 0)))
+            worst = max(worst, heat)
     return min(1.0, worst / 100.0)
+
+
+_GOALIE = None
+
+
+def _goalie_position():
+    """PlayerPosition.GOALIE, imported late: game_classes imports us."""
+    global _GOALIE
+    if _GOALIE is None:
+        from game_classes import PlayerPosition
+        _GOALIE = PlayerPosition.GOALIE
+    return _GOALIE
+
+
+def _settled_shift(player, kind, sim, team):
+    """The part of circumstance_shift that one game doesn't move: mood,
+    condition, nerve, feuds and home ice. Worked out once per player,
+    kind and side, and again if his morale changes mid-game."""
+    try:
+        mood = float(getattr(player, "morale", 70.0))
+    except Exception:
+        mood = 70.0
+    memo = who = None
+    if sim is not None:
+        memo = getattr(sim, "_composite_standing", None)
+        if memo is None:
+            memo = sim._composite_standing = {}
+        side = team if team is not None else getattr(player, "team_name", "")
+        if not isinstance(side, str):
+            side = getattr(side, "team_name", "")
+        who = (getattr(player, "id", None), kind, side)
+        known = memo.get(who)
+        if known is not None and known[0] == mood:
+            return known[1]
+    shift = max(-1.0, min(1.0, (max(1.0, min(100.0, mood)) - 70.0) / 30.0))
+    if sim is not None:
+        shift += standing_shift(player, kind, sim)
+        home = getattr(sim, "home_team", None)
+        if home is not None and side \
+                and side == getattr(home, "team_name", home):
+            shift += 0.4
+        memo[who] = (mood, shift)
+    return shift
 
 
 def circumstance_shift(player, key, sim=None, team=None, energy=None):
@@ -519,11 +566,8 @@ def circumstance_shift(player, key, sim=None, team=None, energy=None):
             energy = 100.0
             if sim is not None:
                 pid = getattr(player, "id", None)
-                try:
-                    from game_classes import PlayerPosition as _PP
-                    is_goalie = getattr(player, "primary_position", None) == _PP.GOALIE
-                except Exception:
-                    is_goalie = False
+                is_goalie = (getattr(player, "primary_position", None)
+                             is _goalie_position())
                 _fmap = (getattr(sim, "goaltender_fatigue", None)
                          if is_goalie else getattr(sim, "player_fatigue", None))
                 if isinstance(_fmap, dict) and pid is not None:
@@ -536,51 +580,18 @@ def circumstance_shift(player, key, sim=None, team=None, energy=None):
             e = 100.0
         shift += -2.0 * (1.0 - e / 100.0)
 
-        # --- morale (1-100 season mood) ---
-        try:
-            m = max(1.0, min(100.0, float(getattr(player, "morale", 70.0))))
-        except Exception:
-            m = 70.0
-        shift += max(-1.0, min(1.0, (m - 70.0) / 30.0)) * 1.0
+        # --- morale, condition, nerve, feuds, home ice ---
+        shift += _settled_shift(player, kind, sim, team)
 
         if sim is not None:
-            memo = getattr(sim, "_composite_standing", None)
-            if memo is None:
-                memo = sim._composite_standing = {}
-            who = (getattr(player, "id", None), kind)
-            if who not in memo:
-                memo[who] = standing_shift(player, kind, sim)
-            shift += memo[who]
-            # --- home ice ---
+            # --- score state + clock (attack and defence only) ---
             try:
-                _home = getattr(sim, "home_team", None)
-                _pteam = team if team is not None else getattr(player, "team_name", "")
-                if not isinstance(_pteam, str):
-                    _pteam = getattr(_pteam, "team_name", "")
-                if _home is not None:
-                    _hname = getattr(_home, "team_name", _home)
-                    if _pteam and _pteam == _hname:
-                        shift += 0.4
-            except Exception:
-                pass
-
-            # --- score state + clock ---
-            try:
-                _hs, _as = 0.0, 0.0
-                _score = getattr(sim, "score", None)
-                _home = getattr(sim, "home_team", None)
-                _away = getattr(sim, "away_team", None)
-                if isinstance(_score, dict) and _home is not None and _away is not None:
-                    _hs = float(_score.get(getattr(_home, "team_name", ""), 0) or 0)
-                    _as = float(_score.get(getattr(_away, "team_name", ""), 0) or 0)
-                else:
-                    _hs = float(getattr(sim, "home_score", 0) or 0)
-                    _as = float(getattr(sim, "away_score", 0) or 0)
-                _diff = _hs - _as
                 # late game? GameSim: clock counts down from 1200. QuickSim:
                 # time counts up 0..3600, late = time > 3000.
                 _late = False
-                if hasattr(sim, "clock"):
+                if kind not in ("offense", "defense"):
+                    pass
+                elif hasattr(sim, "clock"):
                     try:
                         _per = int(getattr(sim, "period", 1) or 1)
                         _clk = float(getattr(sim, "clock", 1200) or 1200)
@@ -594,6 +605,20 @@ def circumstance_shift(player, key, sim=None, team=None, energy=None):
                         _late = (_per >= 4) or (_per == 3 and _t > 3000)
                     except Exception:
                         _late = False
+                # The score only matters late: most calls stop here.
+                _diff = 9.0
+                if _late:
+                    _hs, _as = 0.0, 0.0
+                    _score = getattr(sim, "score", None)
+                    _home = getattr(sim, "home_team", None)
+                    _away = getattr(sim, "away_team", None)
+                    if isinstance(_score, dict) and _home is not None and _away is not None:
+                        _hs = float(_score.get(getattr(_home, "team_name", ""), 0) or 0)
+                        _as = float(_score.get(getattr(_away, "team_name", ""), 0) or 0)
+                    else:
+                        _hs = float(getattr(sim, "home_score", 0) or 0)
+                        _as = float(getattr(sim, "away_score", 0) or 0)
+                    _diff = _hs - _as
                 if _late and abs(_diff) <= 1:
                     _home = getattr(sim, "home_team", None)
                     _hname = getattr(_home, "team_name", _home) if _home else None

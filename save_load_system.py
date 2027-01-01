@@ -21,6 +21,7 @@ import logging
 import os
 import sys
 import tempfile
+import league_playoffs
 from datetime import datetime, date, timedelta
 from enum import Enum
 from typing import Dict, Any, Optional, List
@@ -198,12 +199,12 @@ def encode_save_bytes(data) -> bytes:
     """
     from multiplayer import snapshot as _snap
     try:
-        # Local saves compress at level 6 (MP STATE_SYNC keeps the
-        # level-1 speed tradeoff): measured -37% bytes for ~+1.4s on
-        # a season-3 save, paid on the checkpoint/save path only.
+        # Local saves compress at level 4 (MP STATE_SYNC keeps the
+        # level-1 speed tradeoff): -24% bytes for +0.3s on a late-
+        # season save; level 6 cost another 0.8s for 3 MB more.
         # Signing/envelope format unchanged; decoder is level-agnostic.
         blob = _snap.encode_snapshot(_plain_data_graph(data),
-                                     zlib_level=6)
+                                     zlib_level=4)
         size = _snap.unpacked_size(blob)
         if size > 0.8 * _snap.MAX_DECOMPRESSED:
             logger.warning("save is %d MB unpacked; the limit is %d MB",
@@ -2140,16 +2141,15 @@ class GameSaveManager(SaveReferencesMixin):
             'overseas_staff': [self._serialize_staff(s)
                                for s in (getattr(league, 'overseas_staff', None) or [])],
             'event_day_prompted': [list(p) for p in (getattr(league, 'event_day_prompted', []) or [])],
-            # Dynamic salary cap system (growth history + market comps).
-            # Missing key = old save -> defaults to the modern $104M cap.
+            # Salary cap system; missing = old save -> the $104M cap.
             'salary_cap_system': getattr(league, 'salary_cap_system', None).to_dict()
                 if getattr(league, 'salary_cap_system', None) else {},
-            # Live playoff bracket (mid-tournament saves keep every game).
-            # Missing key = old save -> no bracket, projections shown.
+            # Live playoff brackets (mid-tournament saves keep every game);
+            # missing = old save: no bracket, projections shown.
             'playoff_bracket': self._serialize_playoff_bracket(league),
+            'managed_brackets': league_playoffs.dump(self, league),
             # Immortality: retired-player snapshots (HOF ballot arcs live
-            # here). Was never serialized -- every save deleted them from
-            # the universe. Missing key = old save -> empty.
+            # here). Missing key = old save -> empty.
             'retired_players': [dict(r) for r in
                                 (getattr(league, 'retired_players', None) or [])],
             # History engine (records/landmarks/retired numbers/award
@@ -4611,8 +4611,9 @@ class GameSaveManager(SaveReferencesMixin):
             except Exception as _dpe:
                 print(f"draft-pick dedupe skipped: {_dpe}")
 
-            # Restore a live playoff bracket (mid-tournament save). Teams
-            # now exist again, so series can re-point at them by name.
+            # Live playoff brackets: the teams exist again by now.
+            league_playoffs.restore(self, league,
+                                    league_data.get('managed_brackets'))
             try:
                 self._restore_playoff_bracket(
                     league, league_data.get('playoff_bracket'))

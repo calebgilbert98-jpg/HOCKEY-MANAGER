@@ -393,8 +393,9 @@ def scenario_rating(players, weights, sim=None, team=None, energy=None,
     plist = _as_list(players)
     if not plist or _raw is None:
         return _BASELINE
-    goalies = [p for p in plist if _is_goalie(p)]
-    skaters = [p for p in plist if not _is_goalie(p)]
+    goalies, skaters = [], []
+    for p in plist:
+        (goalies if _is_goalie(p) else skaters).append(p)
     total = 0.0
     for key, weight in weights.items():
         men = (roles or {}).get(key) or (
@@ -402,11 +403,12 @@ def scenario_rating(players, weights, sim=None, team=None, energy=None,
         if not men:
             total += weight * _BASELINE
             continue
-        total += weight * sum(
-            game_rating(p, key, sim) - _PAR.get(key, _BASELINE) + _BASELINE
-            + max(-3.0, min(3.0, float(_shift(
-                p, key, sim=sim, team=team, energy=energy) or 0.0)))
-            for p in men) / len(men)
+        par, side = _PAR.get(key, _BASELINE), 0
+        for p in men:
+            # The shift comes back already held to +/-3.
+            side += (game_rating(p, key, sim) - par + _BASELINE
+                     + _shift(p, key, sim=sim, team=team, energy=energy))
+        total += weight * side / len(men)
     return total
 
 
@@ -418,12 +420,13 @@ def game_rating(player, key, sim):
         if sim is not None:
             sim._composite_raw = memo
     who = (player.id, key)
-    if who not in memo:
+    known = memo.get(who)
+    if known is None:
         # A man out of position brings less to every battle.
         familiar = getattr(sim, "composite_familiarity", None)
-        memo[who] = float(_raw(player, key)) * (
+        known = memo[who] = float(_raw(player, key)) * (
             familiar(player) if familiar else 1.0)
-    return memo[who]
+    return known
 
 
 #: What kind of save a scenario asks for (mesh_system weights the goalie's

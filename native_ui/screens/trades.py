@@ -253,7 +253,8 @@ def _team_record(t):
     otl = safe_call(lambda: int(getattr(t, "ot_losses", 0)
                                 or getattr(t, "otl", 0) or 0), 0,
                     context='trades/_team_record') or 0
-    return f"{w}-{l}-{otl}", 2 * w + otl
+    return f"{w}-{l}-{otl}", (
+        2 * w + otl + getattr(t, "bonus_points", 0))
 
 
 def _cap_space(team):

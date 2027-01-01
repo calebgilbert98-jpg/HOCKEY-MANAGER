@@ -19,6 +19,7 @@ from native_ui.skin import QColor
 from .base import (BaseScreen, bar_panel, clear_layout, left_click, team_icon,
                    people_panel, soul_hero, team_accent, user_team, _ovr)
 from native_ui.safe import safe_call
+import league_playoffs
 from native_ui.dialogs import modal
 from native_ui.theme import TOKENS, style_text
 
@@ -89,7 +90,33 @@ def _bracket(game):
     league = safe_call(lambda: getattr(gm, "league", None), context="playoffs/_bracket")
     if league is None:
         league = safe_call(lambda: getattr(game, "league", None), context="playoffs/_bracket")
+    if _own_league(game):
+        return safe_call(lambda: _current(gm, league), context="playoffs/_bracket")
     return safe_call(lambda: getattr(league, "playoff_bracket", None), context="playoffs/_bracket")
+
+
+def _own_league(game):
+    """The code of the user's league when it is not the NHL, else ''."""
+    return safe_call(lambda: league_playoffs.own_code(_resolve_gm(game)), "",
+                     context="playoffs/_own_league")
+
+
+def _current(gm, league):
+    bracket = league_playoffs.own_bracket(gm)
+    return bracket if bracket is not None \
+        and bracket.season_year == league.season_year else None
+
+
+def _label(bracket, key):
+    """What the bracket's own league calls this round."""
+    names = getattr(bracket, "round_labels", ROUND_LABELS)
+    return names.get(key, key.replace("_", " ").title())
+
+
+def _trophy(game):
+    code = _own_league(game)
+    return (league_playoffs.ml.plg.LEAGUES[code]["trophy"] if code
+            else "Stanley Cup")
 
 
 def _bracket_payload(game):
@@ -105,7 +132,7 @@ def _bracket_payload(game):
         series_list = safe_call(lambda: list(series_map.get(key, []) or []), [], context="playoffs/_bracket_payload")
         rounds.append({
             "key": key,
-            "label": ROUND_LABELS.get(key, key.replace("_", " ").title()),
+            "label": _label(bracket, key),
             "series": [_series_to_web(s) for s in series_list],
         })
     started = any(r["series"] for r in rounds)
@@ -116,20 +143,21 @@ def _bracket_payload(game):
         "champion": _abbr(champion) if champion else None,
         "champion_name": safe_call(lambda: getattr(champion, "team_name", ""), "", context="playoffs/_bracket_payload")
         if champion else "",
-        "current_round": ROUND_LABELS.get(current_key, current_key)
+        "current_round": _label(bracket, current_key)
         if current_key else None,
         "rounds": rounds,
         "is_projection": not started,
     }
 
 
-def _projected_bracket(ps, league):
+def _projected_bracket(ps, league, code=""):
     """Round 1 as the standings have it today, or None. The clubs keep
     the seed they had: the builder writes one on each of them."""
     teams = list(getattr(league, "teams", None) or [])
     seeds = [getattr(t, "standings_position", None) for t in teams]
     try:
-        proj = ps.PlayoffBracket(league)
+        proj = (league_playoffs.LeagueBracket(league, code) if code
+                else ps.PlayoffBracket(league))
         proj.build_projection()
         proj.is_projection = True
         proj.seeds = {getattr(t, "team_name", ""):
@@ -157,7 +185,7 @@ def _projection_payload(game):
         league = safe_call(lambda: getattr(game, "league", None), context="playoffs/_projection_payload")
     if league is None:
         return {"available": False, "rounds": []}
-    proj = _projected_bracket(ps, league)
+    proj = _projected_bracket(ps, league, _own_league(game))
     if proj is None:
         return {"available": False, "rounds": []}
     sm = safe_call(lambda: dict(getattr(proj, "playoff_series", None) or {}), {}, context="playoffs/_projection_payload")
@@ -166,7 +194,7 @@ def _projection_payload(game):
         series_list = safe_call(lambda: list(sm.get(key, []) or []), [], context="playoffs/_projection_payload")
         rounds.append({
             "key": key,
-            "label": ROUND_LABELS.get(key, key.replace("_", " ").title()),
+            "label": _label(proj, key),
             "series": [_series_to_web(s) for s in series_list],
         })
     return {"available": any(r["series"] for r in rounds), "rounds": rounds}
@@ -203,7 +231,7 @@ def _series_detail(game, series_id):
             _league = safe_call(lambda: getattr(_gm, "league", None), context="playoffs/_series_detail") or safe_call(lambda: getattr(game, "league", None), context="playoffs/_series_detail")
             if _league is None:
                 raise ValueError("no league")
-            pbr = _projected_bracket(ps, _league)
+            pbr = _projected_bracket(ps, _league, _own_league(game))
             sm = safe_call(lambda: dict(getattr(pbr, "playoff_series", None)
                                     or {}), {}, context="playoffs/_series_detail") or {}
             for series_list in sm.values():
@@ -642,7 +670,7 @@ class PlayoffsScreen(BaseScreen):
         self._hero_lay = QVBoxLayout(self._hero_host)
         self._hero_lay.setContentsMargins(0, 0, 0, 0)
         self._layout.addWidget(self._hero_host)
-        self._status = QLabel("Stanley Cup Playoffs")
+        self._status = QLabel("Playoffs")
         style_text(self._status, "muted2", 14, 600)
         self._layout.addWidget(self._status)
 
@@ -707,26 +735,29 @@ class PlayoffsScreen(BaseScreen):
         w = getattr(team, "wins", 0) or 0
         l = getattr(team, "losses", 0) or 0
         otl = getattr(team, "ot_losses", 0) or 0
+        road = ("The road to the "
+                + ("title" if _own_league(self.game) else "Cup"))
         if data.get("champion"):
-            title = f"🏆 {data.get('champion_name') or data['champion']}"
-            story = "Stanley Cup champions. The bracket below is final."
+            title = f"{data.get('champion_name') or data['champion']}"
+            story = (f"{_trophy(self.game)} champions. "
+                     "The bracket below is final.")
         elif mine:
-            s = mine[0]
+            s = mine[-1]
             opp = (s["team2_name"] if s["team1_name"] == tname
                    else s["team1_name"])
-            title = "The road to the Cup"
+            title = road
             story = (f"{tname} vs {opp} — series at "
                      f"{s['team1_wins']}–{s['team2_wins']}"
                      + (" (projected pairing)." if data.get(
                          "is_projection") else "."))
         elif data.get("is_projection"):
-            title = "The road to the Cup"
+            title = road
             story = ("Projected from current standings — the real "
                      "bracket locks in when the regular season ends.")
         else:
-            title = "The road to the Cup"
-            story = ("Playoffs begin in April. Until the field is "
-                     "set, this is who would have to carry you there.")
+            title = road
+            story = f"{tname} are not in the playoffs this year." if tname \
+                else "Every series in the playoffs."
         clear_layout(self._hero_lay)
         self._hero_lay.addWidget(soul_hero(
             title, story,
@@ -757,7 +788,7 @@ class PlayoffsScreen(BaseScreen):
             team_colours=colours, team=team,
             on_click=lambda pl: self.main_window.show_player(pl)
             if getattr(self, "main_window", None) else None,
-            empty="Playoffs begin in April — no roster loaded yet."),
+            empty="No roster loaded yet."),
             1)
         if ranked:
             row.addWidget(bar_panel(
@@ -800,7 +831,7 @@ class PlayoffsScreen(BaseScreen):
         if data["champion"]:
             self._status.setText(
                 f"🏆 {data.get('champion_name') or data['champion']} "
-                f"win the Stanley Cup")
+                f"win the {_trophy(self.game)}")
             if getattr(self, "_cup_sounded", None) != data["champion"]:
                 self._cup_sounded = data["champion"]
                 try:
@@ -813,7 +844,7 @@ class PlayoffsScreen(BaseScreen):
         elif is_projection:
             self._status.setText("Projected bracket")
         else:
-            self._status.setText("Stanley Cup Playoffs")
+            self._status.setText("Playoffs")
 
         if not started and not is_projection:
             self._scroll.hide()
@@ -863,8 +894,11 @@ class PlayoffsScreen(BaseScreen):
         # (+ projected finalists/Cup pick in projection mode) so the
         # bracket reads as a full path, not one column and a void.
         try:
-            placeholders, finalists, cup_pick = projected_path(
-                self.game, rounds, projected=bool(is_projection))
+            # Other leagues pair best against worst each round, so the
+            # later rounds aren't known until they are drawn.
+            placeholders, finalists, cup_pick = (
+                ([], [], None) if _own_league(self.game) else projected_path(
+                    self.game, rounds, projected=bool(is_projection)))
         except Exception as e:
             print(f"[playoffs] projected path failed: {e}")
             placeholders, finalists, cup_pick = [], [], None
@@ -996,7 +1030,8 @@ class PlayoffsScreen(BaseScreen):
             winner=t2w, leads=lead2, dim=s["complete"] and not t2w,
             to_win=s.get("to_win", 4)))
         if s["complete"] and s["winner"]:
-            note = QLabel(f"🏆 {s['winner']} wins {s['score']}")
+            note = QLabel(f"{s['winner']} wins {s['to_win']}-"
+                          f"{min(s['team1_wins'], s['team2_wins'])}")
             style_text(note, "gold", 12, 700)
             note.setWordWrap(True)
             cl.addWidget(note)

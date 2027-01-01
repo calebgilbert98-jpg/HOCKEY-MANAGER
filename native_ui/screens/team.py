@@ -452,7 +452,7 @@ class TeamScreen(BaseScreen):
                                 or getattr(t, "otl", 0)
                                 or getattr(t, "overtime_losses", 0) or 0), 0,
                         context="team/header_otl")
-        pts = w * 2 + otl
+        pts = w * 2 + otl + getattr(t, "bonus_points", 0)
         gp = w + l + otl
 
         # ---- header ----
@@ -469,6 +469,11 @@ class TeamScreen(BaseScreen):
         division = safe_call(lambda: getattr(t, "division", ""), "", context="team/division")
         conference = safe_call(lambda: getattr(t, "conference", ""), "", context="team/conference")
         div_rank = self._division_rank(t, name)
+        from managed_leagues import has_cap, is_managed
+        code = getattr(t, "league_name", "") or ""
+        if is_managed(code):                # one table, no conferences
+            meta.append(code + (f" — #{div_rank}" if div_rank else ""))
+            division = conference = ""
         if division:
             meta.append(f"Division: {division}"
                         + (f" ({div_rank} of {div_rank[1]})"
@@ -480,7 +485,7 @@ class TeamScreen(BaseScreen):
         if streak:
             meta.append(f"Streak: {streak}")
         cap = self._cap_space(t)
-        if cap is not None:
+        if cap is not None and has_cap(t):
             meta.append(f"Cap space: {cap}")
         if meta:
             ml = QLabel("   ·   ".join(meta))

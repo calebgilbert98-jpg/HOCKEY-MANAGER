@@ -377,10 +377,14 @@ def validate_live_league(league: Any, season: Optional[int] = None,
     season = int(season or getattr(league, "season_year", 2026) or 2026)
     teams = []
 
+    from managed_leagues import is_managed
+
     def _farm(club):
-        """The affiliates play their own league."""
-        return league_code == "NHL" and "American" in str(
-            getattr(club, "league_name", "") or "")
+        """The affiliates and the clubs abroad play their own leagues, by
+        their own rules."""
+        name = str(getattr(club, "league_name", "") or "")
+        return league_code == "NHL" and ("American" in name
+                                         or is_managed(name))
 
     for t in getattr(league, "teams", None) or []:
         if _farm(t):

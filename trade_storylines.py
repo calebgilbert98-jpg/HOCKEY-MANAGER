@@ -117,9 +117,31 @@ def _all_stances(app):
     return out
 
 
+_STANCE_TODAY = [None, {}]
+
+
+def _table_token(app):
+    """Changes whenever the table can have: a new day, a game played, or
+    any club's record. None when it can't be read."""
+    league = _league(app)
+    try:
+        st = league.standings
+        res = game_results(app)
+        return (id(league), id(st), len(st), len(league.teams), len(res),
+                id(res[-1]) if res else 0,
+                str(getattr(app, 'current_date', '')),
+                hash(tuple([r.get('Points', r.get('points', 0))
+                            for r in st.values()])))
+    except Exception:
+        return None
+
+
 def stance(app, team_name):
     """'buyer' | 'seller' | 'bubble' | 'neutral' from conference rank."""
-    return _all_stances(app).get(team_name, 'neutral')
+    token = _table_token(app)
+    if token is None or token != _STANCE_TODAY[0]:
+        _STANCE_TODAY[:] = [token, _all_stances(app)]
+    return _STANCE_TODAY[1].get(team_name, 'neutral')
 
 
 _STREAK_CACHE = {}

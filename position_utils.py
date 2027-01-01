@@ -7,6 +7,10 @@ attribute fallback. Every _is_goalie copy in the codebase delegates
 here so the shapes can never drift apart again.
 """
 
+from enum import Enum
+
+_KNOWN = {}
+
 
 def is_goalie(player) -> bool:
     """True if player (or a bare position value) is a goalie.
@@ -21,6 +25,19 @@ def is_goalie(player) -> bool:
             pos = getattr(player, "position", None)
         if pos is None:
             pos = player
+        elif type(pos) is str or isinstance(pos, Enum):
+            # A position never changes what it is: looked up once.
+            known = _KNOWN.get(pos)
+            if known is None:
+                known = _KNOWN[pos] = _reads_as_goalie(pos)
+            return known
+        return _reads_as_goalie(pos)
+    except Exception:
+        return False
+
+
+def _reads_as_goalie(pos) -> bool:
+    try:
         for candidate in (getattr(pos, "value", None),
                           getattr(pos, "name", None), pos):
             if candidate is None:

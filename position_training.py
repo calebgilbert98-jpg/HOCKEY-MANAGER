@@ -29,6 +29,7 @@ The modifier curve: performance_mult = 0.70 + 0.30 * (fam/100)^0.7
 
 import math
 import re
+from enum import Enum
 
 
 # Base familiarity for each (from_pos, to_pos) pair.
@@ -65,6 +66,9 @@ _POS_ALIASES = {
 }
 
 
+_POS_KEYS = {}
+
+
 def _pos_key(pos):
     """Normalize a position to its string key ('C', 'LW', ..., 'G').
 
@@ -75,13 +79,20 @@ def _pos_key(pos):
     fell through to the unknown-pair default."""
     if pos is None:
         return ""
+    # Strings and enum members always normalize the same way.
+    fixed = type(pos) is str or isinstance(pos, Enum)
+    if fixed and pos in _POS_KEYS:
+        return _POS_KEYS[pos]
     v = getattr(pos, "value", None)
     if v is None:
         v = getattr(pos, "name", None)
     if v is None:
         v = pos
     v = str(v).strip().upper()
-    return _POS_ALIASES.get(v, v)
+    key = _POS_ALIASES.get(v, v)
+    if fixed:
+        _POS_KEYS[pos] = key
+    return key
 
 
 def base_familiarity(from_pos, to_pos):

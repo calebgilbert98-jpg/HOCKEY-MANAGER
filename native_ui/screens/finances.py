@@ -647,6 +647,10 @@ class FinancesScreen(BaseScreen):
             "over": "Over the cap", "summer": "Summer overage (legal to Oct 1)", "under_floor": "Under the cap floor",
             "tight": "Tight against the cap", "comfortable": "Comfortable",
         }.get(status, status.upper())
+        from managed_leagues import has_cap
+        capped = has_cap(team)
+        if not capped:
+            status_txt = "No salary cap in this league"
         self._status_lbl.setText(status_txt)
         style_text(self._status_lbl,
                    {"over": "danger", "under_floor": "danger",
@@ -660,10 +664,14 @@ class FinancesScreen(BaseScreen):
         self._hero_vals["payroll"].setText(_fmt_money(total))
         self._hero_vals["space"].setText(_fmt_money(space))
         self._hero_vals["cap"].setText(_fmt_money(cap))
+        if not capped:
+            for key in ("space", "cap"):
+                self._hero_vals[key].setText("None")
         pct = int(100 * total / cap) if cap else 0
         self._gauge.setValue(min(100, max(0, pct)))
         self._gauge_lbl.setText(
-            f"{pct}% of cap used · floor {_fmt_money(floor)}")
+            f"{pct}% of cap used · floor {_fmt_money(floor)}" if capped
+            else "Spend what the board allows")
 
         # cap breakdown
         self._clear_layout(self._breakdown_l)
@@ -676,6 +684,8 @@ class FinancesScreen(BaseScreen):
             ("Total cap charge", bd.get("total")),
             ("Cap space", bd.get("space")),
         ]
+        if not capped:                      # bars against the payroll
+            rows, cap = rows[:-1], max(total, 1)
         _kinds = ["info", "warn", "bad", "violet", "bad", "gold", "good"]
         self._breakdown_l.addWidget(heatmap_panel(
             "Cap charge by line",

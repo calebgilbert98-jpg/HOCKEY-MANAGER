@@ -1344,7 +1344,8 @@ class RosterScreen(BaseScreen):
             w = int(getattr(team, "wins", 0) or 0) if team else 0
             l = int(getattr(team, "losses", 0) or 0) if team else 0
             otl = int(getattr(team, "ot_losses", 0) or 0) if team else 0
-            record = (f"{w}-{l}-{otl} · {2 * w + otl} pts"
+            pts = 2 * w + otl + getattr(team, "bonus_points", 0)
+            record = (f"{w}-{l}-{otl} · {pts} pts"
                       if w + l + otl else "Preseason · 0-0-0")
             place = " · ".join(x for x in (
                 getattr(team, "division", "") if team else "",

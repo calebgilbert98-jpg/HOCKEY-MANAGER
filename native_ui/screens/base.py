@@ -1764,7 +1764,8 @@ def club_snapshot_rows(game):
     w = getattr(team, "wins", 0) or 0
     l = getattr(team, "losses", 0) or 0
     otl = getattr(team, "ot_losses", 0) or getattr(team, "otl", 0) or 0
-    rows = [(name, f"{w}-{l}-{otl} · {2 * w + otl} pts")]
+    pts = 2 * w + otl + getattr(team, "bonus_points", 0)
+    rows = [(name, f"{w}-{l}-{otl} · {pts} pts")]
     div = getattr(team, "division", "") or ""
     conf = getattr(team, "conference", "") or ""
     if div or conf:

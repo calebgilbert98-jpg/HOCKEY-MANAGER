@@ -37,8 +37,10 @@ def _season_label(league):
     return f"{y}-{y + 1}" if y else ""
 
 
-def _season_over(league):
-    """True when the regular season is complete."""
+def _season_over(league, team=None):
+    """True when the regular season is complete in the team's league."""
+    from managed_leagues import fixture_code
+    code = fixture_code(team)
     try:
         sched = safe_call(lambda: list(getattr(league, "schedule", None)
                                    or []), [],
@@ -49,9 +51,10 @@ def _season_over(league):
             pending = [g for g in sched if isinstance(g, dict)
                        and not g.get("preseason")
                        and not g.get("playoff")
-                       and g.get("league", "NHL") == "NHL"
+                       and g.get("league", "NHL") == code
                        and g.get("home_score") is None]
             played = [g for g in sched if isinstance(g, dict)
+                      and g.get("league", "NHL") == code
                       and g.get("home_score") is not None]
             if played or pending:
                 return bool(played) and not pending
@@ -304,7 +307,8 @@ class SeasonSummaryScreen(BaseScreen):
         if league is None:
             return None
         season = _season_label(league)
-        over = _season_over(league)
+        from .base import user_team
+        over = _season_over(league, user_team(self.game))
         awards = {}
         recorded = (getattr(league, "season_awards_history", None) or {}
                     ).get(str(getattr(league, "season_year", 0)))
@@ -612,7 +616,8 @@ class SeasonSummaryScreen(BaseScreen):
             self._cer_render_empty("No league data.")
             return
         self._cer_season = _season_label(league)
-        if not _season_over(league):
+        from .base import user_team
+        if not _season_over(league, user_team(self.game)):
             self._cer_script = []
             self._cer_render_empty(
                 "The ceremony follows the season — no finalists are "

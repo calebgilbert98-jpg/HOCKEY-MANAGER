@@ -262,8 +262,8 @@ def _played_games_for(game, team_name, limit=10):
         try:
             if not isinstance(item, dict):
                 continue
-            if (item.get("league", "NHL") != "NHL" or item.get("playoff")
-                    or item.get("preseason")):
+            # Filtered by club below, so any league's own games count.
+            if item.get("playoff") or item.get("preseason"):
                 continue
             hs = item.get("home_score")
             aws = item.get("away_score")
@@ -797,7 +797,7 @@ class TeamAnalyticsScreen(BaseScreen):
         def points(t):
             w = safe_call(lambda: int(getattr(t, "wins", 0) or 0), 0, context="team_analytics/get_wins")
             otl = safe_call(lambda: int(getattr(t, "ot_losses", 0) or 0), 0, context="team_analytics/get_ot_losses")
-            return 2 * w + otl
+            return 2 * w + otl + getattr(t, "bonus_points", 0)
 
         rivals.sort(key=points, reverse=True)
         table = _make_table(8, ["Team", "GP", "W", "L", "OTL",

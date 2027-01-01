@@ -4,6 +4,13 @@ All notable changes to Puck Dynasty are documented here. Dates are in
 America/Halifax time.
 
 ## [Unreleased]
+- Days go by faster. A quickly simulated game takes about a quarter less time, with the same results, and the weekly autosave is quicker. Save files are about a fifth larger.
+- KHL and ECHL careers now end in their own playoffs: the real field, byes and series lengths, played day by day, with a champion and a trophy. The Playoffs page shows your league's bracket and your season no longer ends before it is over.
+- KHL and ECHL careers: Home, Schedule and Calendar list your own club's games; they only ever looked for NHL ones. September games there count and are no longer called preseason.
+- KHL and ECHL careers: one league table with the playoff line in place of "Unknown" conferences and divisions, and payroll in place of a $1,000M salary cap.
+- Leagues that give three points for a win in regulation show them on every page.
+- Quick games outside the NHL have a normal number of goals; they had too few.
+- Playoffs: a series won by the lower seed reads "wins 4-2", not "wins 2-4".
 
 ## [0.26.117] - 2027-01-01
 - Fantasy draft: a computer-run club could now and then finish under the salary floor when nobody well paid was left to sign. It now makes an even swap with a club that can spare the payroll.

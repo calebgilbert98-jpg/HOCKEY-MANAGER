@@ -9,7 +9,7 @@ import re
 _KEEP = {w.lower(): w for w in (
     "NHL AHL ECHL KHL OVR POT GM AGM PP PK IR LTIR UFA RFA ELC NMC NTC GP TOI "
     "AI CSV LW RW LD RD OT PIM SV GAA CF FF xG PDO CBA QO MP TBD C G D A W L "
-    "PTS U20 U23 II III IV AAV VS").split()}
+    "SHL NL DEL CZE PTS U20 U23 II III IV AAV VS").split()}
 _KEEP.update({"vs": "vs", "a": "a", "stanley": "Stanley", "cup": "Cup",
               "vezina": "Vezina", "hart": "Hart", "norris": "Norris",
               "calder": "Calder", "european": "European"})

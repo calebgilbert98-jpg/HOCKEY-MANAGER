@@ -29,6 +29,7 @@ from native_ui.skin import QColor
 from .base import BaseScreen, clear_layout, team_icon
 from native_ui.dialogs import modal
 from native_ui.theme import TOKENS
+from managed_leagues import is_managed, playoff_places, regulation_bonus
 
 
 # ---------------------------------------------------------------------------
@@ -201,13 +202,16 @@ def _rich_team_rows(game):
                 "gp": gp, "w": w, "l": l, "otl": otl, "pts": pts,
                 "rw": rw, "row": row_,
                 "gf": gf, "ga": ga, "diff": gf - ga,
-                "pt_pct": round(pts / (2 * gp), 3) if gp else 0.0,
+                "pt_pct": round(pts / (gp * (2 + regulation_bonus(
+                    getattr(t, "league_name", "")))), 3) if gp else 0.0,
                 "streak": streaks.get(name) or safe_call(
                     lambda: getattr(t, "streak", "") or "", "",
                     context="standings/get_streak"),
                 "is_user": (safe_call(lambda: bool(t.is_user_team), False, context="standings/load_is_user_team")
                             or name == user_team_name),
             })
+            if is_managed(getattr(t, "league_name", "")):
+                rows[-1]["division"] = rows[-1]["conf"] = ""   # one table
         except Exception:
             continue
     return rows, user_team_name
@@ -242,7 +246,14 @@ def _conferences(rows):
     return seen
 
 
+def _one_table(rows):
+    """A league without conferences or divisions."""
+    return bool(rows) and not any(r["conf"] or r["division"] for r in rows)
+
+
 def _standings_views(rows):
+    if _one_table(rows):
+        return ["League Overview"]
     return (["League Overview"]
             + [f"{c} Conference" for c in _conferences(rows)]
             + ["Wild Card Race", "Division Leaders", "Playoff Picture"])
@@ -698,6 +709,8 @@ class StandingsScreen(BaseScreen):
         except Exception:
             all_rows = []
         self._rebuild_view_pills(all_rows)
+        for tab in (2, 3):                  # the division pages
+            self.tabs.setTabVisible(tab, not _one_table(all_rows))
         playoff_total = _playoff_total(self.game)
         try:
             rows = _standings_view_teams(all_rows, self.view, playoff_total,
@@ -716,6 +729,9 @@ class StandingsScreen(BaseScreen):
         # be right; the # column shows each team's berth instead
         # (ATLA1, WC2, ...) in the playoff views.
         cutoff = None
+        if _one_table(all_rows) and self.sort == "Points":
+            cutoff = playoff_places(getattr(_resolve_gm(self.game),
+                                            "user_team", None)) or None
 
         # Preseason truth: exhibitions never book standings, so an
         # all-zero table in September is correct -- say so instead of
@@ -735,8 +751,9 @@ class StandingsScreen(BaseScreen):
         else:
             headers = ["#", "Team", "GP", "W", "L", "OTL"]
             if self.advanced:
-                headers += ["RW", "ROW", "GF", "GA", "DIFF", "PT%",
-                            "DIV", "STREAK"]
+                headers += ["RW", "ROW", "GF", "GA", "DIFF", "PT%"]
+                headers += ["STREAK"] if _one_table(rows) \
+                    else ["DIV", "STREAK"]
             headers += ["PTS"]
         t = self._overview_table
         t.clear()
@@ -767,9 +784,10 @@ class StandingsScreen(BaseScreen):
                 cells += [str(r.get("rw", 0)), str(r.get("row", 0)),
                           str(r["gf"]), str(r["ga"]),
                           ("+" if diff >= 0 else "") + str(diff),
-                          f"{r['pt_pct'] * 100:.1f}",
-                          _division_code(r.get("division") or ""),
-                          str(r.get("streak") or "—")]
+                          f"{r['pt_pct'] * 100:.1f}"]
+                if "DIV" in headers:
+                    cells.append(_division_code(r.get("division") or ""))
+                cells.append(str(r.get("streak") or "—"))
             if not preseason:
                 cells.append(str(r["pts"]))
             for c, val in enumerate(cells):
@@ -844,7 +862,8 @@ class StandingsScreen(BaseScreen):
     def _rebuild_ta_filter_pills(self, rows):
         filters = (["All Teams"]
                    + [f"{c} Conference" for c in _conferences(rows)]
-                   + ["Division Rivals", "Playoff Teams"])
+                   + ([] if _one_table(rows) else ["Division Rivals"])
+                   + ["Playoff Teams"])
         if self.ta_filter not in filters:
             self.ta_filter = "All Teams"
         lay = self._ta_filter_pills.layout()
@@ -874,6 +893,9 @@ class StandingsScreen(BaseScreen):
             udiv = next((r["division"] for r in rows
                          if r["name"] == user_team), "")
             rows = [r for r in rows if r["division"] == udiv]
+        elif self.ta_filter == "Playoff Teams" and _one_table(rows):
+            rows = sorted(rows, key=_nhl_key)[:playoff_places(getattr(
+                _resolve_gm(self.game), "user_team", None)) or None]
         elif self.ta_filter == "Playoff Teams":
             keep = set()
             for _conf, (berths, _pool) in _playoff_berths(

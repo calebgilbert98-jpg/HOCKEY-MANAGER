@@ -843,12 +843,16 @@ class CalendarScreen(BaseScreen):
                         "xmas", "Christmas Day")
 
     def _regular_season_span(self, season_year):
-        """First and last regular-season NHL dates on the real schedule."""
+        """First and last regular-season dates of the user's league."""
+        from managed_leagues import fixture_code
+        code = fixture_code(getattr(
+            getattr(self.game, "game_manager", None) or self.game,
+            "user_team", None))
         days = []
         for e in (getattr(_league(self.game), "schedule", None) or []):
             if not isinstance(e, dict) or e.get("preseason") \
                     or e.get("playoff") or not e.get("home_team") \
-                    or e.get("league", "NHL") != "NHL":
+                    or e.get("league", "NHL") != code:
                 continue
             d = e.get("date")
             d = d.date() if hasattr(d, "hour") else d

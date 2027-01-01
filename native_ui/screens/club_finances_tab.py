@@ -199,6 +199,7 @@ class ClubFinancesTab(QWidget):
             return
         try:
             import club_finances as cf
+            from managed_leagues import has_cap
         except Exception:
             return
         gm = self._gm()
@@ -206,7 +207,8 @@ class ClubFinancesTab(QWidget):
                            context="club_finances/league")
         fin = cf.ensure_finances(team, league)
         if fin is None:
-            self._tiles["cash"][0].setText("Farm club")
+            self._tiles["cash"][0].setText(
+                "Farm club" if has_cap(team) else "Not kept")
             return
         self._fin = fin
         s = cf.season_summary(team, fin)

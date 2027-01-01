@@ -243,7 +243,8 @@ def _standings(game, year, record):
         w, l = _int(getattr(t, "wins", 0)), _int(getattr(t, "losses", 0))
         otl = _int(getattr(t, "ot_losses", 0))
         rows.append({"team": _team_name(t), "w": w, "l": l, "otl": otl,
-                     "pts": 2 * w + otl})
+                     "pts": 2 * w + otl
+                     + getattr(t, "bonus_points", 0)})
     rows.sort(key=lambda r: -r["pts"])
     for i, r in enumerate(rows, 1):
         r["rank"] = i
@@ -1589,7 +1590,8 @@ class SeasonWrappedScreen(BaseScreen):
             ("Club", getattr(team, "team_name", "—") or "—"),
             ("Record", f"{w}-{l}-{otl}" if gp else "no games yet"),
             ("Games played", str(gp)),
-            ("Points", str(2 * w + otl) if gp else "—"),
+            ("Points", str(2 * w + otl + getattr(team, "bonus_points", 0))
+             if gp else "—"),
             ("Letters", ", ".join(
                 f"{getattr(p, 'full_name', '?')} ({p.captaincy})"
                 for p in letters) or "none named yet"),

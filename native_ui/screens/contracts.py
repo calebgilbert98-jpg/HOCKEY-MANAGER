@@ -2198,7 +2198,10 @@ class ContractsScreen(BaseScreen):
         if farm:
             extra_txt += (f" AHL deals ({_fmt_money(farm)}) are listed but "
                           "don't count.")
+        from managed_leagues import has_cap
         self._cap_line.setText(
+            f"Payroll: {_fmt_money(used)} · no salary cap — sorted by pay."
+            if not has_cap(team) else
             f"Cap charge: {_fmt_money(used)} / {_fmt_money(cap)} "
             f"({pct}% used) · space {_fmt_money(cap - used)} — "
             f"sorted by cap hit.{extra_txt}")

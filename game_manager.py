@@ -4683,9 +4683,13 @@ NHL League Office""",
             # Check for season end by games completed (primary trigger).
             # The date cutoff is only a safety net set AFTER the last scheduled
             # game, since the generated schedule can run past April 15.
-            season_complete = self._check_season_complete()
+            import league_playoffs
+            own_playoffs = league_playoffs.holds_season(self)
+            season_complete = (self._check_season_complete()
+                               and not own_playoffs)
 
             if season_complete:
+                league_playoffs.finish(self)
                 self.end_of_season()
                 self._set_continue_feedback(False)
                 self._sim_early_return("season-complete: end_of_season ran")
@@ -4701,7 +4705,9 @@ NHL League Office""",
                 except Exception:
                     last_game_date = None
                 self._season_last_game_date = last_game_date
-            if last_game_date and self.current_date > last_game_date + timedelta(days=7):
+            if (last_game_date and not own_playoffs and
+                    self.current_date > last_game_date + timedelta(days=7)):
+                league_playoffs.finish(self)
                 self.end_of_season()
                 self._set_continue_feedback(False)
                 self._sim_early_return("past-last-game-plus-7: end_of_season ran")
@@ -4711,6 +4717,7 @@ NHL League Office""",
             if not _resuming_after_bundle:
                 self._set_continue_feedback(True, "Processing daily tasks...")
                 self._process_daily_maintenance()
+                league_playoffs.play_day(self)
             
             # Get today's games - OPTIMIZED with early break and caching
             todays_games = []
@@ -7443,7 +7450,10 @@ NHL League Office""",
         # Check if playoffs should start
         # Headless detection: if running without UI, auto quick-sim
         # (prevents soft-lock when dialog can't be answered)
-        _is_headless = getattr(self, '_headless_sim', False)
+        # A GM outside the NHL isn't asked about the NHL's playoffs.
+        _is_headless = (getattr(self, '_headless_sim', False)
+                        or importlib.import_module("league_playoffs")
+                        .own_code(self))
         if getattr(self, '_bulk_simming', False):
             result = True  # bulk sims auto-start playoffs, matching test behavior
         elif _is_headless:
@@ -15138,8 +15148,35 @@ NHL League Office""",
         value = self._strength_cache.get(id(player))
         if value is None:
             from attribute_composites import game_value
-            value = self._strength_cache[id(player)] = game_value(player)
+            value = self._strength_cache[id(player)] = (
+                game_value(player) + self._league_lift(player))
         return value
+
+    def _league_lift(self, player):
+        """Points that bring another league's players to the NHL's level.
+
+        The quick sim is set up for NHL clubs: at SHL level every club sat
+        at the bottom of its scale, equally bad. Clubs are measured within
+        their own league, so the gaps between them still count."""
+        lifts = self._strength_cache.get("league_lifts")
+        if lifts is None:
+            from attribute_composites import game_value
+            from managed_leagues import is_managed
+            by_league = {}
+            for team in self.league.teams:
+                by_league.setdefault(team.league_name, []).append(team)
+
+            def level(teams):
+                values = [v for t in teams for v in
+                          sorted(map(game_value, t.roster))[-20:]]
+                return sum(values) / max(len(values), 1)
+            lifts = {}
+            for code in filter(is_managed, by_league):
+                lift = (level(by_league.get("National Hockey League", []))
+                        - level(by_league[code]))
+                lifts.update((t.team_name, lift) for t in by_league[code])
+            self._strength_cache["league_lifts"] = lifts
+        return lifts.get(getattr(player, "team_name", None), 0.0)
 
     def _calculate_team_strength(self, team):
         """Quick team strength calculation for lightweight simulation"""

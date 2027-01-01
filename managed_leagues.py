@@ -22,32 +22,38 @@ _NORTH_AMERICA = {"Canada": 6, "USA": 4}
 
 
 def _spec(home: str, share: float, talent: int, imports: Dict[str, float],
-          level: int = 1) -> Dict[str, Any]:
+          level: int = 1, playoffs=(10, 6, 3)) -> Dict[str, Any]:
     return {"home": home, "share": share, "talent": talent,
-            "imports": imports, "level": level}
+            "imports": imports, "level": level, "playoffs": playoffs}
 
 
 # home, share of players from there, average ability of a regular on the
 # game's scale (an NHL regular is about 73, an AHL one about 60), and where
-# the others come from.
+# the others come from. ``playoffs`` is how many clubs get in, how many of
+# them skip the first round, and how long a first-round series is; every
+# later series is best of seven.
 RULES: Dict[str, Dict[str, Any]] = {
     "SHL": _spec("Sweden", .72, 62, {"Finland": 9, "Canada": 7, "USA": 4,
                                      "Czech": 3, "Denmark": 2, "Norway": 2,
                                      "Latvia": 1}),
     "Liiga": _spec("Finland", .76, 60, {"Canada": 6, "USA": 4, "Sweden": 5,
                                         "Czech": 5, "Latvia": 1,
-                                        "Slovakia": 2}),
+                                        "Slovakia": 2},
+                   playoffs=(12, 4, 5)),
     "KHL": _spec("Russia", .80, 65, {"Belarus": 5, "Canada": 5, "USA": 3,
                                      "Kazakhstan": 4, "Finland": 1,
-                                     "Sweden": 1, "Czech": 1}),
+                                     "Sweden": 1, "Czech": 1},
+                 playoffs=(16, 0, 7)),
     "NL": _spec("Switzerland", .70, 62, {"Canada": 7, "USA": 3, "Sweden": 7,
                                          "Finland": 7, "Czech": 3}),
     "DEL": _spec("Germany", .58, 59, {"Canada": 14, "USA": 9, "Sweden": 2,
                                       "Austria": 2, "Finland": 1}),
     "CZE": _spec("Czech", .82, 60, {"Slovakia": 8, "Canada": 3, "USA": 2,
-                                    "Finland": 2, "Latvia": 1}),
+                                    "Finland": 2, "Latvia": 1},
+                 playoffs=(12, 4, 5)),
     "ECHL": _spec("Canada", .48, 52, {"USA": 46, "Sweden": 1, "Finland": 1,
-                                      "Latvia": 1}, level=3),
+                                      "Latvia": 1}, level=3,
+                  playoffs=(16, 0, 7)),
 }
 
 # Players a club may carry. They dress 22 and keep their juniors close.
@@ -59,6 +65,43 @@ NO_CAP = 999_999_999
 
 def is_managed(league_name: str) -> bool:
     return league_name in RULES
+
+
+def fixture_code(team) -> str:
+    """The league code on the team's own games in ``league.schedule``."""
+    code = getattr(team, "league_name", "") or ""
+    return code if is_managed(code) else "NHL"
+
+
+def has_cap(team) -> bool:
+    return not is_managed(getattr(team, "league_name", "") or "")
+
+
+def table_name(team) -> str:
+    """The table the club is in: its division, or its whole league where
+    there are none."""
+    code = getattr(team, "league_name", "") or ""
+    if is_managed(code):
+        return code
+    return getattr(team, "division", "") or ""
+
+
+def playoff_places(team) -> int:
+    """How many clubs of the team's league make its playoffs; 0 for the
+    NHL and AHL, which have their own rules."""
+    spec = RULES.get(getattr(team, "league_name", "") or "")
+    return spec["playoffs"][0] if spec else 0
+
+
+def money_tile(team) -> Tuple[str, str, str]:
+    """(label, value, note) for the Home money tile: room under the cap,
+    or the payroll in a league without one."""
+    from salary_cap_system import cap_breakdown
+    cap = cap_breakdown(team)
+    if not has_cap(team):
+        paid = NO_CAP - (cap.get("space") or 0)
+        return "PAYROLL", f"${paid / 1e6:.1f}M", "No salary cap"
+    return "CAP SPACE", f"${(cap.get('space') or 0) / 1e6:.2f}M", "Salary cap"
 
 
 def is_played_daily(code: str) -> bool:
