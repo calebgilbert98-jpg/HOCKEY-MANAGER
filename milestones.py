@@ -145,16 +145,17 @@ def venue_note(watch: Dict[str, Any], home_team: Any, away_team: Any,
         if team_name and team_name == home_name:
             notes.append("at home")
         # Former club: the player facing the team he used to play for.
-        former = getattr(watch.get("player"), "former_teams", None) or []
+        from league_history import clubs_of
+        former = [c for c in clubs_of(watch.get("player"))
+                  if c != team_name]
         opp_name = getattr(away_team, "team_name", "")
         if team_name == home_name:
             opp_name = getattr(away_team, "team_name", "")
         else:
             opp_name = home_name
         for f in former:
-            fname = f if isinstance(f, str) else getattr(f, "team_name", "")
-            if fname and fname == opp_name:
-                notes.append(f"against his former club ({fname})")
+            if f == opp_name:
+                notes.append(f"against his former club ({f})")
                 break
     except Exception:
         pass

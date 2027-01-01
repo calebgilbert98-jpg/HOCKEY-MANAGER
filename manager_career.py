@@ -233,41 +233,16 @@ class BoardSystem:
         if key in EXPECTATIONS:
             self.expectation = key
 
-    @staticmethod
-    def expectation_for(team_strength: float) -> str:
-        """What an owner would expect of a squad this strong (0-100)."""
-        if team_strength >= 72:
-            return "win_cup"
-        if team_strength >= 62:
-            return "contend"
-        if team_strength >= 52:
-            return "playoffs"
-        return "rebuild"
-
     def auto_expectation(self, team_strength: float):
         """Pick a sensible expectation from team strength (0-100)."""
-        self.set_expectation(self.expectation_for(team_strength))
-
-    def request_expectation(self, key: str,
-                            fair: str) -> Tuple[bool, str]:
-        """The GM asks for a goal; the owner has a say. Aiming higher is
-        always welcome. Aiming lower is a summer talk, and only one step
-        under ``fair``, what this squad should manage in this league."""
-        ladder = ("rebuild", "playoffs", "contend", "win_cup")
-        if key not in ladder:
-            return False, "Unknown expectation."
-        now = self.expectation if self.expectation in ladder else "playoffs"
-        if ladder.index(key) < ladder.index(now):
-            if self.season_wins + self.season_losses + self.season_otl:
-                return False, ("The season has started. The owner will not "
-                               "lower the bar until the summer.")
-            if fair in ladder and ladder.index(key) < ladder.index(fair) - 1:
-                return False, ("The owner looks at this squad and expects "
-                               "more: '%s' is as low as they will go."
-                               % EXPECTATIONS[ladder[ladder.index(fair) - 1]]
-                               ["label"])
-        self.set_expectation(key)
-        return True, ""
+        if team_strength >= 72:
+            self.set_expectation("win_cup")
+        elif team_strength >= 62:
+            self.set_expectation("contend")
+        elif team_strength >= 52:
+            self.set_expectation("playoffs")
+        else:
+            self.set_expectation("rebuild")
 
     # -- patience model ---------------------------------------------------
     def on_hired(self, team_strength: float, roster_avg_age: float,
@@ -666,8 +641,7 @@ class BoardSystem:
             or (exp == "playoffs" and made_playoffs)
             or (exp == "rebuild")
         )
-        # A rebuild cannot be missed, so it earns little.
-        delta = (5 if exp == "rebuild" else 15) if met else -20
+        delta = 15 if met else -20
         if won_cup:
             delta = max(delta, 20)
             self.recent_cups = min(2, self.recent_cups + 1)

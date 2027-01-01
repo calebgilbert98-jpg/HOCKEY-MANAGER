@@ -382,7 +382,7 @@ class InboxMixin:
                         return data["talk_reaction"]
                     return "Not sent: the host could not be reached."
             except Exception as e:
-                _log.warning("team talk not sent", exc_info=True)
+                _log.debug("suppressed exception", exc_info=True)
                 return f"Not sent: {e}"
             # Claim before applying (persisted guard state first).
             data["talk_chosen"] = opt_index

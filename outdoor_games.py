@@ -200,13 +200,17 @@ def _alumni_game(league: Any, home_name: str, away_name: str,
     history has them; otherwise just a scored result."""
     names = {home_name: [], away_name: []}
     try:
-        hist = getattr(league, "league_history", None)
+        hist = (getattr(league, "league_history", None)
+                or getattr(getattr(league, "_game_manager", None),
+                           "league_history", None))
         hof = getattr(hist, "hall_of_fame", None) or []
         for h in hof:
-            team = h.get("team") or h.get("franchise") or ""
+            clubs = list(h.get("teams") or [])
+            clubs += [h.get("team") or h.get("franchise") or ""]
             nm = h.get("name") or ""
-            if team in names and nm and len(names[team]) < 3:
-                names[team].append(nm)
+            for team in names:
+                if nm and team in clubs and len(names[team]) < 3:
+                    names[team].append(nm)
     except Exception:
         pass
     hs = rng.randint(3, 7)

@@ -261,12 +261,14 @@ class MediaSystem:
         score_diff as the user's club sees them."""
         me = getattr(getattr(self.game_manager, "user_team", None),
                      "team_name", None)
-        if "won" in result or me not in (result.get("home_team"),
-                                         result.get("away_team")):
+        home_name, away_name = (
+            getattr(result.get(k), "team_name", result.get(k))
+            for k in ("home_team", "away_team"))
+        if "won" in result or not me or me not in (home_name, away_name):
             return result
         home, away = (int(result.get(k, 0) or 0)
                       for k in ("home_score", "away_score"))
-        gf, ga = (home, away) if me == result["home_team"] else (away, home)
+        gf, ga = (home, away) if me == home_name else (away, home)
         return dict(result, won=gf > ga, goals_for=gf, goals_against=ga,
                     score_diff=gf - ga)
 

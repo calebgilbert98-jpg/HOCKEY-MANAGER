@@ -473,12 +473,13 @@ class ManagerScreen(BaseScreen):
             modal.warning(self, "Board", "Unknown expectation.")
             return
         try:
-            from ai_gm_identity import league_relative_expectation
+            from ai_gm_identity import (ask_owner_for_target,
+                                        league_relative_expectation)
             gm = getattr(self.game, "game_manager", None) or self.game
             clubs = [t for t in gm.league.teams
                      if int(getattr(t, "league_level", 1) or 1) == 1]
-            ok, msg = board.request_expectation(
-                key, league_relative_expectation(self._user_team(), clubs))
+            ok, msg = ask_owner_for_target(
+                board, key, league_relative_expectation(self._user_team(), clubs))
         except Exception as exc:
             modal.warning(self, "Board",
                                 f"Could not save: {exc}")

@@ -1622,7 +1622,7 @@ def _destination_appeal(player, bidder_stance):
 
 def _recent_ppg(league, player, games=PERCEPTION_WINDOW_GAMES):
     """Points/game over the player's last `games` team games, read from
-    league.game_results' per-player game_stats (most recent first).
+    the finished games' per-player game_stats (most recent first).
     Falls back to season pace. Returns (ppg, n) or (None, 0). Never raises."""
     try:
         pid = getattr(player, "id", None)
@@ -1638,13 +1638,14 @@ def _recent_ppg(league, player, games=PERCEPTION_WINDOW_GAMES):
         if pid is None:
             return None, 0
         pts, n, scanned = 0.0, 0, 0
-        results = getattr(league, "game_results", None) or []
+        import trade_storylines as _tsl_gr
+        results = _tsl_gr.game_results(None, league)
         for res in reversed(results):
             if n >= games or scanned >= 400:
                 break
             scanned += 1
             try:
-                if not isinstance(res, dict):
+                if not isinstance(res, dict) or res.get("preseason"):
                     continue
                 if my_team:
                     ht = getattr(res.get("home_team"), "team_name",

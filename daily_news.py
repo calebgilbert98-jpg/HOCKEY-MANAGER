@@ -3684,8 +3684,13 @@ def _hero_results(app, game_date):
     any degenerate state."""
     try:
         league = getattr(app, "league", None)
-        idx = getattr(league, "_results_by_date", None)
-        if not isinstance(idx, dict):
+        # The index lives on the GameManager.
+        idx = next((i for i in (
+            getattr(owner, "_results_by_date", None) for owner in (
+                getattr(app, "game_manager", None),
+                getattr(league, "_game_manager", None), app, league))
+            if isinstance(i, dict) and i), None)
+        if idx is None:
             return []
         day = _safe(lambda: game_date - timedelta(days=1))
         if day is None:

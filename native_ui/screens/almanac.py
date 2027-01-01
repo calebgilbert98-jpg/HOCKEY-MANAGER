@@ -437,7 +437,9 @@ class AlmanacScreen(BaseScreen):
             totals = career_totals(player)
         except Exception:
             totals = {}
-        awards = getattr(player, "awards_won", None) or []
+        from league_history import awards_of
+        awards = safe_call(lambda: awards_of(player), [],
+                           context="almanac/awards") or []
         cups = getattr(player, "stanley_cups", 0) or 0
         self.career_head.setText(
             f"{getattr(player, 'full_name', '?')} ({pos_label(player)}) · "

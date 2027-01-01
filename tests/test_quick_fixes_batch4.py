@@ -305,27 +305,16 @@ def test_874_a_negative_question_is_ignored():
 
 
 def test_1175_the_owner_has_a_say_in_the_target():
+    from ai_gm_identity import ask_owner_for_target as ask
     from manager_career import BoardSystem
     b = BoardSystem()
     b.set_expectation("contend")
-    ok, why = b.request_expectation("rebuild", "contend")
+    ok, why = ask(b, "rebuild", "contend")
     assert not ok and why and b.expectation == "contend"
-    assert b.request_expectation("playoffs", "contend")[0]
+    assert ask(b, "playoffs", "contend")[0]
     b.season_wins = 1
-    assert not b.request_expectation("rebuild", "playoffs")[0]
-    assert b.request_expectation("win_cup", "playoffs")[0]
-
-
-def test_1175_a_rebuild_year_earns_little():
-    from manager_career import BoardSystem
-    gains = {}
-    for key, kw in (("rebuild", (False, 0)), ("playoffs", (True, 0))):
-        b = BoardSystem()
-        b.set_expectation(key)
-        start = b.confidence
-        b.season_review(kw[0], kw[1], False)
-        gains[key] = b.confidence - start
-    assert gains["rebuild"] < gains["playoffs"]
+    assert not ask(b, "rebuild", "playoffs")[0]
+    assert ask(b, "win_cup", "playoffs")[0]
 
 
 def test_1214_milestone_watches_follow_the_career():

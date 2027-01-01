@@ -1405,8 +1405,8 @@ class PlayerProfileScreen(BaseScreen):
         gp = safe_call(lambda: int(getattr(p, "games_played", 0) or 0), 0, context='player_profile/_basic_analytics') or 1
         if goalie:
             w = safe_call(lambda: int(getattr(p, "wins", 0) or 0), 0, context='player_profile/_basic_analytics')
-            sv = safe_call(lambda: float(getattr(p, "save_pct", 0) or 0), 0, context='player_profile/_basic_analytics')
-            gaa = safe_call(lambda: float(getattr(p, "gaa", 0) or 0), 0, context='player_profile/_basic_analytics')
+            sv = safe_call(lambda: float(getattr(p, "save_percentage", 0) or 0), 0, context='player_profile/_basic_analytics')
+            gaa = safe_call(lambda: float(getattr(p, "goals_against_avg", 0) or 0), 0, context='player_profile/_basic_analytics')
             return [("Goaltending -- Basic",
                      [("Wins", str(w), ""), ("Save %", f"{sv:.3f}", ""),
                       ("GAA", f"{gaa:.2f}", "")])]

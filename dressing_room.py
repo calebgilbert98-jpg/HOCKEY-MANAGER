@@ -3563,8 +3563,8 @@ def resolve_captaincy_crisis(team: Any, choice: str,
             if getattr(successor, "captaincy", "") == "A":
                 legitimacy += 0.15
             try:
-                if int(getattr(successor, "team_tenure_years",
-                               0) or 0) >= 3:
+                from league_history import years_with_club
+                if years_with_club(successor) >= 3:
                     legitimacy += 0.10
             except Exception:
                 pass

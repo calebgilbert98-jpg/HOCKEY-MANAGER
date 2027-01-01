@@ -348,6 +348,29 @@ def expectation_from_strength(avg_overall_100: float) -> str:
     return "rebuild"
 
 
+def ask_owner_for_target(board, key: str, fair: str):
+    """The GM asks for a season goal; the owner has a say. Aiming higher is
+    always welcome. Aiming lower is a summer talk, and only one step under
+    ``fair``, what this squad should manage in this league.
+    Returns (agreed, why not)."""
+    from manager_career import EXPECTATIONS
+    ladder = ("rebuild", "playoffs", "contend", "win_cup")
+    if key not in ladder:
+        return False, "Unknown expectation."
+    now = board.expectation if board.expectation in ladder else "playoffs"
+    if ladder.index(key) < ladder.index(now):
+        if board.season_wins + board.season_losses + board.season_otl:
+            return False, ("The season has started. The owner will not "
+                           "lower the bar until the summer.")
+        if fair in ladder and ladder.index(key) < ladder.index(fair) - 1:
+            return False, ("The owner looks at this squad and expects more: "
+                           "'%s' is as low as they will go."
+                           % EXPECTATIONS[ladder[ladder.index(fair) - 1]]
+                           ["label"])
+    board.set_expectation(key)
+    return True, ""
+
+
 def league_relative_expectation(team, all_teams) -> str:
     """Dynamic board expectation: league-relative, age-aware, prospect-aware.
 

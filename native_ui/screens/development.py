@@ -1388,7 +1388,7 @@ class DevelopmentScreen(BaseScreen):
                          "reason": "Prevent attribute decline due to age"})
         if DevelopmentScreen._dev_pos_group(p) == "G":
             try:
-                mt = int(getattr(p, "mental_toughness", 50) or 50)
+                mt = int(getattr(p, "composure", 50) or 50)
             except Exception:
                 mt = 50
             if mt < 75:

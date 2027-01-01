@@ -188,9 +188,8 @@ class DressingRoomScreen(BaseScreen):
                 score += float(p.overall_rating()) * 0.30
             except Exception:
                 pass
-            tenure = getattr(p, "seasons_with_team", None)
-            if tenure is None:
-                tenure = getattr(p, "tenure_years", 0) or 0
+            from league_history import years_with_club
+            tenure = years_with_club(p)
             try:
                 score += min(10.0, float(tenure or 0) * 1.5)
             except (TypeError, ValueError):

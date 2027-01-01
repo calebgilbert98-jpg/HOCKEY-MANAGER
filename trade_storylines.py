@@ -25,6 +25,21 @@ def _league(app):
     return getattr(gm, 'league', None) or getattr(app, 'league', None)
 
 
+def game_results(app, league=None):
+    """Finished games, oldest first. The list lives on the GameManager."""
+    league = league if league is not None else _league(app)
+    for owner in (getattr(app, 'game_manager', None),
+                  getattr(league, '_game_manager', None), app, league):
+        res = getattr(owner, 'game_results', None)
+        if isinstance(res, list) and res:
+            return res
+    return []
+
+
+def _club_name(side):
+    return getattr(side, 'team_name', side)
+
+
 def _standings_rows(app):
     league = _league(app)
     try:
@@ -108,7 +123,7 @@ _STREAK_CACHE = {}
 def _streak(app, team_name):
     """Signed streak: +N wins / -N losses, 0 if unknown."""
     league = _league(app)
-    _res = getattr(league, 'game_results', []) or []
+    _res = game_results(app)
     # The list is trimmed, so its length repeats: add the last game.
     _last = _res[-1] if _res else None
     _ck = (id(league), len(_res), id(_last), team_name)
@@ -122,16 +137,13 @@ def _streak(app, team_name):
 
 
 def _streak_uncached(app, team_name):
-    league = _league(app)
-    try:
-        results = getattr(league, 'game_results', []) or []
-    except Exception:
-        return 0
     streak = 0
-    for g in reversed(results):
+    for g in reversed(game_results(app)):
         try:
-            home = g.get('home_team', g.get('home'))
-            away = g.get('away_team', g.get('away'))
+            if g.get('preseason'):
+                continue
+            home = _club_name(g.get('home_team', g.get('home')))
+            away = _club_name(g.get('away_team', g.get('away')))
             if team_name not in (home, away):
                 continue
             hs = g.get('home_score', g.get('home_goals'))

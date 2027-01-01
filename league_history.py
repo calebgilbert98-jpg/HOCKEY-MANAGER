@@ -19,6 +19,51 @@ HOF_GAMES_SKATER = 1200
 HOF_GAMES_GOALIE = 600
 
 
+def awards_of(player) -> List[str]:
+    """Individual awards for display, from his trophy case: "Hart x2"."""
+    from accolades import group_accolades
+    return [f"{label} x{len(years)}" if len(years) > 1 else label
+            for label, years in group_accolades(player)
+            if "stanley cup" not in label.lower()]
+
+
+def clubs_of(player) -> List[str]:
+    """Every NHL club he played for, oldest first, full names."""
+    from playoff_system import TEAM_ABBREVIATIONS
+    full: Dict[str, str] = {}
+    for name, abbr in TEAM_ABBREVIATIONS.items():
+        full.setdefault(abbr, name)  # first listed is the current name
+    clubs: List[str] = []
+    for s in getattr(player, "season_history", None) or []:
+        if isinstance(s, dict) and int(s.get("gp", 0) or 0) > 0:
+            clubs.append(full.get(s.get("team"), s.get("team") or ""))
+    clubs.append(getattr(player, "team_name", "") or "")
+    return [c for c in dict.fromkeys(clubs) if c and c != "Free Agent"]
+
+
+def years_with_club(player) -> int:
+    """Full seasons with his present club. ``team_tenure`` is dealt once at
+    generation and never moves, so the played seasons decide; the dealt
+    years only count while he has never changed clubs since."""
+    from game_classes import _team_abbr_safe
+    club = _team_abbr_safe(getattr(player, "team_name", "") or "")
+    played, seeded = set(), False
+    for s in reversed(getattr(player, "season_history", None) or []):
+        if not isinstance(s, dict) or not int(s.get("gp", 0) or 0):
+            continue
+        if s.get("team") != club:
+            return len(played)
+        if s.get("prior_seeded"):
+            seeded = True
+        else:
+            played.add(s.get("season"))
+    if not seeded:
+        return len(played)
+    import re
+    dealt = re.search(r"(\d+)", str(getattr(player, "team_tenure", "")))
+    return len(played) + (int(dealt.group(1)) if dealt else 0)
+
+
 def career_totals(player: Any) -> Dict[str, float]:
     """Career reg-season totals for leaderboards/HOF (lane F).
 
@@ -218,7 +263,7 @@ class LeagueHistory:
             "name": name,
             "position": getattr(pos, "name", str(pos)),
             "year_inducted": year,
-            "teams": getattr(player, "teams_played_for", [getattr(player, "team_name", "")]),
+            "teams": clubs_of(player),
             "games": career.get("games_played", 0),
             "goals": career.get("goals", 0),
             "assists": career.get("assists", 0),
@@ -226,7 +271,7 @@ class LeagueHistory:
             "wins": career.get("wins", 0),
             "shutouts": career.get("shutouts", 0),
             "cups": getattr(player, "stanley_cups", 0),
-            "awards": getattr(player, "awards_won", []),
+            "awards": awards_of(player),
         }
         self.hall_of_fame.append(record)
         return record

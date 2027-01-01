@@ -106,7 +106,8 @@ class CaptaincyMixin:
 
         def _tenure(p):
             try:
-                return int(getattr(p, "team_tenure_years", 0) or 0)
+                from league_history import years_with_club
+                return years_with_club(p)
             except Exception:
                 return 0
 
