@@ -487,7 +487,14 @@ def effective_ceiling(player: Any) -> Optional[float]:
         return None
     if band is None:
         return None
-    return band["low"] + band["mu"] * (band["high"] - band["low"])
+    eff = band["low"] + band["mu"] * (band["high"] - band["low"])
+    # What he has done with his chances moves it too, past the band's own
+    # edges if he keeps doing it (development_authority.review_player).
+    if getattr(player, "moment", None):
+        from development_authority import ceiling_lift, proven
+        eff = min(STAR_PEAK if eff < STAR_PEAK else eff,
+                  max(eff + ceiling_lift(player), proven(player)))
+    return eff
 
 
 # ---------------------------------------------------------------------------
@@ -969,6 +976,14 @@ def annual_update(player: Any, context: Optional[Dict[str, Any]] = None,
         player.potential_band = band
     except Exception:
         return None
+    # A season on the farm that burst the band carries him past its edges.
+    # NHL seasons do that stretch by stretch as they are played.
+    if str(context.get("source") or "").lower() != "nhl":
+        try:
+            from development_authority import farm_lift
+            farm_lift(player, score, gp, meta["league"])
+        except Exception:
+            pass
     return {"score": round(score, 4), "delta_mu": round(delta, 4),
             "mu": band["mu"], "sigma": band["sigma"],
             "effective_ceiling": round(eff, 2),
