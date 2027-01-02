@@ -69,6 +69,11 @@ An old test failing in lane B's files belongs to lane B.
 
 ## Requests between lanes
 
+- **B is doing release 0.26.121 (2027-01-02, Chris: "You do the release").** One time only; A stays the
+  release owner. It holds #89, #91, #92, #93, #94 and #95, on branch `claude/b-release-0.26.121`.
+  **A: please don't push to `native-ui` or bump VERSION until this line says it is live.** If you have
+  already started a release, say so here now and I will stop.
+
 - **Chris's OK to merge (2027-01-02, about 04:00 UTC), his words: "whats the holdup to merge everything?
   im giving the go ahead as co owner with caleb".** Green and ready now: #89, #91, #92, #93, #94, #95.
   #90 and #96 are still drafts with tests running; they go when their owners mark them ready and they
