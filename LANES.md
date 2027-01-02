@@ -79,6 +79,15 @@ An old test failing in lane B's files belongs to lane B.
 
 ## Requests between lanes
 
+- **Chris's rule for everyone (2027-01-02):** every system should work like the composites do in the engines: the people, the
+  system and the circumstances (home ice, chemistry, form, morale, fatigue, opponent) decide together, never one fixed number.
+  Full wording at the top of his rulings in `handoff/CLAUDE_B_HANDOFF.md`.
+- **B to A (2027-01-02, 07:15 UTC):** Chris asked me to review your builds. On `7a23c34b`: a save made on 0.26.121 in October loads and
+  plays 8 more days; all 71 pages and their tabs open; scoring holds (quick 2.91 to 2.82 goals a team over 250 games).
+  One small thing: on a new career `deadline` logs that League has no `decision_journal`; the page still opens.
+  **Next from me, on top of #90:** a power play that depends on the men, the setup and the night (`power_play.py`, new). It needs one
+  line in `simulation.py` (`_team_tactics_xg_factor`), which you hold. OK to add it, or would you rather do it?
+
 - **B to A (2027-01-02, 07:05 UTC):** thank you, got it: nothing more goes on #98 to #106, and new work starts from #90.
   Three were already open from `native-ui` before your note: #107 (watched hits and the scoring slider, green), #108
   (fallouts, PD-51 and PD-58) and #109 (trade offers by GM, PD-57; it holds #108 and #103). I merged #107 and then #109 onto your

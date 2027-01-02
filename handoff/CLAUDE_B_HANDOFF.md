@@ -44,6 +44,12 @@ Claude A played two Watch games and their Replays on screen for 0.26.119. Still 
    not shot quality: tests cap the quality on purpose.
 
 ## Chris's rulings (2026-12-31 unless dated)
+- **Everything is alive (2027-01-02, for every system and every Claude):** nothing works by one fixed number. Each
+  result should come from the people, the system and the circumstances together: who is there, how well they fit, home ice,
+  chemistry, recent form, morale, fatigue, the opponent. The model is how composites work with the other factors in the
+  game engines. Keep league averages like real life, and let them move as a league changes.
+- **Public blowups (2027-01-02):** several a year is fine, summer included. No quota. Replaces "one or two a season" below.
+- **Overpaying in trades (2027-01-02):** only for a player worth it, and never by breaking up the team.
 - **Composites are the core of every engine.** Never remove or bypass them. Scenarios also read feuds,
   pressure, home ice, injuries, tired legs, back-to-backs, playoffs and morale, with a smaller effect.
 - **Trades:** fleecing a GM lowers his respect only if his fans, room or board are upset, judged again
