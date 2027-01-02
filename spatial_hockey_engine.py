@@ -1795,7 +1795,7 @@ class SpatialHockeySim:
         legacy 9ft timeout radius now instead of t>2.2. Returns
         True if flight resolved (gain/loose/whistle)."""
         if self._seg_dist(recv.x, recv.y, prev_x, prev_y,
-                          self.puck_x, self.puck_y) < self._reach(recv, 4.0):
+                          self.puck_x, self.puck_y) < 4.0:
             self._pf_swept_gain_count = getattr(
                 self, "_pf_swept_gain_count", 0) + 1
             return self._pf_gain_or_offside(fl, recv)
@@ -1809,7 +1809,7 @@ class SpatialHockeySim:
         if past < 0:
             return False
         if math.hypot(recv.x - self.puck_x,
-                      recv.y - self.puck_y) < self._reach(recv, 9.0):
+                      recv.y - self.puck_y) < 9.0:
             self._pf_plane_gain_count = getattr(
                 self, "_pf_plane_gain_count", 0) + 1
             return self._pf_gain_or_offside(fl, recv)
