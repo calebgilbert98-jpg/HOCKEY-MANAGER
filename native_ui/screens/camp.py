@@ -13,14 +13,15 @@ returns [(player, ratings, avg, standout), ...]. Scrimmage data from
 team.camp_scrimmages (list of dicts with date/red/white/stars).
 """
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QScrollArea, QFrame,
-    QTabWidget, QTableWidget, QTableWidgetItem, QHeaderView, QPushButton,
+    QWidget, QVBoxLayout, QLabel, QScrollArea, QFrame,
+    QTabWidget, QTableWidget, QTableWidgetItem,
 )
 from PySide6.QtCore import Qt
 
 from .base import (ARCHETYPE_PILL, BaseScreen, apply_table_layout,
                    clear_layout, ovr_pill, SortItem, soul_hero,
                    people_panel, make_panel, team_accent)
+from .systems_common import fit_rows
 from .spice import frac_colour, heatmap_panel
 from native_ui.theme import style_text
 
@@ -128,9 +129,14 @@ class CampScreen(BaseScreen):
         tl_layout.addWidget(self._scroll, 1)
 
         # --- Camp Ratings tab ---
-        ratings_page = QWidget()
-        rt_layout = QVBoxLayout(ratings_page)
+        # One page for the games and the grades, there once camp has
+        # begun: two empty tables stood here ten months a year.
+        ratings_page = QScrollArea()
+        ratings_page.setWidgetResizable(True)
+        games = QWidget()
+        rt_layout = QVBoxLayout(games)
         rt_layout.setContentsMargins(0, 8, 0, 0)
+        ratings_page.setWidget(games)
 
         # Soul header (hero + tiles) rebuilt per refresh; the old
         # bare muted status line over a narrow text table was the
@@ -153,17 +159,14 @@ class CampScreen(BaseScreen):
             self._on_ratings_context_menu)
         # Double-click -> open player profile
         self._ratings_table.cellDoubleClicked.connect(self._on_ratings_double_click)
-        rt_layout.addWidget(self._ratings_table, 1)
+        rt_layout.addWidget(self._ratings_table)
+        rt_layout.addStretch()
         self._ratings_players = []  # parallel list of player objects
 
         # --- Scrimmages tab ---
-        scrims_page = QWidget()
-        sc_layout = QVBoxLayout(scrims_page)
-        sc_layout.setContentsMargins(0, 8, 0, 0)
-
         self._scrims_hero = QVBoxLayout()
         self._scrims_hero.setContentsMargins(0, 0, 0, 0)
-        sc_layout.addLayout(self._scrims_hero)
+        rt_layout.insertLayout(0, self._scrims_hero)
 
         self._scrims_table = QTableWidget()
         self._scrims_table.setColumnCount(4)
@@ -180,23 +183,12 @@ class CampScreen(BaseScreen):
         from .base import people_table_style
         people_table_style(self._scrims_table)
         self._scrims_table.verticalHeader().setDefaultSectionSize(38)
-        sc_layout.addWidget(self._scrims_table, 1)
-
-        # --- Refresh button ---
-        btn_row = QHBoxLayout()
-        btn_row.setContentsMargins(0, 8, 0, 0)
-        refresh_btn = QPushButton("Refresh")
-        refresh_btn.setFixedWidth(120)
-        refresh_btn.clicked.connect(self.refresh)
-        btn_row.addWidget(refresh_btn)
-        btn_row.addStretch()
+        rt_layout.insertWidget(1, self._scrims_table)
 
         # --- Assemble ---
         self._tabs.addTab(timeline_page, "Timeline")
-        self._tabs.addTab(ratings_page, "Camp Ratings")
-        self._tabs.addTab(scrims_page, "Scrimmages")
+        self._tabs.addTab(ratings_page, "Scrimmages")
         self._layout.addWidget(self._tabs, 1)
-        self._layout.addLayout(btn_row)
 
     # --- data helpers -----------------------------------------------------
     def _team(self):
@@ -311,10 +303,8 @@ class CampScreen(BaseScreen):
                     self._story_card(date_str, text))
         else:
             note = QLabel(
-                "No camp storylines yet — scrimmage reports land here "
-                "as camp days are played (see Camp Ratings / "
-                "Scrimmages tabs). The battles above are the paper "
-                "depth chart going in, not results.")
+                "Camp opens September 12. The battles above are how it "
+                "looks on paper; the scrimmages decide.")
             style_text(note, "muted", 13)
             note.setWordWrap(True)
             self._timeline_layout.addWidget(note)
@@ -469,8 +459,6 @@ class CampScreen(BaseScreen):
                          f"{ROSTER_LIMIT} — bubble players are fighting "
                          "to take a spot, not just fill one.")
         lines += [
-            "Scrimmage ratings: Camp Ratings tab; Red vs White "
-            "results: Scrimmages tab.",
             "Cuts follow in early October: waiver-exempt players "
             "demote freely, others must clear waivers (Waivers screen).",
         ]
@@ -776,3 +764,7 @@ class CampScreen(BaseScreen):
         self._refresh_timeline()
         self._refresh_ratings()
         self._refresh_scrimmages()
+        for table in (self._ratings_table, self._scrims_table):
+            fit_rows(table)
+        self._tabs.setTabVisible(
+            1, bool(self._camp_rows() or self._scrimmages()))

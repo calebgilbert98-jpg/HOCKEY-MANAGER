@@ -1,36 +1,76 @@
-"""Decision Journal: every trade / draft pick / signing / coach
-request the front office made, with provenance, and -- years later --
-the audit: what each asset produced since, picks resolved to the
-player drafted with them, verdict with the arithmetic shown.
-Plus Homegrown: drafted -> development -> NHL story per player.
+"""Decision Journal: every trade, draft pick, signing and coach request
+on file, and how each looks today: who got whom, what they were then and
+what they have done since. Homegrown: the men your club drafted.
 
-Data: decision_journal.py (league.decision_journal plain dicts).
-Names are hyperlinks (profile / team) and table rows carry the
-player object in Qt.UserRole so the app-wide name-action filter
-(double-click / right-click) works here like everywhere else.
+Data: decision_journal.py (league.decision_journal plain dicts). Table
+rows carry the player in Qt.UserRole so the app-wide name actions work.
 """
+import re
+from datetime import date
+
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QFrame, QHBoxLayout, QHeaderView,
-    QLabel, QLineEdit, QScrollArea, QSplitter,
-    QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
+    QLabel, QLineEdit, QScrollArea, QSplitter, QTableWidget, QTabWidget,
+    QVBoxLayout, QWidget,
 )
 
-from .base import (BaseScreen, SortItem, apply_table_density,
-                   clear_layout, empty_state_panels, make_button,
-                   make_caption, make_section_header, make_tiles)
+from .base import (BaseScreen, SortItem, apply_table_density, avatar_icon,
+                   clear_layout, empty_state_panels, head_like_column,
+                   make_button, make_caption, make_section_header,
+                   make_tiles, team_icon)
 from native_ui.safe import safe_call
 from native_ui.theme import TOKENS, style_text
+from native_ui.widgets.conversation import tidy
 
-_KIND_LABEL = {"trade": "TRADE", "draft": "DRAFT",
-               "signing": "SIGNING", "coach": "COACH ASK"}
-_GRADE_TONE = {"WIN": "good", "STEAL": "good", "GOOD VALUE": "good",
-               "VALUE": "good", "ON TRACK": "good", "AGREED": "good",
-               "LOSS": "danger", "BUST (so far)": "danger",
-               "OVERPAY": "danger", "REFUSED": "danger",
-               "BEHIND": "gold", "NO RETURN YET": "gold",
-               "NO NHL GP YET": "gold"}
+_KIND_LABEL = {"trade": "Trade", "draft": "Draft pick",
+               "signing": "Signing", "coach": "Coach request"}
+_KINDS = {"All decisions": None, "Trades": "trade", "Draft picks": "draft",
+          "Signings": "signing", "Coach requests": "coach"}
+# What the engine calls it -> (what the page says, tone).
+GRADE = {"WIN": ("Ahead", "good"), "LOSS": ("Behind", "danger"),
+         "EVEN": ("Even", "text"), "UNRESOLVED": ("Too close to call", "muted"),
+         "TOO EARLY": ("Too early", "muted"), "STEAL": ("Steal", "good"),
+         "ON TRACK": ("On track", "good"), "BEHIND": ("Slow start", "gold"),
+         "BUST (so far)": ("Bust so far", "danger"),
+         "NO NHL GP YET": ("Not in the NHL yet", "muted"),
+         "NO RETURN YET": ("Nothing yet", "muted"),
+         "VALUE": ("Good value", "good"), "GOOD VALUE": ("Great value", "good"),
+         "FAIR": ("Fair", "text"), "OVERPAY": ("Overpaid", "danger"),
+         "AGREED": ("He agreed", "good"), "REFUSED": ("He refused", "danger")}
 _MAX_ROWS = 600
+
+
+def plain(text):
+    """The engine's shorthand as words: `12 GP \u00b7 3G 4A 7P (0.58 P/GP)`
+    -> `3 goals, 4 assists in 12 games`."""
+    text = tidy(text)
+    text = re.sub(r"(\d+) GP \u00b7 (\d+)G (\d+)A(?: \d+P)?(?: \([\d.]+ P/GP\))?",
+                  r"\2 goals, \3 assists in \1 games", text)
+    text = re.sub(r"(\d+) GP \u00b7 (\d+)W-(\d+)L \u00b7 (\d+) SO",
+                  r"\2 wins and \4 shutouts in \1 games", text)
+    text = re.sub(r"^0 goals, 0 assists in 0 games|^0 wins and 0 shutouts "
+                  r"in 0 games", "hasn't played", text)
+    text = re.sub(r"\b1 (goal|assist|win|shutout|game)s\b", r"1 \1", text)
+    text = re.sub(r"(\d) NHL GP\b", r"\1 NHL games", text)
+    text = re.sub(r"(\d) (career )?GP\b", r"\1 \2games", text)
+    text = text.replace(" career GP projected", " career games expected")
+    for a, b in (("~", "about "), (" vs ", " against "),
+                 ("season(s)", "seasons"), ("pick(s)", "picks"),
+                 (" \u00b7 now ", ", now with "), ("/yr", " a year"),
+                 ("\U0001f3c6 ", "Won the "), ("\u2192 ", "became ")):
+        text = text.replace(a, b)
+    return text
+
+
+def day_words(entry):
+    """`Oct 23, 2026`, or the season when no day is on file."""
+    try:
+        d = date.fromisoformat(str(entry.get("date"))[:10])
+        return f"{d:%b} {d.day}, {d.year}"
+    except ValueError:
+        season = entry.get("season")
+        return f"Season {season}-{(season + 1) % 100:02d}" if season else ""
 
 
 def _gm(game):
@@ -48,144 +88,162 @@ def _user_team_name(game):
     return getattr(t, "team_name", "") or ""
 
 
+def trade_words(audit, other):
+    """How a trade looks today, in a sentence."""
+    us, a, b = (audit.get("perspective") or "They",
+                audit.get("in_score", 0), audit.get("out_score", 0))
+    unused = sum("not yet used" in r["since_text"] for r in audit["rows"])
+    later = (f" {unused} draft pick{'s' if unused != 1 else ''} still to "
+             "come." if unused else "")
+    if not a and not b:
+        return "Nobody in this trade has played since." + later
+    lead = {"WIN": f"The {us} have had more from it so far.",
+            "LOSS": f"The {other} have had more from it so far."}.get(
+        audit.get("grade"), "Both clubs have had about the same from it.")
+    return lead + later
+
+
 class DecisionJournalScreen(BaseScreen):
     title = "Decision Journal"
 
     def _build_body(self):
-        self._entries = []
-        self._index = ({}, {})
-        self._audits = {}
+        self._entries, self._rows, self._home_rows = [], [], []
+        self._index, self._audits = ({}, {}), {}
+        self._scope_chosen = False
         self._tabs = QTabWidget()
-        self._journal_page = self._make_entries_page("journal")
-        self._audit_page = self._make_entries_page("audit")
-        self._home_page = self._make_homegrown_page()
-        self._tabs.addTab(self._journal_page, "Journal")
-        self._tabs.addTab(self._audit_page, "Trade && Draft Audit")
-        self._tabs.addTab(self._home_page, "Homegrown")
+        self._tabs.addTab(self._make_journal(), "Decisions")
+        self._tabs.addTab(self._make_homegrown(), "Homegrown")
         self._layout.addWidget(self._tabs, 1)
 
-    # ------------------------------------------------------------------
-    def refresh(self):
-        league = _league(self.game)
-        if league is None:
-            return
-        try:
-            import decision_journal as dj
-            dj.ensure_backfill(league, _gm(self.game))
-            self._entries = dj.entries(league)
-            self._index = dj.player_index(league, _gm(self.game))
-            self._audits = {}
-        except Exception as e:
-            print(f"[decision_journal] load failed: {e}")
-            self._entries = []
-        self._fill_entries("journal")
-        self._fill_entries("audit")
-        self._fill_homegrown()
-
-    # -- shared entry pages ---------------------------------------------
-    def _make_entries_page(self, key):
-        page = QWidget()
-        lay = QVBoxLayout(page)
-        lay.setContentsMargins(0, 6, 0, 0)
-        lay.setSpacing(6)
-        tiles_host = QVBoxLayout()
-        lay.addLayout(tiles_host)
-        setattr(self, f"_{key}_tiles", tiles_host)
-        ctl = QHBoxLayout()
-        ctl.setSpacing(6)
-        scope = QComboBox()
-        scope.addItems(["My club", "All clubs"])
-        scope.currentIndexChanged.connect(
-            lambda _i, k=key: self._fill_entries(k))
-        kind = QComboBox()
-        if key == "journal":
-            kind.addItems(["All decisions", "Trades", "Draft picks",
-                           "Signings", "Coach asks"])
-        else:
-            kind.addItems(["Trades + draft", "Trades only",
-                           "Draft only"])
-        kind.currentIndexChanged.connect(
-            lambda _i, k=key: self._fill_entries(k))
-        search = QLineEdit()
-        search.setPlaceholderText("Search player / club…")
-        # Typing filters once the typing stops.
-        wait = QTimer(self)
-        wait.setSingleShot(True)
-        wait.setInterval(180)
-        wait.timeout.connect(lambda k=key: self._fill_entries(k))
-        search.textChanged.connect(lambda _t, w=wait: w.start())
-        for w in (scope, kind):
-            ctl.addWidget(w)
-        ctl.addWidget(search, 1)
-        lay.addLayout(ctl)
-
-        split = QSplitter(Qt.Horizontal)
-        table = QTableWidget(0, 5)
-        table.setHorizontalHeaderLabels(
-            ["Date", "Kind", "Decision", "Club(s)", "Verdict now"])
+    # -- building --------------------------------------------------------
+    @staticmethod
+    def _grid(headers, widths, stretch):
+        table = QTableWidget(0, len(headers))
+        table.setHorizontalHeaderLabels(headers)
         apply_table_density(table)
         table.setSelectionBehavior(QAbstractItemView.SelectRows)
         table.setSelectionMode(QAbstractItemView.SingleSelection)
         table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         table.setSortingEnabled(True)
-        hdr = table.horizontalHeader()
-        hdr.setSectionResizeMode(2, QHeaderView.Stretch)
-        for c, w in ((0, 100), (1, 100), (3, 128), (4, 122)):
-            hdr.resizeSection(c, w)
-        table.itemSelectionChanged.connect(
-            lambda k=key: self._on_entry_selected(k))
+        table._keep_stretch = True
+        for c, w in enumerate(widths):
+            table.horizontalHeader().resizeSection(c, w)
+        table.horizontalHeader().setSectionResizeMode(
+            stretch, QHeaderView.Stretch)
+        return table
+
+    def _pair(self, lay, table):
+        """The list on the left, what it says about the row on the right."""
+        split = QSplitter(Qt.Horizontal)
         split.addWidget(table)
-
-        detail_host, detail_lay = self._scroll_host()
-        split.addWidget(detail_host)
-        split.setSizes([760, 520])
-        lay.addWidget(split, 1)
-        setattr(self, f"_{key}_split", split)
-        setattr(self, f"_{key}_scope", scope)
-        setattr(self, f"_{key}_kind", kind)
-        setattr(self, f"_{key}_search", search)
-        setattr(self, f"_{key}_table", table)
-        setattr(self, f"_{key}_detail", detail_lay)
-        setattr(self, f"_{key}_rows", [])
-        return page
-
-    def _scroll_host(self):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
         inner = QWidget()
-        lay = QVBoxLayout(inner)
-        lay.setAlignment(Qt.AlignTop)
-        lay.setSpacing(6)
-        lay.setContentsMargins(8, 2, 2, 2)
+        side = QVBoxLayout(inner)
+        side.setAlignment(Qt.AlignTop)
+        side.setSpacing(8)
+        side.setContentsMargins(12, 4, 4, 4)
         scroll.setWidget(inner)
-        return scroll, lay
+        split.addWidget(scroll)
+        split.setSizes([720, 600])
+        lay.addWidget(split, 1)
+        return side
 
-    def _filtered(self, key):
-        scope = getattr(self, f"_{key}_scope").currentText()
-        kind_txt = getattr(self, f"_{key}_kind").currentText()
-        q = getattr(self, f"_{key}_search").text().strip().lower()
-        user = _user_team_name(self.game)
-        kinds = {"All decisions": None, "Trades": {"trade"},
-                 "Draft picks": {"draft"}, "Signings": {"signing"},
-                 "Coach asks": {"coach"},
-                 "Trades + draft": {"trade", "draft"},
-                 "Trades only": {"trade"}, "Draft only": {"draft"}}
-        want = kinds.get(kind_txt)
+    def _make_journal(self):
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 6, 0, 0)
+        lay.setSpacing(8)
+        self._tiles = QVBoxLayout()
+        lay.addLayout(self._tiles)
+        bar = QHBoxLayout()
+        bar.setSpacing(6)
+        self._journal_scope = QComboBox()
+        self._journal_scope.addItems(["My club", "All clubs"])
+        self._journal_scope.activated.connect(
+            lambda _i: setattr(self, "_scope_chosen", True))
+        self._journal_kind = QComboBox()
+        self._journal_kind.addItems(list(_KINDS))
+        for combo in (self._journal_scope, self._journal_kind):
+            combo.currentIndexChanged.connect(lambda _i: self._fill_journal())
+            bar.addWidget(combo)
+        self._journal_search = QLineEdit()
+        self._journal_search.setPlaceholderText(
+            "Search a player or club\u2026")
+        # Typing filters once the typing stops.
+        wait = QTimer(self)
+        wait.setSingleShot(True)
+        wait.setInterval(180)
+        wait.timeout.connect(self._fill_journal)
+        self._journal_search.textChanged.connect(lambda _t: wait.start())
+        bar.addWidget(self._journal_search, 1)
+        lay.addLayout(bar)
+        self._journal_table = self._grid(
+            ["Date", "What", "Who", "How it looks now"],
+            [104, 104, 320, 150], 2)
+        self._journal_table.itemSelectionChanged.connect(self._on_entry)
+        self._journal_detail = self._pair(lay, self._journal_table)
+        return page
+
+    def _make_homegrown(self):
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 6, 0, 0)
+        lay.setSpacing(8)
+        self._home_tiles = QVBoxLayout()
+        lay.addLayout(self._home_tiles)
+        self._home_table = self._grid(
+            ["Player", "Draft", "Pos", "Where he is", "NHL games", "Points"],
+            [200, 92, 52, 200, 90, 70], 3)
+        self._home_table.itemSelectionChanged.connect(self._on_home)
+        self._home_detail = self._pair(lay, self._home_table)
+        return page
+
+    # -- filling -----------------------------------------------------------
+    def refresh(self):
+        league = _league(self.game)
+        if league is None:
+            return
+        import decision_journal as dj
+
+        def load():
+            dj.ensure_backfill(league, _gm(self.game))
+            return (dj.entries(league),
+                    dj.player_index(league, _gm(self.game)))
+        self._entries, self._index = safe_call(
+            load, context="decision_journal/load") or ([], ({}, {}))
+        self._audits = {}
+        # A club that hasn't dealt yet reads about everybody else's.
+        mine = _user_team_name(self.game)
+        if not self._scope_chosen:
+            own = any(mine in (e.get("team"), e.get("other_team"))
+                      for e in self._entries)
+            self._journal_scope.blockSignals(True)
+            self._journal_scope.setCurrentIndex(
+                0 if own or not self._entries else 1)
+            self._journal_scope.blockSignals(False)
+        self._fill_journal()
+        self._fill_homegrown()
+
+    def _filtered(self):
+        want = _KINDS[self._journal_kind.currentText()]
+        mine = _user_team_name(self.game)
+        q = self._journal_search.text().strip().lower()
         out = []
         for e in self._entries:
-            if want and e.get("kind") not in want:
+            clubs = (e.get("team", ""), e.get("other_team", ""))
+            if want and e.get("kind") != want:
                 continue
-            if scope == "My club" and user and user not in (
-                    e.get("team"), e.get("other_team")):
+            if self._journal_scope.currentIndex() == 0 and mine \
+                    and mine not in clubs:
                 continue
-            if q:
-                hay = " ".join([e.get("title", ""), e.get("detail", ""),
-                                e.get("team", ""), e.get("other_team", "")]
-                               + [a.get("name", "")
-                                  for a in e.get("assets") or []]).lower()
-                if q not in hay:
-                    continue
+            if q and q not in " ".join(
+                    [e.get("title", ""), e.get("detail", ""),
+                     *(str(c or "") for c in clubs),
+                     *(a.get("name", "")
+                       for a in e.get("assets") or [])]).lower():
+                continue
             out.append(e)
         return out
 
@@ -202,233 +260,179 @@ class DecisionJournalScreen(BaseScreen):
                 {}, context="decision_journal/audit") or {}
         return self._audits[key]
 
-    def _fill_entries(self, key):
-        if not hasattr(self, f"_{key}_table"):
-            return
-        user = _user_team_name(self.game)
-        rows = self._filtered(key)
-        total = len(rows)
-        # Journal reads newest-first; audit reads oldest-first (the
-        # deals old enough to judge). Cap render, say so honestly.
-        rows = list(reversed(rows)) if key == "journal" else rows
-        rows = rows[:_MAX_ROWS]
-        setattr(self, f"_{key}_rows", rows)
-        table = getattr(self, f"_{key}_table")
+    def _fill_journal(self):
+        found = self._filtered()
+        rows = self._rows = list(reversed(found))[:_MAX_ROWS]
+        table = self._journal_table
         table.setSortingEnabled(False)
-        table.setRowCount(0)
-        if not rows:
-            tiles_host = getattr(self, f"_{key}_tiles", None)
-            if tiles_host is not None:
-                clear_layout(tiles_host)
-                mine = [e for e in self._entries
-                        if user in (e.get("team"), e.get("other_team"))]
-                tiles_host.addLayout(make_tiles([
-                    ("Decisions on file", str(len(self._entries))),
-                    ("Your club", str(len(mine))),
-                    ("Trades", str(sum(1 for e in self._entries
-                                       if e.get("kind") == "trade"))),
-                    ("Draft picks", str(sum(
-                        1 for e in self._entries
-                        if e.get("kind") == "draft"))),
-                ]))
-            # Empty journal: the table is a void at full width --
-            # collapse it and give the on-deck panels the screen.
-            split = getattr(self, f"_{key}_split", None)
-            if split is not None:
-                split.setSizes([460, 820])
-            self._show_detail(key, None)
-            table.setSortingEnabled(True)
-            return
-        by_id, _by_name = self._index
-        # The entries are saved with the league: keep grades out of them.
-        shown = []
+        table.setRowCount(len(rows))
+        clear_layout(self._tiles)
+        good = bad = 0
+        from native_ui.skin import QColor
         for r, e in enumerate(rows):
-            audit = self._audit(e)
-            grade = audit.get("grade", "—")
-            shown.append(grade)
-            date = e.get("date") or (f"{e.get('season')} season"
-                                     if e.get("season") else "—")
-            from native_ui.team_colors import abbr as _abbr
-            clubs = _abbr(e.get("team", "")) if e.get("team") else ""
-            if e.get("other_team"):
-                clubs += f" ⇄ {_abbr(e['other_team'])}"
-            clubs_full = e.get("team", "") + (
-                f" ⇄ {e['other_team']}" if e.get("other_team") else "")
-            cells = [SortItem(date, e.get("date") or ""),
-                     QTableWidgetItem(_KIND_LABEL.get(e.get("kind"), "?")),
-                     QTableWidgetItem(e.get("title", "")),
-                     QTableWidgetItem(clubs),
-                     QTableWidgetItem(grade)]
-            cells[3].setToolTip(clubs_full)
-            # Name-action payload: first resolvable player in the deal.
+            words, tone = GRADE.get(
+                self._audit(e).get("grade"), ("\u2014", "muted"))
+            good += tone == "good"
+            bad += tone == "danger"
+            who = (f"{e.get('team', '')} and {e['other_team']}"
+                   if e.get("kind") == "trade" and e.get("other_team")
+                   else tidy(e.get("title", "")))
+            cells = [SortItem(day_words(e),
+                              e.get("date") or str(e.get("season") or "")),
+                     SortItem(_KIND_LABEL.get(e.get("kind"), "?")),
+                     SortItem(who), SortItem(words)]
+            icon = team_icon(e.get("team"))
+            if icon:
+                cells[2].setIcon(icon)
+            cells[2].setToolTip(tidy(e.get("detail", "")))
+            # The first man in the deal: double-click opens his page.
             for a in e.get("assets") or []:
-                hit = by_id.get(str(a.get("player_id", "")))
+                hit = self._index[0].get(str(a.get("player_id", "")))
                 if hit:
                     cells[2].setData(Qt.UserRole, hit[0])
                     break
-            tone = _GRADE_TONE.get(grade)
-            if tone:
-                from native_ui.skin import QColor
-                cells[4].setForeground(QColor(TOKENS[tone]))
-            table.insertRow(r)
+            cells[3].setForeground(QColor(TOKENS[tone]))
             for c, item in enumerate(cells):
                 item.setData(Qt.UserRole + 1, r)
                 table.setItem(r, c, item)
-        tiles_host = getattr(self, f"_{key}_tiles", None)
-        if tiles_host is not None:
-            clear_layout(tiles_host)
-            grades = shown
-            good = sum(1 for g in grades if g in
-                       ("WIN", "STEAL", "GOOD VALUE", "VALUE",
-                        "ON TRACK", "AGREED"))
-            bad = sum(1 for g in grades if g in
-                      ("LOSS", "BUST (so far)", "OVERPAY", "REFUSED",
-                       "BEHIND"))
-            early = sum(1 for g in grades if g in
-                        ("TOO EARLY", "UNRESOLVED", "NO NHL GP YET",
-                         "NO RETURN YET"))
-            tiles_host.addLayout(make_tiles([
-                ("Decisions shown",
-                 str(len(rows)) if total <= len(rows)
-                 else f"{len(rows)} of {total}"),
-                ("Ahead / on track", str(good)),
-                ("Behind / refused", str(bad)),
-                ("Too early to judge", str(early)),
-            ]))
-        split = getattr(self, f"_{key}_split", None)
-        if split is not None:
-            split.setSizes([760, 520])
-        table.setSortingEnabled(True)
-        # Journal newest-first, audit oldest-first -- and the sort
-        # indicator must say so (footage cycle 1: arrow lied and the
-        # highlighted row disagreed with the detail pane).
-        table.sortByColumn(0, Qt.DescendingOrder if key == "journal"
-                           else Qt.AscendingOrder)
-        table.selectRow(0)
-        self._on_entry_selected(key)
-
-    def _on_entry_selected(self, key):
-        table = getattr(self, f"_{key}_table")
-        rows = getattr(self, f"_{key}_rows")
-        sel = table.selectedItems()
-        if not sel:
+        head_like_column(table)
+        if not rows:
+            self._tiles.addLayout(make_tiles([
+                ("Decisions on file", str(len(self._entries))),
+                ("Match your search", "0")]))
+            table.setSortingEnabled(True)
+            self._show_entry(None)
             return
-        r = sel[0].data(Qt.UserRole + 1)
-        if r is not None and 0 <= r < len(rows):
-            self._show_detail(key, rows[r])
+        self._tiles.addLayout(make_tiles([
+            ("Decisions", str(len(found)) if len(found) == len(rows)
+             else f"{len(rows)} of {len(found)}"),
+            ("Look good", str(good)), ("Look bad", str(bad)),
+            ("Still open", str(len(rows) - good - bad))]))
+        table.setSortingEnabled(True)
+        table.sortByColumn(0, Qt.DescendingOrder)
+        table.selectRow(0)
+        self._on_entry()
 
-    # -- detail / audit pane ---------------------------------------------
-    def _link_button(self, text, on_click, tip=""):
+    @staticmethod
+    def _picked(table, rows):
+        sel = table.selectedItems()
+        r = sel[0].data(Qt.UserRole + 1) if sel else None
+        return rows[r] if r is not None and 0 <= r < len(rows) else None
+
+    def _on_entry(self):
+        entry = self._picked(self._journal_table, self._rows)
+        if entry is not None:
+            self._show_entry(entry)
+
+    # -- one decision --------------------------------------------------------
+    def _link(self, text, on_click, tip=""):
         btn = make_button(text, "link", tip)
         btn.setCursor(Qt.PointingHandCursor)
         btn.clicked.connect(lambda _c=False: on_click())
         return btn
 
-    def _show_detail(self, key, entry):
-        lay = getattr(self, f"_{key}_detail")
+    def _asset_card(self, row, kind):
+        """A man or a pick in the deal: then, and since."""
+        card = QFrame()
+        card.setObjectName("tile")
+        line = QHBoxLayout(card)
+        line.setContentsMargins(10, 8, 12, 8)
+        line.setSpacing(10)
+        hit = self._index[0].get(str(row.get("player_id", "")))
+        if hit:
+            face = QLabel()
+            face.setPixmap(avatar_icon(hit[0], size=48).pixmap(48, 48))
+            line.addWidget(face, 0, Qt.AlignTop)
+        words = QVBoxLayout()
+        words.setSpacing(1)
+        name = row["name"]
+        if row.get("resolved_name") and row["resolved_name"] not in name:
+            name = f"{name} ({row['resolved_name']})"
+        if hit:
+            words.addWidget(self._link(
+                name, lambda p=hit[0]: self.main_window.show_player(p),
+                "Open his page"), 0, Qt.AlignLeft)
+        else:
+            lab = QLabel(name)
+            lab.setWordWrap(True)
+            style_text(lab, "text_strong", 14, 700)
+            words.addWidget(lab)
+        snap = row.get("snap") or {}
+        if snap.get("ovr"):
+            then = [str(snap.get("pos", "")), f"{snap.get('age', '?')}",
+                    f"{snap['ovr']} overall"]
+            if snap.get("pot"):
+                then.append(f"{snap['pot']} potential")
+            if snap.get("aav") and kind != "draft":
+                then.append(f"${snap['aav'] / 1e6:.2f}M")
+            lab = QLabel("Then: " + ", ".join(x for x in then if x))
+            lab.setWordWrap(True)
+            style_text(lab, "muted", 12)
+            words.addWidget(lab)
+        lab = QLabel("Since: " + plain(row["since_text"]))
+        lab.setWordWrap(True)
+        style_text(lab, "text_soft", 12, 600)
+        words.addWidget(lab)
+        line.addLayout(words, 1)
+        return card
+
+    def _show_entry(self, entry):
+        lay = self._journal_detail
         clear_layout(lay)
         if entry is None:
             lay.addWidget(empty_state_panels(
-                self.game,
-                "No decisions match yet. Trades, draft picks, "
-                "signings and coach asks are journaled as they happen "
-                "— here is what is already on your desk:",
-                panels=self._on_deck_panels()))
+                self.game, "Nothing on file here yet. Trades, draft picks, "
+                "signings and coach requests are kept as they happen. "
+                "Waiting on your desk:", panels=self._on_deck_panels()))
             return
-        audit = self._audit(entry)
-        ctx = entry.get("context") or {}
-        lay.addWidget(make_section_header(entry.get("title", ""), "title"))
-        meta = " · ".join(x for x in [
-            _KIND_LABEL.get(entry.get("kind"), ""),
-            entry.get("date") or (f"{entry.get('season')} season"
-                                  if entry.get("season") else ""),
-            f"actor: {entry.get('actor')}" if entry.get("actor") else "",
-            f"source: {ctx.get('source')}" if ctx.get("source") else "",
-        ] if x)
-        lay.addWidget(make_caption(meta))
-        if entry.get("detail"):
-            d = QLabel(entry["detail"])
-            d.setWordWrap(True)
-            style_text(d, "text", 13)
-            lay.addWidget(d)
-        prov = []
-        for k in ("record_a", "record_b", "asking", "aav", "years",
-                  "extension", "role", "coach", "probability",
-                  "overall", "round"):
-            if ctx.get(k) not in (None, "", False):
-                prov.append(f"{k.replace('_', ' ')}: {ctx[k]}")
-        if ctx.get("retention"):
-            prov.append(f"retention: {ctx['retention']}")
-        if prov:
-            lay.addWidget(make_caption("Context — " + " · ".join(prov)))
-
-        grade = audit.get("grade", "—")
-        verdict = QLabel(f"{grade} — {audit.get('verdict', '')}")
-        verdict.setWordWrap(True)
-        style_text(verdict, _GRADE_TONE.get(grade, "text"), 14, 700)
-        lay.addWidget(verdict)
-
-        by_id, _ = self._index
-        for direction, head in (("in", "Received / signed / drafted"),
-                                ("out", "Gave up")):
-            rows = [r for r in audit["rows"]
-                    if r["direction"] == direction]
+        audit, kind = self._audit(entry), entry.get("kind")
+        club, other = entry.get("team", ""), entry.get("other_team", "")
+        ours = audit.get("perspective") or club
+        theirs = other if ours == club else club
+        words, tone = GRADE.get(audit.get("grade"), ("\u2014", "muted"))
+        lay.addWidget(make_caption(" \u00b7 ".join(
+            x for x in (_KIND_LABEL.get(kind, ""), day_words(entry)) if x)))
+        title = (f"{club} and {other}" if kind == "trade" and other
+                 else tidy(entry.get("title", "")))
+        lay.addWidget(make_section_header(title, "title"))
+        badge = QLabel(f"{ours}: {words.lower()}" if kind == "trade"
+                       else words)
+        style_text(badge, tone, 17, 800)
+        lay.addWidget(badge)
+        said = (trade_words(audit, theirs) if kind == "trade"
+                else plain(audit.get("verdict", "")))
+        line = QLabel(said)
+        line.setWordWrap(True)
+        style_text(line, "text", 13, 600)
+        lay.addWidget(line)
+        sides = QHBoxLayout()
+        sides.setSpacing(10)
+        for way, head in (("in", f"{ours} got" if kind == "trade" else ""),
+                          ("out", f"{theirs} got")):
+            rows = [r for r in audit.get("rows") or []
+                    if r["direction"] == way]
             if not rows:
                 continue
-            lay.addWidget(make_section_header(head))
+            col = QVBoxLayout()
+            col.setSpacing(6)
+            if head:
+                col.addWidget(make_section_header(head))
             for r in rows:
-                row_w = QWidget()
-                rl = QHBoxLayout(row_w)
-                rl.setContentsMargins(0, 0, 0, 0)
-                rl.setSpacing(6)
-                hit = by_id.get(str(r.get("player_id", "")))
-                name = r["name"]
-                if r.get("resolved_name") and \
-                        r["resolved_name"] not in name:
-                    name = f"{name} → {r['resolved_name']}"
-                if hit:
-                    player = hit[0]
-                    rl.addWidget(self._link_button(
-                        name,
-                        lambda p=player: self.main_window.show_player(p),
-                        "Open player profile"))
-                else:
-                    lab = QLabel(name)
-                    style_text(lab, "text", 13, 600)
-                    rl.addWidget(lab)
-                snap = r.get("snap") or {}
-                if snap.get("ovr"):
-                    s = QLabel(f"then: {snap.get('pos', '')} "
-                               f"{snap.get('age', '?')}yo · "
-                               f"{snap['ovr']} OVR"
-                               + (f" · {snap['pot']} pot"
-                                  if snap.get("pot") else "")
-                               + (f" · ${snap['aav'] / 1e6:.2f}M"
-                                  if snap.get("aav")
-                                  and entry.get("kind") != "draft"
-                                  else ""))
-                    style_text(s, "muted", 12)
-                    rl.addWidget(s)
-                rl.addStretch()
-                lay.addWidget(row_w)
-                since = QLabel(f"    since: {r['since_text']}")
-                since.setWordWrap(True)
-                style_text(since, "muted", 12)
-                lay.addWidget(since)
-        for note in audit.get("notes") or []:
-            lay.addWidget(make_caption(note))
-        # Club hyperlinks
-        clubs = [c for c in (entry.get("team"), entry.get("other_team"))
-                 if c]
-        if clubs:
-            crow = QHBoxLayout()
-            crow.addWidget(make_caption("Clubs:"))
-            for c in clubs:
-                crow.addWidget(self._link_button(
+                col.addWidget(self._asset_card(r, kind))
+            col.addStretch()
+            sides.addLayout(col, 1)
+        lay.addLayout(sides)
+        if kind != "trade":
+            for note in audit.get("notes") or []:
+                lay.addWidget(make_caption(plain(note)))
+        row = QHBoxLayout()
+        for c in (club, other):
+            if c:
+                row.addWidget(self._link(
                     c, lambda c=c: self.main_window.open_team(c),
-                    "Open team overview"))
-            crow.addStretch()
-            lay.addLayout(crow)
+                    "Open the club's page"))
+        row.addStretch()
+        lay.addLayout(row)
         lay.addStretch()
 
     def _on_deck_panels(self):
@@ -466,121 +470,131 @@ class DecisionJournalScreen(BaseScreen):
                 ("Also on the desk", desk)]
 
     # -- homegrown --------------------------------------------------------
-    def _make_homegrown_page(self):
-        page = QWidget()
-        lay = QVBoxLayout(page)
-        lay.setContentsMargins(0, 6, 0, 0)
-        lay.setSpacing(6)
-        self._home_tiles_host = QVBoxLayout()
-        lay.addLayout(self._home_tiles_host)
-        split = QSplitter(Qt.Horizontal)
-        table = QTableWidget(0, 7)
-        table.setHorizontalHeaderLabels(
-            ["Player", "Draft", "Pos", "Status", "NHL GP", "Pts / W",
-             "Now"])
-        apply_table_density(table)
-        table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        table.setSelectionMode(QAbstractItemView.SingleSelection)
-        table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        table.setSortingEnabled(True)
-        hdr = table.horizontalHeader()
-        hdr.setSectionResizeMode(0, QHeaderView.Stretch)
-        hdr.setSectionResizeMode(3, QHeaderView.Stretch)
-        for c, w in ((1, 92), (2, 48), (4, 70), (5, 70), (6, 150)):
-            hdr.resizeSection(c, w)
-        table.itemSelectionChanged.connect(self._on_home_selected)
-        split.addWidget(table)
-        detail_host, self._home_detail = self._scroll_host()
-        split.addWidget(detail_host)
-        split.setSizes([780, 500])
-        lay.addWidget(split, 1)
-        self._home_table = table
-        self._home_rows = []
-        return page
+    def _young_men(self):
+        """Before your first draft: the young men you took over."""
+        from .base import player_pos
+        from .camp import _ovr, camp_pool
+        team = getattr(_gm(self.game), "user_team", None)
+        men = [(p, where) for p, where in camp_pool(team)
+               if int(getattr(p, "age", 99) or 99) <= 23]
+        men.sort(key=lambda m: -_ovr(m[0]))
+        out = []
+        for p, where in men:
+            stats = getattr(p, "stats", None)
+            nhl = where == "NHL"
+            out.append({
+                "player_id": str(getattr(p, "id", "")),
+                "name": str(getattr(p, "full_name", "?")),
+                "overall": 0, "draft_year": 0, "pos": player_pos(p),
+                "status": {"NHL": "In your line-up",
+                           "AHL": "On the farm"}.get(where, "Prospect"),
+                "gp": int(getattr(stats, "games_played", 0) or 0)
+                if nhl else 0,
+                "pts": int((getattr(stats, "goals", 0) or 0)
+                           + (getattr(stats, "assists", 0) or 0))
+                if nhl else 0, "w": 0, "timeline": []})
+        return out
 
     def _fill_homegrown(self):
-        if not hasattr(self, "_home_table"):
-            return
         import decision_journal as dj
-        league = _league(self.game)
-        user = _user_team_name(self.game)
+        mine = _user_team_name(self.game)
         rows = safe_call(
-            lambda: dj.homegrown(league, _gm(self.game), user),
+            lambda: dj.homegrown(_league(self.game), _gm(self.game), mine),
             [], context="decision_journal/homegrown") or []
-        self._home_rows = rows
-        clear_layout(self._home_tiles_host)
-        core = sum(1 for r in rows if "homegrown core" in r["status"])
-        nhl = sum(1 for r in rows if r["gp"] > 0)
-        self._home_tiles_host.addLayout(make_tiles([
-            ("Drafted by " + (user or "you"), str(len(rows))),
-            ("Reached the NHL", str(nhl)),
-            ("On your roster now", str(core)),
-            ("Combined NHL GP", f"{sum(r['gp'] for r in rows):,}"),
-        ]))
+        drafted = bool(rows)
+        rows = self._home_rows = rows or self._young_men()
+        clear_layout(self._home_tiles)
+        if drafted:
+            self._home_tiles.addLayout(make_tiles([
+                ("Drafted by you", str(len(rows))),
+                ("Reached the NHL", str(sum(r["gp"] > 0 for r in rows))),
+                ("In your line-up", str(sum(
+                    "homegrown core" in r["status"] for r in rows))),
+                ("NHL games between them",
+                 f"{sum(r['gp'] for r in rows):,}")]))
+        else:
+            self._home_tiles.addWidget(make_caption(
+                "You have not drafted anybody yet. Until then, these are "
+                "the men of 23 and under you took over."))
         table = self._home_table
         table.setSortingEnabled(False)
-        table.setRowCount(0)
-        by_id, _ = self._index
-        for r_i, r in enumerate(rows):
-            draft = (f"{r['draft_year']} #{r['overall']}"
-                     if r["draft_year"] else "—")
-            cells = [QTableWidgetItem(r["name"]),
-                     SortItem(draft, (r["draft_year"], r["overall"])),
-                     QTableWidgetItem(r["pos"] or "—"),
-                     QTableWidgetItem(r["status"]),
+        table.setRowCount(len(rows))
+        table.setColumnHidden(1, not drafted)
+        for i, r in enumerate(rows):
+            cells = [SortItem(r["name"]),
+                     SortItem(f"{r['draft_year']}, #{r['overall'] or '?'}"
+                              if r["draft_year"] else "\u2014",
+                              (r["draft_year"], r["overall"])),
+                     SortItem(r["pos"] or "\u2014"),
+                     SortItem(self._where(r["status"])),
                      SortItem(str(r["gp"]), r["gp"]),
-                     SortItem(str(r["pts"] or r["w"]),
-                              r["pts"] or r["w"]),
-                     QTableWidgetItem(r["now_team"] or "—")]
-            hit = by_id.get(str(r.get("player_id", "")))
+                     SortItem(f"{r['w']} wins" if r["w"] else str(r["pts"]),
+                              r["w"] or r["pts"])]
+            hit = self._index[0].get(str(r.get("player_id", "")))
             if hit:
                 cells[0].setData(Qt.UserRole, hit[0])
-            table.insertRow(r_i)
+                cells[0].setIcon(avatar_icon(hit[0]))
             for c, item in enumerate(cells):
-                item.setData(Qt.UserRole + 1, r_i)
-                table.setItem(r_i, c, item)
+                if c in (2, 4, 5):
+                    item.setTextAlignment(Qt.AlignCenter)
+                item.setData(Qt.UserRole + 1, i)
+                table.setItem(i, c, item)
+        head_like_column(table)
         table.setSortingEnabled(True)
-        table.sortByColumn(1, Qt.DescendingOrder)
+        if drafted:
+            table.sortByColumn(1, Qt.DescendingOrder)
         if rows:
             table.selectRow(0)
-            self._on_home_selected()
+            self._on_home()
         else:
             clear_layout(self._home_detail)
-            self._home_detail.addWidget(empty_state_panels(
-                self.game,
-                "No homegrown players on file yet.\n\nOnce your club "
-                "makes entry-draft picks, their drafted → development "
-                "→ NHL story is tracked here."))
+            self._home_detail.addWidget(make_caption(
+                "Nobody of 23 or under is in the club."))
 
-    def _on_home_selected(self):
-        sel = self._home_table.selectedItems()
-        if not sel:
-            return
-        r = sel[0].data(Qt.UserRole + 1)
-        if r is not None and 0 <= r < len(self._home_rows):
-            self._show_home_detail(self._home_rows[r])
+    @staticmethod
+    def _where(status):
+        return tidy(status).replace(
+            "NHL roster (homegrown core)", "In your line-up").replace(
+            "AHL affiliate", "On the farm").replace(
+            "Prospect pipeline", "Prospect").replace(
+            "Out of league pools", "Out of the league")
 
-    def _show_home_detail(self, row):
+    def _on_home(self):
+        row = self._picked(self._home_table, self._home_rows)
+        if row is not None:
+            self._show_home(row)
+
+    def _show_home(self, row):
+        from ..widgets.season_strip import StarCard
         lay = self._home_detail
         clear_layout(lay)
-        by_id, _ = self._index
-        hit = by_id.get(str(row.get("player_id", "")))
+        hit = self._index[0].get(str(row.get("player_id", "")))
+        drafted = (f"Drafted {row['draft_year']}, number "
+                   f"{row['overall'] or '?'}" if row["draft_year"] else
+                   f"{row['pos']}, here when you arrived")
         if hit:
-            player = hit[0]
-            lay.addWidget(self._link_button(
-                row["name"],
-                lambda p=player: self.main_window.show_player(p),
-                "Open player profile"))
+            p = hit[0]
+            card = StarCard(
+                p, self._where(row["status"]),
+                f"{row['w']} wins" if row["w"] else f"{row['pts']} pts",
+                f"{drafted}. {row['gp']} NHL games")
+            card.clicked.connect(self.main_window.show_player)
+            lay.addWidget(card)
+            from .fog_display import archetype_label, pot_band
+            team = getattr(_gm(self.game), "user_team", None)
+            facts = [("Age", getattr(p, "age", "?")),
+                     ("Plays", archetype_label(p)),
+                     ("Scouts see", safe_call(
+                         lambda: pot_band(p, team=team)[0], "\u2014",
+                         context="decision_journal/potential"))]
+            lay.addLayout(make_tiles([(k, str(v)) for k, v in facts]))
         else:
             lay.addWidget(make_section_header(row["name"], "title"))
-        lay.addWidget(make_caption(
-            f"{row['pos'] or ''} · drafted {row['draft_year'] or '?'} "
-            f"#{row['overall'] or '?'} · {row['status']} · "
-            f"{row['gp']} NHL GP · {row['pts']} pts"
-            + (f" · {row['w']} W" if row["w"] else "")))
-        lay.addWidget(make_section_header("Story so far"))
-        for event in row["timeline"] or ["No recorded milestones yet."]:
-            lab = QLabel(f"•  {event}")
+            lay.addWidget(make_caption(drafted))
+        lay.addWidget(make_section_header("His story so far"))
+        for event in row["timeline"] or [
+                "It starts the day he plays his first game for you."]:
+            lab = QLabel(plain(event))
             lab.setWordWrap(True)
             style_text(lab, "text", 13)
             lay.addWidget(lab)

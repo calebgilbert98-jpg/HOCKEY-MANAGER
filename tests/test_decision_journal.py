@@ -319,15 +319,14 @@ class TestScreen(unittest.TestCase):
         screen.show()
         screen.refresh()
         app.processEvents()
-        self.assertEqual(screen._tabs.count(), 3)
+        self.assertEqual(screen._tabs.count(), 2)
         self.assertGreaterEqual(screen._journal_table.rowCount(), 3)
-        self.assertGreaterEqual(screen._audit_table.rowCount(), 2)
         self.assertGreaterEqual(screen._home_table.rowCount(), 1)
         # Detail pane shows a verdict; name hyperlink opens profile.
         screen._journal_table.selectRow(0)
         app.processEvents()
         labels = [w.text() for w in screen.findChildren(QLabel)]
-        self.assertTrue(any("since:" in t for t in labels), labels[:5])
+        self.assertTrue(any("Since:" in t for t in labels), labels[:5])
         links = [w for w in screen.findChildren(QPushButton)
                  if w.text() in ("Screen Star", "Screen Kid",
                                  "Screen Plug", "Aces", "Bears")]
