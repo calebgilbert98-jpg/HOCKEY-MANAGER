@@ -13705,7 +13705,8 @@ NHL League Office""",
                 reentries=reentries)
         league.draft_prospects_year = year
         league.draft_reentries = []
-        self._family_news(league)
+        import hockey_families
+        hockey_families.class_news(self, league)
 
     def _deal_due_draft_class(self, rollover=False):
         """Finish a completed war-room draft, then deal the next class.
@@ -13823,7 +13824,8 @@ NHL League Office""",
                                       None) or [])
             print(f"Generated {len(self.league.draft_prospects)} draft prospects")
             self.league.draft_prospects_year = year
-            self._family_news(self.league)
+            import hockey_families
+            hockey_families.class_news(self, self.league)
             # Re-entries were folded into the class above; clear so they are
             # never double-added in a later draft.
             self.league.draft_reentries = []
@@ -14706,14 +14708,6 @@ NHL League Office""",
             return
         for story in rumour_mill.monthly(self.league):
             self.add_news(story["text"])
-
-    def _family_news(self, league):
-        """Somebody's little brother or boy is in the new draft class."""
-        import hockey_families
-        for _kid, words in hockey_families.into_the_class(league):
-            self.add_news(f"In this year's draft class: {words}.")
-        import star_pacts
-        star_pacts.class_friends(league)
 
     def _second_career_mail(self):
         """One of your own has retired and wants to stay in the game."""
