@@ -1295,7 +1295,8 @@ NHL League Office""",
         # Deterministic from the career seed; records persist in the
         # rivalry ledger wholesale, old saves never reach here.
         try:
-            from reputation_system import seed_gm_respect
+            from reputation_system import seed_gm_respect, seed_reputations
+            seed_reputations(teams)
             n = seed_gm_respect(rivs, teams,
                                 seed=getattr(self, "rng_seed", None))
             if n:
@@ -7890,16 +7891,8 @@ NHL League Office""",
                 if self.career.board.last_crisis:
                     self.add_news("🏛️ " + self.career.board.last_crisis)
 
-                # Dressing room mood swing
-                for p in (getattr(team, "roster", []) or []):
-                    m = getattr(p, "morale", 70) or 70
-                    h = getattr(p, "happiness", 70) or 70
-                    if user_won:
-                        p.morale = min(100, m + 5)
-                        p.happiness = min(100, h + 3)
-                    else:
-                        p.morale = max(1, m - 5)
-                        p.happiness = max(0, h - 3)
+                # The room takes a result like any other club's does
+                # (dressing_room.settle_morale), leaders included.
 
                 if self.career.board.sacked:
                     self._career_handle_sack()

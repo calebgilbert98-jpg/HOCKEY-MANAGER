@@ -270,6 +270,31 @@ def seed_player_reputation(player: Any) -> int:
     return player.reputation
 
 
+def seed_reputations(teams: List[Any]) -> int:
+    """Name players who have none: what his ability, years and leadership
+    would have earned him by now, on update_player_reputation's scale.
+    New careers started everyone at 0, a 95-rated star included, so nobody
+    could lead a room before the first season ended. Anyone with a
+    reputation or a history of one is left alone. Returns how many."""
+    named = 0
+    for team in teams or []:
+        for bucket in ("roster", "ahl_roster"):
+            for player in getattr(team, bucket, None) or []:
+                if getattr(player, "reputation", 0) \
+                        or getattr(player, "reputation_history", None):
+                    continue
+                age = int(getattr(player, "age", 25) or 25)
+                leads = float(getattr(player, "leadership", 50) or 50) / 100
+                skill = (float(player.overall_rating()) - 60) / 30
+                earned = (45 * max(0.0, min(1.0, skill))
+                          + leads * (25 if age >= VETERAN_AGE else 10)
+                          + max(0, min(10, age - 20)))
+                player.reputation = max(seed_player_reputation(player),
+                                        min(REPUTATION_MAX, int(earned)))
+                named += 1
+    return named
+
+
 def seed_staff_reputation(staff: Any) -> int:
     """Seed a 0-100 career reputation from staff reputation.
 
@@ -846,6 +871,19 @@ def hierarchy_score(player: Any) -> float:
         return 0.0
 
 
+def leader_strength(roster: List[Any]) -> float:
+    """How well a room is led, 0 to 1: the pull of its leaders, less when
+    they are unhappy themselves. An ordinary NHL room is about 0.5."""
+    leaders = team_hierarchy(roster).get("Team Leaders", []) if roster else []
+    if not leaders:
+        return 0.5
+    pull = sum(hierarchy_score(p) for p in leaders) / len(leaders)
+    happy = sum(float(getattr(p, "happiness", 70) or 70)
+                for p in leaders) / len(leaders)
+    strength = max(0.0, min(1.0, (pull - 50) / 35))
+    return strength * max(0.0, min(1.0, (happy - 35) / 30))
+
+
 def team_hierarchy(roster: List[Any]) -> Dict[str, List[Any]]:
     """FM-style dressing-room hierarchy. Top ~4 by influence lead the room.
 
@@ -1183,9 +1221,24 @@ def room_status(entity: Any, team_context: Optional[Dict[str, Any]] = None,
                         factors.append(("Team leaders tuned out", 0.20))
                     elif lh < 65:
                         factors.append(("Team leaders wavering", 0.10))
+                # Good ones sell his message; a room without any is his
+                # problem alone.
+                led = leader_strength(roster)
+                if led > 0.5:
+                    mitigations.append(
+                        ("Leaders behind him", round((led - 0.5) * 0.6, 3)))
+                elif led < 0.3:
+                    factors.append(
+                        ("Nobody leads the room", round((0.3 - led) * 0.4, 3)))
             # 8. Brash accelerant -- public fights burn faster ----------------
             if brash:
                 factors.append(("Brash personality accelerant", 0.10))
+            # Mitigation: a great coach holds a room a good one would lose --
+            voice = sum(float(getattr(entity, a, 60) or 60) for a in (
+                "man_management", "motivating", "leadership")) / 3
+            if voice > 60:
+                mitigations.append(
+                    ("Commands the room", round((voice - 60) / 40 * 0.35, 3)))
             # Mitigation: banked goodwill -------------------------------------
             if (entity.career_reputation or 0) >= 75:
                 mitigations.append(("Championship goodwill", 0.25))
@@ -1361,6 +1414,7 @@ def room_implications_monthly_tick(app) -> int:
         teams = list(getattr(league, "teams", None) or [])
     except Exception:
         return 0
+    seed_reputations(teams)     # careers begun before new games did this
     for team in teams:
         try:
             if getattr(team, "league_name",

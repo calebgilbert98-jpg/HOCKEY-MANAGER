@@ -1955,14 +1955,23 @@ def give_talk(team: Any, tone: str, context: Dict[str, Any],
 MORALE_SETTLE = 0.05
 
 
-def usual_morale(player: Any, team: Any, senior: bool = True) -> float:
+def usual_morale(player: Any, team: Any, senior: bool = True,
+                 led: Any = None) -> float:
     """Where a player's morale sits when nothing special happened: higher
-    on a winning club and for a man happy with his lot, lower otherwise."""
+    on a winning club and for a man happy with his lot, lower otherwise.
+    Good leaders take the edge off a bad run, and a room without any feels
+    it more. `led` is the room's leader_strength, if already known."""
     level = 70.0
     recent = list(getattr(team, "recent_results", None) or [])[-10:]
     if senior and len(recent) >= 5:
         points = sum({"W": 2, "OTL": 1}.get(r, 0) for r in recent)
-        level += (points / (2.0 * len(recent)) - 0.55) * 30.0
+        run = (points / (2.0 * len(recent)) - 0.55) * 30.0
+        if run < 0:
+            if led is None:
+                from reputation_system import leader_strength
+                led = leader_strength(_roster(team))
+            run *= 1.3 - 0.6 * led
+        level += run
     happy = getattr(player, "happiness", 70)
     level += ((70 if happy is None else float(happy)) - 70.0) * 0.3
     return max(45.0, min(88.0, level))
@@ -1970,13 +1979,15 @@ def usual_morale(player: Any, team: Any, senior: bool = True) -> float:
 
 def settle_morale(league: Any) -> None:
     """Once a day: every player's morale drifts towards his usual mood."""
+    from reputation_system import leader_strength
     for team in getattr(league, "teams", None) or ():
+        led = leader_strength(_roster(team))
         for bucket, senior in (("roster", True), ("ahl_roster", False)):
             for p in getattr(team, bucket, None) or ():
                 try:
                     now = float(getattr(p, "morale", 70) or 70)
                     p.morale = round(now + MORALE_SETTLE * (
-                        usual_morale(p, team, senior) - now), 2)
+                        usual_morale(p, team, senior, led) - now), 2)
                 except Exception:
                     continue
 
