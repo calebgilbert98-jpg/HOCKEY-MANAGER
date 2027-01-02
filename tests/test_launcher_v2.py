@@ -262,3 +262,17 @@ def test_launcher_window_states(tmp_path):
         assert label in win.primary.text()
         assert not win.grab().isNull()
         win.close()
+
+
+def test_whats_new_is_a_list():
+    """Chris, 2027-01-02: the notes ran together into one paragraph."""
+    from PySide6.QtWidgets import QApplication, QLabel
+
+    from native_ui.launcher_app import LauncherWindow
+    _app = QApplication.instance() or QApplication([])
+    win = LauncherWindow(demo=True)
+    card = win._note_card({"version": "1.0.0", "date": "", "body":
+                           "- One thing; with more.\n- Another."}, True)
+    words = [w.text() for w in card.findChildren(QLabel)]
+    assert "\u2022  One thing; with more.\n\u2022  Another." in words
+    win.close()
