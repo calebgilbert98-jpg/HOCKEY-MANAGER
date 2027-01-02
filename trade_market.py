@@ -1862,6 +1862,148 @@ def _attach_cap_dump_sweetener(app, league, seller, player, listing, ask):
         return ask
 
 
+def in_trouble(player, seller) -> bool:
+    """The whole league knows he and his club are not getting on."""
+    import fallouts
+    return bool(getattr(player, "transfer_requested", False)) or (
+        fallouts.stage_of(player, seller) or 0) >= fallouts.LEAK
+
+
+#: The men a club is built around: how many of each it would not break up.
+TOP_MEN = {"F": 6, "D": 3, "G": 1}
+
+
+def _group(player) -> str:
+    pos = _pos_code(player)
+    return "G" if pos == "G" else "D" if pos in ("D", "LD", "RD") else "F"
+
+
+def _seen(team, player) -> float:
+    """How good he is, in this club's eyes."""
+    import trade_engine as te
+    return float(te._perceived_ovr(player, team))
+
+
+def _top_men(team) -> dict:
+    """{group: its best, best first}, in the club's own eyes."""
+    groups = {"F": [], "D": [], "G": []}
+    for p in getattr(team, "roster", None) or ():
+        groups[_group(p)].append(p)
+    return {g: sorted(men, key=lambda p: -_seen(team, p))[:TOP_MEN[g]]
+            for g, men in groups.items()}
+
+
+def worth_overpaying(bidder, player) -> bool:
+    """Full price and more is for a difference maker: a man who would walk
+    into the heart of this lineup, clearly better than the last man there,
+    and not one on his last legs (Chris, 2027-01-02)."""
+    if int(getattr(player, "age", 27) or 27) >= 33:
+        return False
+    group = _group(player)
+    men = _top_men(bidder)[group]
+    return len(men) < TOP_MEN[group] or \
+        _seen(bidder, player) >= _seen(bidder, men[-1]) + 2
+
+
+def would_break_up(bidder, player, asset) -> bool:
+    """A club going for it doesn't pay with the team it is going for it
+    with. One of its top men may go only the other way round: a lesser man
+    at the same spot, for a better one."""
+    men = _top_men(bidder)
+    group = next((g for g, top in men.items()
+                  if any(p is asset for p in top)), None)
+    if group is None:
+        return False
+    return group != _group(player) or \
+        _seen(bidder, asset) > _seen(bidder, player) - 2
+
+
+LINEUP = {"F": 12, "D": 6, "G": 1}
+
+
+def lineup_change(team, leaving, coming) -> float:
+    """What a deal does to the men who dress, in rating points a man, in
+    this club's own eyes. Below zero, the team is worse tonight."""
+    def total(men):
+        groups = {"F": [], "D": [], "G": []}
+        for p in men:
+            groups[_group(p)].append(_seen(team, p))
+        return sum(sum(sorted(g, reverse=True)[:LINEUP[k]])
+                   for k, g in groups.items())
+    now = list(getattr(team, "roster", None) or ())
+    gone = {id(p) for p in leaving}
+    after = [p for p in now if id(p) not in gone] + list(coming)
+    return (total(after) - total(now)) / sum(LINEUP.values())
+
+
+def who_is_calling(app, league, bidder, seller, player, rounds=0,
+                   n_bidders=1) -> tuple:
+    """(share of the full price, kind, words) when a club calls about a man
+    in trouble. Each GM reads the same mess his own way (Chris, 2026-12-31);
+    it used to be one discount for everybody. Share 0: he stays out of it."""
+    import reputation_system as rs
+    import trade_engine as te
+    ident = _gm_identity(app, bidder)
+    bold = float(getattr(ident, "aggression", 0.5) or 0.5)
+    calm = float(getattr(ident, "patience", 0.5) or 0.5)
+    regard = rs.gm_gm_respect(league, bidder, seller)
+    heat = rs.gm_gm_heat(league, seller, bidder)
+    tier = _belief_tier_index(player, bidder)       # 0 is the best
+    needs = _pos_code(player) in te.team_needs(bidder)[:2]
+    stance = _call_stance(app, bidder)
+    chair = getattr(getattr(getattr(app, "game_manager", None) or app,
+                            "ai_manager", None), "gm_security", None) or {}
+    seat = chair.get(getattr(bidder, "team_name", ""))
+    if heat >= 40 or regard <= 25:
+        share, kind, words = 0.60, "grudge", "He hasn't forgotten you"
+    elif getattr(seat, "hot_seat", False) and tier <= 2 \
+            and worth_overpaying(bidder, player):
+        share, kind, words = 1.15, "hot seat", \
+            "His job is on the line and he wants a star"
+    elif stance == "buyer" and needs and worth_overpaying(bidder, player):
+        share, kind, words = 1.05, "contender", \
+            "He has a hole to fill and a Cup to chase"
+    elif regard >= 65:
+        share, kind, words = 0.97, "respect", "A fair offer, no games"
+    elif calm >= 0.65 and bold < 0.45:
+        return 0.0, "cautious", "He wants no part of the drama"
+    elif bold >= 0.6:
+        share, kind, words = max(0.55, 0.75 - 0.05 * rounds), "shark", \
+            "He smells blood"
+    else:
+        share, kind, words = 0.85, "plain", ""
+    if n_bidders >= 3:          # nobody steals him with others at the table
+        share = max(share, 0.95)
+    return share, kind, words
+
+
+def _call_stance(app, team) -> str:
+    import trade_storylines as tsl
+    try:
+        return tsl.stance(app, getattr(team, "team_name", "")) or "neutral"
+    except Exception:
+        return "neutral"
+
+
+def _maybe_leak(app, league, listing, bidder, seller, player, today) -> bool:
+    """A GM with a grudge tells the press you are shopping him, once."""
+    import fallouts
+    if listing.get("leaked") or in_trouble(player, seller):
+        return False
+    if who_is_calling(app, league, bidder, seller, player)[1] != "grudge" \
+            or random.random() >= 0.35:
+        return False
+    listing["leaked"] = True
+    fallouts.push(player, seller, 12, "unhappy", today)
+    try:
+        player.happiness = max(0, float(getattr(player, "happiness", 70)) - 4)
+    except (TypeError, ValueError):
+        pass
+    _news(app, f"RUMOR: {getattr(seller, 'team_name', '?')} are shopping "
+               f"{_player_label(player)}, and word got out.", rumor=True)
+    return True
+
+
 #: The least an AI seller takes, as a share of what it thinks he is worth.
 SELLER_FLOOR = 0.85
 
@@ -1945,7 +2087,7 @@ def _fitted_bid(cands, target, value, fits):
 
 
 def build_bid(app, league, bidder, player, seller, ask_points, n_bidders=1,
-              allow_retention=True, at_least=0.0):
+              allow_retention=True, at_least=0.0, rounds=0):
     """Build one opening offer sized to ask x eagerness. Returns a list of
     live asset objects (owned by bidder) or []. Never raises. Read-only
     until the caller executes, except filing the bidder's bounded pro
@@ -2038,7 +2180,26 @@ def build_bid(app, league, bidder, player, seller, ask_points, n_bidders=1,
         if _g_verdict == "closed":
             return []
         target *= _g_tax
+        if in_trouble(player, seller):
+            # His own price for the mess, in place of the flat cut.
+            _share, _kind, _words = who_is_calling(
+                app, league, bidder, seller, player, rounds, _nb)
+            if not _share:
+                return Bid()
+            target = _g_tax * _share * _worth_to(bidder, [player]) \
+                / max(0.5, te._trade_request_mult(player))
+        # He aims at what he can justify, not past it.
+        _most = (1.15 + 0.20 * _desp) * _worth_to(bidder, [player])
+        if _most > 0:
+            target = min(target, _most)
         target = max(target, float(at_least or 0))
+        _going_for_it = _call_stance(app, bidder) in ("buyer", "bubble")
+
+        def _keeps_team(assets):
+            """A club going for it never comes out of a deal weaker."""
+            return not _going_for_it or lineup_change(
+                bidder, [a for a in assets if not isinstance(a, DraftPick)],
+                [player]) >= 0
         # Candidate assets: own tradeable picks (round 1-4), prospects,
         # then roster depth. Never the untouchable core (top-3 by value).
         # Beta9: asset values for this bidder are read repeatedly
@@ -2076,6 +2237,9 @@ def build_bid(app, league, bidder, player, seller, ask_points, n_bidders=1,
                     continue
             vals.sort(key=lambda t: t[0], reverse=True)
             core_ids = {p.id for _v, p in vals[:3]}
+            if _going_for_it:
+                core_ids |= {p.id for _v, p in vals
+                             if would_break_up(bidder, player, p)}
             # D31 (Wave B): the untouchable core is a franchise tier, not a
             # top-3 cutoff -- an UNTOUCHABLE-tier piece (franchise_score 80+,
             # GM-relative) is never offered, however the value list sorts.
@@ -2160,7 +2324,8 @@ def build_bid(app, league, bidder, player, seller, ask_points, n_bidders=1,
         if total < 0.9 * target:
             def _fits(assets):
                 try:
-                    return bool(te._cap_ok_after(bidder, assets, [player]))
+                    return _keeps_team(assets) and bool(
+                        te._cap_ok_after(bidder, assets, [player]))
                 except Exception:
                     return True
             for pool in ([c for c in cands if c[0] != "depth"], cands):
@@ -2210,17 +2375,29 @@ def build_bid(app, league, bidder, player, seller, ask_points, n_bidders=1,
                 app, league, bidder, player, seller, chosen, cands,
                 target, retention=retention or None)
             chosen = list(chosen)
+            # The bigger package is priced for the seller. The buyer still
+            # has to fit the man under the cap.
+            if chosen and not _whole_ok(chosen, retention):
+                chosen = list(plain)
         # A package shape or a franchise price never talks a buyer into a
         # fleecing: less than that, or no offer.
-        if chosen and too_dear_for_buyer(bidder, player, chosen, _desp,
-                                         retention):
+        if chosen and (not _keeps_team(chosen) or too_dear_for_buyer(
+                bidder, player, chosen, _desp, retention)):
             chosen = max((_affordable(
                 bidder, player, offer, target, _desp, retention,
-                lambda c: _whole_ok(c, retention))
+                lambda c: _keeps_team(c) and _whole_ok(c, retention))
                 for offer in (chosen, plain)),
                 key=lambda c: _worth_to(bidder, c))
             if not chosen:
                 return Bid()
+        # The seller takes salary back too. Deadline day and the calls about
+        # a hole in the lineup go straight from here to the deal.
+        if chosen and not _human_managed(seller) and not _both_fit(
+                seller, bidder, [player], chosen, retention or None):
+            if not plain or not _both_fit(
+                    seller, bidder, [player], plain, retention or None):
+                return Bid()
+            chosen = plain
         return Bid(chosen, retention)
     except Exception:
         return Bid()
@@ -2325,7 +2502,9 @@ def _evaluate_round(app, league, market, listing, today, ramp, tick=False,
                                            esc_mult=params.get("esc_mult", 1.0))
                 if assets is None:
                     assets = build_bid(app, league, bidder, player, seller,
-                                       ask, n_bidders=len(bidders))
+                                       ask, n_bidders=len(bidders),
+                                       rounds=int(listing.get("rounds", 0)
+                                                  or 0))
                 if assets and _DAY is not None:
                     _DAY["offers"] += 1
                 if not assets:
@@ -2333,6 +2512,8 @@ def _evaluate_round(app, league, market, listing, today, ramp, tick=False,
                 # User sale: no engine evaluation here -- the best bid goes
                 # to the user as a real negotiation offer.
                 if user_sale:
+                    _maybe_leak(app, league, listing, bidder, seller, player,
+                                today)
                     user_bids.append((bidder, list(assets)))
                     continue
                 # Clause waiver for the piece (mirrors deadline path). The
@@ -2649,8 +2830,14 @@ def _escalate_bid(app, league, listing, bidder, player, seller, ask,
         if random.random() > gate:
             return None  # GM walks from the counter
         # He came up short last time: this offer meets the seller's price.
+        # Nobody raises his own bid to please you, though: that is yours to
+        # haggle over.
+        yours = seller is getattr(app, "user_team", None) \
+            or _human_managed(seller)
         base = build_bid(app, league, bidder, player, seller, ask,
-                         at_least=1.05 * seller_floor(seller, player, listing))
+                         at_least=0.0 if yours else 1.05 * seller_floor(
+                             seller, player, listing),
+                         rounds=int(listing.get("rounds", 0) or 0))
         if not base:
             return None
         base_ids = set()
@@ -2681,6 +2868,11 @@ def _escalate_bid(app, league, listing, bidder, player, seller, ask,
                     continue
             except Exception:
                 pass
+            if _call_stance(app, bidder) in ("buyer", "bubble") and (
+                    would_break_up(bidder, player, live) or lineup_change(
+                        bidder, [a for a in base + [live]
+                                 if not te._is_pick(a)], [player]) < 0):
+                continue
             if len(base) >= MAX_BID_ASSETS:
                 break
             base.append(live)
@@ -2689,6 +2881,16 @@ def _escalate_bid(app, league, listing, bidder, player, seller, ask,
         return base
     except Exception:
         return None
+
+
+def _both_fit(seller, bidder, gives, gets, retention=None) -> bool:
+    """Two computer clubs only make a deal both can carry under the cap. One
+    that couldn't used to bury half its lineup the same night: outside the
+    buyout window a man sent down only saves about a million."""
+    import trade_engine as te
+    te.invalidate_day_cache(seller, bidder)     # today's books, not this
+    return (te._cap_ok_after(seller, gives, gets, retention=retention)
+            and te._cap_ok_after(bidder, gets, gives, retention=retention))
 
 
 def _execute_market_deal(app, league, listing, player, seller, bidder, assets, today):
@@ -2737,6 +2939,11 @@ def _execute_market_deal(app, league, listing, player, seller, bidder, assets, t
                     seller_assets.append(_live)
         except Exception:
             pass
+        if not _both_fit(seller, bidder, seller_assets, list(assets),
+                         getattr(assets, "retention", None) or None):
+            _clear_waiver(player)
+            listing["note"] = f"{bname} can't fit him under the cap"
+            return False
         trade = te.execute_trade(
             seller, bidder, seller_assets, list(assets),
             date_str=_iso(today), league=getattr(app, "league", None),
@@ -2977,10 +3184,11 @@ def ambition_agitation_tick(app):
                         continue
                     # Cup-chasing star, losing team: monthly agitation roll.
                     if random.random() < 0.25:
-                        p.transfer_requested = True
+                        # It builds up first: fallouts.py decides if he asks.
+                        import fallouts
+                        fallouts.push(p, team, 12, "cup", getattr(
+                            app, "current_date", None))
                         fired += 1
-                        _news(app, f"TRADE REQUEST: {_player_label(p)} wants "
-                                   f"out of {tname} -- chasing a Cup.", rumor=False)
                 except Exception:
                     continue
         return fired
@@ -3013,8 +3221,14 @@ def _deliver_user_offer(app, league, market, listing, bidder, assets, today):
         _neg = None
         try:
             import trade_negotiation as tneg
-            _neg = tneg.incoming_offer(app, bidder, list(assets),
-                                       player_wanted=player)
+            _own, _words = getattr(app, "user_team", None), ""
+            if _own is not None and in_trouble(player, _own):
+                _words = who_is_calling(
+                    app, league, bidder, _own, player,
+                    int(listing.get("rounds", 0) or 0))[2]
+            _neg = tneg.incoming_offer(
+                app, bidder, list(assets), player_wanted=player,
+                read=_words)
         except Exception as e:
             print(f"user offer deliver failed (non-fatal): {e}")
         try:

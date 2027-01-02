@@ -1601,7 +1601,9 @@ _TALENT_GUARD = 12.0   # heater's overall within 12 of the target line's mean
 
 def _gp(p: Any) -> int:
     try:
-        return int(getattr(p, "games_played", 0) or 0)
+        stats = getattr(p, "stats", None)
+        return int(getattr(stats, "games_played", 0)
+                   or getattr(p, "games_played", 0) or 0)
     except Exception:
         return 0
 

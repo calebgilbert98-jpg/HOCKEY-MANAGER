@@ -75,6 +75,50 @@ def mark_playoff_race(league: Any) -> None:
 # Pregame crowd
 # ---------------------------------------------------------------------------
 
+def _town(team: Any) -> float:
+    from where_to_live import ORDINARY_TOWN, hockey_town
+    try:
+        return hockey_town(team)
+    except Exception:
+        return ORDINARY_TOWN
+
+
+def _going(team: Any) -> float:
+    """-0.5 to 0.5: how the season is going, once there is one."""
+    try:
+        games = int(getattr(team, "games_played", 0) or 0)
+        if games < 8:
+            return 0.0
+        points = (2.0 * float(getattr(team, "wins", 0) or 0)
+                  + float(getattr(team, "ot_losses", 0) or 0))
+        # A .560 club is an ordinary one: the overtime point.
+        return max(-0.5, min(0.5, points / (2.0 * games) - 0.56))
+    except Exception:
+        return 0.0
+
+
+def crowd_shift(player: Any, sim: Any) -> float:
+    """Composite points the building gives or costs one man. His own crowd
+    lifts him while it is behind him. When it turns, and in somebody
+    else's loud barn, it depends on his nerve: some tighten up, and some
+    enjoy it. About nothing for an ordinary man in an ordinary place."""
+    crowd = getattr(sim, "crowd", None)
+    if not crowd:
+        return 0.0
+    from attribute_composites import nerve_of
+    loud = max(0.0, min(1.0, crowd["energy"] / 100.0))
+    mood = max(-1.0, min(1.0, crowd["mood"] / 100.0))
+    weight = 0.5 + 0.8 * crowd.get("town", 0.65)
+    at_home = getattr(player, "team_name", "") == getattr(
+        getattr(sim, "home_team", None), "team_name", None)
+    if at_home and mood >= 0.0:
+        return 0.35 * loud * mood * weight
+    nerve = nerve_of(player)
+    if at_home:
+        return 1.2 * loud * -mood * weight * (nerve - 0.25)
+    return 1.1 * loud * max(0.0, mood) * weight * (nerve - 0.1)
+
+
 def pregame_crowd(home_team: Any, away_team: Any, ledger: Any = None,
                   is_playoff: bool = False, series_game: int = 1,
                   elimination_game: bool = False,
@@ -210,6 +254,20 @@ def pregame_crowd(home_team: Any, away_team: Any, ledger: Any = None,
         energy += 4.0
         mood += 5.0
 
+    # --- what kind of town it is ---------------------------------------------
+    # A mecca is loud on any Tuesday and lets its own men hear it when they
+    # lose. A fair-weather market turns up, and turns loud, for winners.
+    town, going = _town(home_team), _going(home_team)
+    energy += (town - 0.65) * 24.0 + (1.0 - town) * going * 34.0
+    if going < 0.0:
+        mood += going * town * 70.0
+        if town >= 0.8 and going <= -0.12:
+            drivers.append("A demanding crowd")
+        elif town <= 0.5 and going <= -0.12:
+            drivers.append("A quiet, fair-weather crowd")
+    elif going >= 0.12 and town <= 0.5:
+        drivers.append("The winners are in fashion")
+
     # --- persistent fan sentiment: the slow stock beneath the night (D34) ----
     # A fanbase that loves its team is louder and more forgiving; one that
     # has turned makes the building nervous. 60 = content baseline.
@@ -269,6 +327,7 @@ def pregame_crowd(home_team: Any, away_team: Any, ledger: Any = None,
     return {
         "energy": energy,
         "mood": mood,          # home perspective
+        "town": town,          # how much the place lives its hockey
         "drivers": drivers,
         "big_game": big_game,
     }

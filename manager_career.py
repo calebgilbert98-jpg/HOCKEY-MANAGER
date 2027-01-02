@@ -578,7 +578,8 @@ class BoardSystem:
         self.last_review = body
         return headline, body
 
-    def request_patience(self, today_iso: str) -> Tuple[bool, str, str]:
+    def request_patience(self, today_iso: str,
+                         team: Any = None) -> Tuple[bool, str, str]:
         """Ask the owner for time. A GM-initiated meeting when the walls are
         closing in.
 
@@ -603,6 +604,9 @@ class BoardSystem:
         if self.inherited_rebuild:
             chance += 0.05
         chance -= 0.15 * self.patience_refusals
+        import room_talk
+        harder, asked = room_talk.owner_asks(team) if team else (0.0, "")
+        chance -= harder
         chance = max(0.05, min(0.95, chance))
         self.patience_cooldown_until = self._add_days(today_iso, 120)
         if _r.random() < chance:
@@ -611,7 +615,7 @@ class BoardSystem:
             headline = "The owner backs you — publicly"
             body = (arch["grant_line"] + " For the next 60 days the board "
                     "will judge the trend, not the week. The dressing room "
-                    "settles knowing the manager is safe.")
+                    "settles knowing the manager is safe." + asked)
             return (True, headline, body)
         self.patience_refusals += 1
         self.refusal_hangover_until = self._add_days(today_iso, 60)
@@ -619,7 +623,7 @@ class BoardSystem:
         headline = "The owner refuses to wait"
         body = (arch["refuse_line"] + " The refusal is public. For the next "
                 "60 days every setback will sting more — you asked for time "
-                "and the answer was no.")
+                "and the answer was no." + asked)
         return (False, headline, body)
 
     def patience_status(self, today_iso: str = "") -> str:
@@ -1028,8 +1032,10 @@ def update_player_happiness(player, team_games_played: int,
 
     # Transfer request trigger
     if happiness < 25 and concern > 70 and not getattr(player, "transfer_requested", False):
-        player.transfer_requested = True
-        events.append(f"TRANSFER REQUEST: {player.first_name} {player.last_name} has asked to leave the club.")
+        # It builds up first: fallouts.py decides if he asks to leave.
+        import fallouts
+        if team is not None:
+            fallouts.push(player, team, 12, "scratched")
 
     # Morale follows happiness loosely (both 1-100)
     morale = getattr(player, "morale", 70) or 70
@@ -1162,6 +1168,9 @@ def chat_with_player(player, action: str, today=None) -> Tuple[str, Dict[str, in
             text = f"{name} reacted badly to the criticism. His agent called to complain."
     elif action == "promise_icetime":
         player.promise_made = "more_icetime"
+        player.promise_date = str(today)[:10]
+        import fallouts
+        fallouts.calm(player, 25)
         dh, dm, dc = 10, 5, -25
         effects["concern"] = dc
         text = f"You promised {name} more ice time. He'll be watching your line selections."
@@ -1193,6 +1202,8 @@ def chat_with_player(player, action: str, today=None) -> Tuple[str, Dict[str, in
 
     effects["happiness"] = dh
     effects["morale"] = dm
+    import fallouts
+    fallouts.calm(player, 1.5 * dh)     # a talk cools a dispute, or feeds it
     player.happiness = max(0, min(100, happiness + dh))
     player.morale = max(1, min(100, morale + dm))
     if effects["concern"]:

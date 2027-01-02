@@ -241,6 +241,11 @@ def unit_factor(ctx, attackers, defenders, off_team, def_team,
             # not marked down for playing in a weaker league.
             value *= UNIT_PAR["ev"] / unit_efficiency(
                 defenders, "ev", sim=ctx, team=def_team)
+        if not pp:          # the power play counts its own (power_play)
+            from pair_chemistry import unit_mult
+            value *= unit_mult(attackers)
+            if side == "ev" and defenders:
+                value /= unit_mult(defenders)
         if pp:
             # Holding the zone, and what the box takes away.
             value *= (pp_zone_sustenance(attackers, sim=ctx, team=off_team)
@@ -294,11 +299,13 @@ def faceoff_factor(ctx, mine, theirs, my_team, their_team,
 
 def hit_factor(ctx, hitter, victim, team, victim_team) -> float:
     """Landing a check. Between two men with history it is payback."""
+    import game_intensity
+    night = game_intensity.hits(ctx, team)
     if victim is None:
-        return composite(hitter, "physicality", ctx, team)
+        return night * composite(hitter, "physicality", ctx, team)
     name = ("settle_the_score" if feud_between(ctx, hitter, victim)
             else "open_ice_hit")
-    return battle(name, [hitter], [victim], ctx, team, victim_team)
+    return night * battle(name, [hitter], [victim], ctx, team, victim_team)
 
 
 def fight_factor(ctx, fighter, other, team, other_team) -> float:
@@ -331,7 +338,8 @@ def penalty_factor(ctx, offender, victim, team, victim_team) -> float:
     if victim is not None:
         factor = battle("draw_penalty", [victim], [offender], ctx,
                         victim_team, team)
-    return factor
+    import game_intensity
+    return factor * game_intensity.penalties(ctx, offender)
 
 
 def goalie_puck_factor(ctx, goalie, forechecker, def_team, off_team) -> float:
