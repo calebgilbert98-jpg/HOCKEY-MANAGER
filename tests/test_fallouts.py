@@ -181,6 +181,8 @@ def test_it_is_saved_with_him(game):
 def split(game):
     """A public split between a player and his coach at the user's club."""
     team = game.user_team
+    for mate in team.roster:
+        mate.fallout = None
     p = team.roster[2]
     p.happiness = p.morale = 70
     fallouts.push(p, team, 80, "scratched", game.current_date)
@@ -280,3 +282,53 @@ def test_ai_clubs_answer_their_own(game):
     fallouts._reached(game, team, p, fallouts.MEETING, c, game.current_date)
     assert p.fallout["answered"] == fallouts.MEETING
     p.fallout = None
+
+
+# --- meetings, talks and the press (PD-58) ----------------------------------
+
+def test_what_you_tell_the_press_starts_or_calms_a_dispute(game):
+    import dressing_room
+    team = game.user_team
+    p = team.roster[3]
+    p.fallout = None
+    event = {"player_name": p.full_name}
+    name = dressing_room._event_player_names(event)
+    if p.full_name not in name:
+        event = NS(players_involved=[p.full_name], player=p.full_name,
+                   player_name=p.full_name)
+    dressing_room.cascade_on_press(team, event, "critical")
+    hot = p.fallout["heat"]
+    assert hot > 0 and p.fallout["why"] == "press"
+    dressing_room.cascade_on_press(team, event, "supportive")
+    assert p.fallout["heat"] < hot
+    p.fallout = None
+
+
+def test_a_coach_at_odds_with_a_leader_is_heard_less(split):
+    import dressing_room
+    import reputation_system as rs
+    game, team, p, coach = split
+    p.fallout = None
+    lead = rs.team_hierarchy(team.roster)["Team Leaders"][0]
+    before = dressing_room.talk_taste(team, lead)[0]
+    assert fallouts.talk_weight(team) == 0
+    fallouts.push(lead, team, 60, "coach", game.current_date)
+    lead.fallout["stage"] = fallouts.MEETING
+    assert fallouts.talk_weight(team) > 0
+    after, words = dressing_room.talk_taste(team, lead)
+    assert after["calm"] < before["calm"] or before["calm"] == -2
+    assert "odds" in words
+    lead.fallout = None
+
+
+def test_the_coach_brings_it_up_and_straight_talk_helps(split):
+    import coach_checkins
+    game, team, p, coach = split
+    room = coach_checkins.room_state(team)
+    assert room["messy"] and room["dispute"]["name"] == p.full_name
+    heat = p.fallout["heat"]
+    fallouts.after_checkin(team, "direct")
+    assert p.fallout["heat"] < heat
+    heat = p.fallout["heat"]
+    fallouts.after_checkin(team, "demand")
+    assert p.fallout["heat"] > heat

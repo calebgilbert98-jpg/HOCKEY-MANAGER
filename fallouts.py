@@ -37,6 +37,7 @@ CAUSES = {
     "losing": ("gm", 2.5, "all the losing"),
     "cup": ("gm", 4.5, "wanting a real shot at the Cup"),
     "unhappy": ("gm", 3.5, "how things are going for him here"),
+    "press": ("gm", 5.0, "what you said about him in public"),
 }
 
 
@@ -380,6 +381,10 @@ def _reached(app, team, player, stage, club, today):
             and league is not None:
         rs.record_coach_player_beef(rs._rivalry_store(league), coach, player,
                                     f"a public split over {about}")
+    board = getattr(getattr(app, "career", None), "board", None)
+    if loud and board is not None and team is getattr(
+            app, "user_team", None):
+        board.apply_press_board_effect(-1, today.isoformat())
     if hasattr(app, "add_news"):
         app.add_news(("\U0001f4e3 " if loud else "RUMOR: ") + line)
     told = _tell(app, team, player, stage,
@@ -391,6 +396,53 @@ def _reached(app, team, player, stage, club, today):
               "bothering him."))
     if not told:
         _ai_answer(app, team, player, club)
+
+
+# --- meetings, talks and the press (PD-58) -----------------------------------
+
+def open_ones(team, blames=None, stage=TENSION) -> list:
+    """Players with a dispute at this stage or past it, the worst first."""
+    found = [p for p in getattr(team, "roster", None) or ()
+             if (_state(p, team) or {}).get("stage") is not None
+             and p.fallout["stage"] >= stage
+             and blames in (None, p.fallout["with"])]
+    return sorted(found, key=lambda p: (-p.fallout["stage"],
+                                        -p.fallout["heat"]))
+
+
+def said_in_public(team, player, kind) -> None:
+    """What the GM told the press about him: "critical", "supportive" or
+    "controversial". Backing calms a dispute, a shot starts or feeds one."""
+    if kind == "supportive":
+        calm(player, 10)
+    elif kind in ("critical", "controversial"):
+        hurt = 16 if kind == "critical" else 8
+        push(player, team, hurt * (1.4 - tendencies(player)["patience"]),
+             "press")
+
+
+def coach_backed(team) -> None:
+    """You backed him in front of the cameras. His critics heard it."""
+    for player in open_ones(team, "coach"):
+        calm(player, -5)
+
+
+def talk_weight(team) -> float:
+    """What a coach loses in a team talk while leaders are against him."""
+    leaders = (_call("reputation_system", "team_hierarchy",
+                     getattr(team, "roster", None) or []) or {}).get(
+                         "Team Leaders", [])
+    against = [p for p in open_ones(team, "coach", MEETING)
+               if any(p is m for m in leaders)]
+    return 7.0 * min(3, len(against))
+
+
+def after_checkin(team, framing) -> None:
+    """The coach raised his problem players. Being straight with him gets
+    him to talk to them; demanding it lands on them."""
+    points = {"direct": 12, "support": 5, "demand": -6}.get(framing, 0)
+    for player in open_ones(team, "coach"):
+        calm(player, points)
 
 
 # --- your answer ------------------------------------------------------------
