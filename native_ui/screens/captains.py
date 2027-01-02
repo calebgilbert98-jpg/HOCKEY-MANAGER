@@ -13,10 +13,11 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt
 
+from manager_career import get_player_personality
+
 from .base import (BaseScreen, SortItem, make_table, player_pos,
                    decorate_player_row, pot_text, morale_text, health_text,
-                   avatar_icon, pos_pill, pill_label, ovr_pill, tier_label,
-                   form_text)
+                   avatar_icon, pos_pill, pill_label, ovr_pill, tier_label)
 from .fog_display import leadership_word
 from native_ui.dialogs import modal
 from native_ui.theme import style_text
@@ -106,8 +107,8 @@ class CaptainsScreen(BaseScreen):
 
         self._cand_table = make_table(
             ["PLAYER", "POS", "AGE", "OVR", "POT", "LEADERSHIP",
-             "FORM", "MORALE", "HEALTH", "CAP HIT"],
-            [248, 56, 48, 64, 96, 112, 72, 96, 96, 92])
+             "TEAMWORK", "PERSONALITY", "NHL GAMES", "MORALE"],
+            [248, 56, 48, 64, 96, 112, 104, 120, 100, 96])
         self._cand_table.setMinimumHeight(200)
         self._cand_table.cellClicked.connect(self._on_candidate_click)
         self._layout.addWidget(self._cand_table, 1)
@@ -159,10 +160,11 @@ class CaptainsScreen(BaseScreen):
                 return 50
 
     @staticmethod
-    def _cap_str(p):
-        c = getattr(p, "contract", None)
-        v = float(getattr(c, "cap_hit", 0) or getattr(c, "salary", 0) or 0)
-        return f"${v / 1e6:.2f}M" if v else "—"
+    def _personality(p):
+        try:
+            return get_player_personality(p)
+        except TypeError:       # an id from outside the game's own numbering
+            return "—"
 
     @staticmethod
     def _is_goalie(p):
@@ -256,20 +258,21 @@ class CaptainsScreen(BaseScreen):
                 str(self._overall(p)),
                 pot_text(p, team=team)[0],
                 leadership_word(self._leadership(p)),
-                form_text(p)[0],
+                leadership_word(getattr(p, "teamwork", None)),
+                self._personality(p),
+                str(int(getattr(p, "nhl_games_played", 0) or 0)),
                 morale_text(p)[0],
-                ("✚ " if health_text(p)[1] else "⚠ ") + health_text(p)[0],
-                self._cap_str(p),
             ]
             for col, val in enumerate(vals):
                 item = SortItem(val)
-                if col == 5:
-                    # Band rank only -- exact leadership stays fogged.
-                    item._sort_key = ("Quiet", "Average", "Solid",
+                if col in (5, 6):
+                    # Band rank only -- exact ratings stay fogged.
+                    item._sort_key = ("—", "Quiet", "Average", "Solid",
                                       "Strong", "Elite").index(val)
                     item.setData(Qt.UserRole, item._sort_key)
                     item.setToolTip(
-                        "Leadership band (Elite 85+ · Strong 75+ · "
+                        ("Leadership" if col == 5 else "Teamwork")
+                        + " band (Elite 85+ · Strong 75+ · "
                         "Solid 65+ · Average 50+ · Quiet below) — "
                         "exact rating is not shown.")
                 elif col >= 2:
