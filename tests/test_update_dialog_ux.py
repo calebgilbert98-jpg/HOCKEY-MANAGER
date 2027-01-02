@@ -62,7 +62,7 @@ def test_prompt_progress_done_states():
     assert_plain(d, "A new version is ready", "0.26.79", "0.26.78",
                  "Update now", "Not now", "saves")
     d.show_progress(42)
-    assert_plain(d, "Updating Puck Dynasty", "Downloading", "saves")
+    assert_plain(d, "Updating the game", "Downloading", "saves")
     assert d._bar.value() == 42
     assert not d._primary.isVisible()  # nothing to press, just wait
     d.reject()  # Esc mid-update must not close it

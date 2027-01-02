@@ -598,21 +598,9 @@ class TopBar(QWidget):
         layout.setSpacing(8)
 
         # Brand: the official PD logo
-        brand_box = QHBoxLayout()
-        brand_box.setSpacing(10)
         brand = BrandMark(LOGO, 38, look="app")
         self._brand = brand
-        # Approved menu identity: static HOCKEY MANAGER sub-brand.
-        # (Breadcrumb-under-brand replaced it and read as a redundant
-        # "HUB" on the hub / broke the approved main menu.)
-        brand_sub = QLabel("HOCKEY MANAGER")
-        brand_sub.setObjectName("brand-sub")
-        brand_sub.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Preferred)
-        self._brand_sub = brand_sub
-        self.breadcrumb = brand_sub
-        brand_box.addWidget(brand)
-        brand_box.addWidget(brand_sub)
-        layout.addLayout(brand_box)
+        layout.addWidget(brand)
         layout.addSpacing(12)
         self.back_btn = QPushButton("\u25c0")  # Lane C EHM back/forward
         self.back_btn.setObjectName("nav-btn")
@@ -835,7 +823,7 @@ class TopBar(QWidget):
         self.refresh_context()
 
     def set_team_accent(self, accent):
-        """Top-bar team accent: bottom rule, sub-brand, checked-nav
+        """Top-bar team accent: bottom rule, checked-nav
         underline.  The one place club colour runs app-wide; hub
         widgets below it use the constant HUB_POP palette."""
         if getattr(self, "_team_accent", None) == accent:
@@ -845,7 +833,6 @@ class TopBar(QWidget):
             self.setStyleSheet(
                 "QWidget#topbar { background-color: %s;"
                 " border-bottom: 1px solid %s; }"
-                "QLabel#brand-sub { color: %s; }"
                 "QPushButton#nav-btn:checked { color: #ffffff;"
                 " background-color: %s;"
                 " border-bottom: 3px solid %s; }"
@@ -866,7 +853,6 @@ class TopBar(QWidget):
                 " width: 26px; }"
                 % (HUB_SURFACE["panel"],
                    TOKENS["border"] if self.sidebar is not None else accent,
-                   accent,
                    HUB_SURFACE["head"], accent,
                    HUB_SURFACE["head"], HUB_SURFACE["head"], accent))
 
@@ -921,12 +907,11 @@ class TopBar(QWidget):
 
 
     def set_breadcrumb(self, section, screen_label):
-        """Record location; do NOT overwrite the HOCKEY MANAGER
-        sub-brand (redundant HUB breadcrumb in footage). Screen
-        identity bands already name the current screen."""
+        """Record location, shown only on hover: screen identity bands
+        already name the current screen."""
         parts = [p for p in (section, screen_label) if p]
         self._breadcrumb_text = " › ".join(parts) if parts else "HUB"
-        self.breadcrumb.setToolTip(self._breadcrumb_text)
+        self._brand.setToolTip(self._breadcrumb_text)
 
     def _apply_chrome_visibility(self):
         """INBOX/SAVE/GAME + section row: career-loaded only, off
@@ -956,7 +941,6 @@ class TopBar(QWidget):
         if holder is not None:
             holder.setVisible(side)
         self._brand.setVisible(not side)
-        self._brand_sub.setVisible(not side)
         for part in (self.jump, self.day_label, self.back_btn, self.fwd_btn):
             part.setVisible(side)
         self.page_title.setVisible(not whole and not self._loading)
@@ -1014,9 +998,6 @@ class TopBar(QWidget):
         narrow = w < 1450
         compact = w < 1280
         try:
-            # Breadcrumb stays visible at every width -- hiding the
-            # location cue on narrow windows was the complaint.
-            self._brand_sub.setVisible(True)
             self.layout().setSpacing(3 if compact else 4 if narrow else 8)
             self.layout().setContentsMargins(
                 6 if compact else 8 if narrow else 16, 8,

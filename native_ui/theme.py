@@ -179,11 +179,6 @@ QWidget#topbar {
     background-color: #0d1320;
     border-bottom: 2px solid #3B82F6;
 }
-QLabel#brand-sub {
-    color: #3B82F6;
-    font-size: 11px;
-    letter-spacing: 4px;
-}
 
 /* Only holds other things: no floor of its own */
 QWidget#bare { background: transparent; }
