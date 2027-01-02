@@ -6,6 +6,7 @@ What's new in Puck Dynasty 0.26.121
 - Your Assistant GM can get you to the salary floor with a full roster, and tells you what he did.
 - Morale is rebuilt: one list shows each player's mood and why, and Dressing Room is part of it now. Each player takes a team talk his own way.
 - Coach meetings and check-ins are conversations. Speeches, bag skates and press conferences need a rest before they work again.
+- Better coaches grow your players faster, and weak staffs slow them down.
 - An unhappy player asks for more in contract talks, and his agent walks away after three poor offers.
 - Lines shows the same five attributes for each position at every window size.
 - The second game you watch in a session starts fresh.

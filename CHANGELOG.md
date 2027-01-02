@@ -13,6 +13,7 @@ America/Halifax time.
 - Replay: Highlights shows fights and penalty shots.
 - Recall Picker: the list of your best NHL players has a clearer title.
 - A staff profile no longer shows someone from another club as your own.
+- Coaches count in how players grow each year. A strong staff speeds it up and a weak one slows it down, by up to a quarter. Computer clubs replace staff who leave; they used to run down to a handful.
 - Morale: the Room tab is new, in the style of Roster. One list shows every player's morale, what's on his mind and how he stands with the coach, with the men who need you first. Players who have asked to leave now show up there.
 - Room actions can't be spammed any more. Bag skates and coach advice had no limit, and a speech, a good practice and backing the room worked again every day. Each now has a wait, shown on its button: speech 10 days, practice 5, bag skate and backing the room 14, coach advice and role requests 7. A team talk still helps every game but lifts the mood for good once a week. You get four private chats a week, one per player. Swapping who sets the lines back and forth earns nothing.
 - Contract extensions: his mood is in the price now. A man who is unhappy asks up to 25% more, and one who has asked to leave won't talk until you win him back. His agent hears three offers he doesn't like, then stops for three weeks, so you can't creep up to his lowest yes. The page shows his price and the offers left instead of the exact lowest yes.

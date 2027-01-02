@@ -28,6 +28,9 @@ This module is the single market authority:
   ai_staff_market_pass(league)   -- offseason: AI clubs fill vacant
       chairs (HC / assistants / goalie coach / head scout) from the
       market, best affordable fit; then the poaching pass runs.
+  fill_support_chairs(league)    -- offseason, after that: every other
+      empty chair at an AI club (GM, scouts, specialists, medical, farm
+      bench), from the pool when he fits the budget, else a newcomer.
   replenish_pool(league)         -- candidate generation keeps every
       hireable role stocked as retirements/hires drain the pool.
   veteran_to_staff(player, ...)  -- a retiring veteran becomes a
@@ -53,7 +56,21 @@ POOL_FLOOR = {"Head Coach": 10, "General Manager": 8,
               "European Scout": 5, "Advance Scout": 4,
               "Analytics Director": 5, "Skills Coach": 5,
               "Power Play Coach": 5, "Penalty Kill Coach": 5,
-              "Video Coach": 4}
+              "Video Coach": 4, "Assistant General Manager": 6,
+              "Skating Coach": 6, "Conditioning Coach": 6,
+              "Strength & Conditioning Coach": 6}
+# The rest of an organization, on top of database_generator's NHL template:
+# an NHL club's farm staff, and the small staff clubs elsewhere are dealt.
+FARM_CHAIRS = (("Associate Coach", 1, 200_000),
+               ("Assistant Coach", 2, 120_000),
+               ("Goalie Coach", 1, 110_000),
+               ("Assistant General Manager", 1, 150_000))
+SMALL_CLUB_CHAIRS = (("General Manager", 1, 120_000),
+                     ("Head Coach", 1, 150_000),
+                     ("Assistant Coach", 1, 80_000))
+# How many pool candidates a club really looks at for a support chair.
+# A handful, or every club ends up with the same few stars.
+SUPPORT_SHORTLIST = 3
 MAX_VETERAN_CONVERSIONS_PER_YEAR = 12
 
 
@@ -363,8 +380,17 @@ def ai_staff_market_pass(league: Any, user_team: Any = None,
                 _free = [c for c in cands if c["source"] != "rival"]
                 if _free:
                     cands = _free
+                # One star coach used to cost a club its scouts. A club
+                # that can't spare the money promotes, or tries a newcomer.
+                cands = [c for c in cands if leaves_room(
+                    team, int(c["ask"] * 1.05), role_name)]
                 if not cands:
-                    break
+                    line = _fill_cheaply(team, role_by_name[role_name], rng)
+                    if not line:
+                        break
+                    news.append(line)
+                    have += 1
+                    continue
                 cands.sort(key=lambda c: _fit(c, team), reverse=True)
                 years = 3 if role_name == "Head Coach" else 2
                 hired = False
@@ -389,6 +415,118 @@ def ai_staff_market_pass(league: Any, user_team: Any = None,
                 if not hired:
                     break
     return news
+
+
+def _chairs_of(team: Any) -> List[Tuple[str, str, int, int]]:
+    """(assignment, role name, how many, base salary) for a full staff."""
+    league_name = str(getattr(team, "league_name", "") or "")
+    if league_name == "National Hockey League":
+        from database_generator import TEAM_STAFF_TEMPLATE
+        return ([("nhl", r.value, n, pay) for r, n, pay in TEAM_STAFF_TEMPLATE]
+                + [("ahl", r, n, pay) for r, n, pay in FARM_CHAIRS])
+    level = "ahl" if "American" in league_name else "nhl"
+    return [(level, r, n, pay) for r, n, pay in SMALL_CLUB_CHAIRS]
+
+
+def _empty_chairs(team: Any) -> List[Tuple[str, str, int]]:
+    chairs = _chairs_of(team)
+    levels = {level for level, _, _, _ in chairs}
+    have: Dict[Tuple[str, str], int] = {}
+    for s in (getattr(team, "staff", None) or []):
+        level = str(getattr(s, "assignment", "nhl") or "nhl")
+        if level not in levels:     # a one-bench club: the label is moot
+            level = chairs[0][0]
+        have[(level, _role(s))] = have.get((level, _role(s)), 0) + 1
+    return [(level, role, pay) for level, role, n, pay in chairs
+            for _ in range(n - have.get((level, role), 0))]
+
+
+def leaves_room(team: Any, salary: int, role_name: str) -> bool:
+    """Can an AI club pay this and still fill its other empty chairs?"""
+    rest = sum(pay for level, role, pay in _empty_chairs(team)
+               if (level, role) != ("nhl", role_name))
+    return can_afford(team, int(salary or 0) + rest)
+
+
+def _newcomer(role: Any, level: str, base: int, rng: Any) -> Any:
+    """Someone new to the league takes the job at the going rate."""
+    from draft_generator import FIRST_NAMES, LAST_NAMES
+    from game_classes import Staff, staff_salary_for
+    nation = rng.choice(("Canada", "Canada", "Canada", "USA", "USA",
+                         "Sweden", "Finland", "Czech Republic", "Russia"))
+    names = "Czech" if nation == "Czech Republic" else nation
+    age = rng.randint(30, 55)
+    s = Staff(first_name=rng.choice(FIRST_NAMES[names]),
+              last_name=rng.choice(LAST_NAMES[names]),
+              role=role, age=age, nationality=nation, assignment=level,
+              experience=rng.randint(1, max(1, min(15, age - 22))),
+              contract_years=rng.randint(1, 3), years_with_team=0)
+    s.salary = staff_salary_for(role, s.overall_rating, base=base)
+    return s
+
+
+def _fill_cheaply(team: Any, role: Any, rng: Any) -> str:
+    """Fill an NHL chair without the market; "" when even that is too dear."""
+    from game_classes import (STAFF_ROLE_BASE_SALARY,
+                              promote_head_coach_successor)
+    if role.value == "Head Coach":
+        line = promote_head_coach_successor(team)[1]
+        if line:
+            return line
+    s = _newcomer(role, "nhl", STAFF_ROLE_BASE_SALARY[role], rng)
+    if not can_afford(team, s.salary):
+        return ""
+    team.staff.append(s)
+    return (f"{getattr(team, 'team_name', 'Club')} gave {_name(s)} a first "
+            f"job as {role.value}.")
+
+
+def fill_support_chairs(league: Any, user_team: Any = None,
+                        current_date: Any = None, rng: Any = None) -> int:
+    """Offseason: AI clubs refill every chair ai_staff_market_pass leaves.
+
+    Without this each expired deal emptied a chair for good: clubs fell
+    from 32 staff to about six in six summers. A club tries a few men from
+    the pool, keeping enough budget back for its other empty chairs, and
+    otherwise brings in a newcomer. Returns the number of hires."""
+    rng = rng or random
+    from game_classes import StaffRole, is_human_managed
+    role_by_name = {r.value: r for r in StaffRole}
+    teams = [t for t in (getattr(league, "teams", None) or [])
+             if t is not None and t is not user_team
+             and not is_human_managed(t)]
+    rng.shuffle(teams)
+    pool: Dict[str, List[Any]] = {}
+    for s in (getattr(league, "free_agent_staff", None) or []):
+        pool.setdefault(_role(s), []).append(s)
+    hires = 0
+    for team in teams:
+        empty = _empty_chairs(team)
+        reserve = sum(pay for _, _, pay in empty)
+        for level, role_name, pay in empty:
+            reserve -= pay
+            hired = None
+            men = pool.get(role_name) or []
+            picks = rng.sample(men, min(SUPPORT_SHORTLIST, len(men)))
+            picks.sort(key=lambda s: -int(getattr(s, "overall_rating", 0)))
+            for s in picks:
+                offer = int(ask_of(s) * 1.15)
+                if not can_afford(team, offer + reserve):
+                    continue
+                if hire_staff(league, team, s, offer, 2, assignment=level,
+                              current_date=current_date, rng=rng)[0]:
+                    men.remove(s)
+                    hired = s
+                    break
+            if hired is None:
+                hired = _newcomer(role_by_name[role_name], level, pay, rng)
+                if not can_afford(team, hired.salary):
+                    continue
+                team.staff.append(hired)
+            if role_name == "General Manager":
+                team.gm_name = _name(hired)
+            hires += 1
+    return hires
 
 
 def replenish_pool(league: Any, rng: Any = None) -> int:
