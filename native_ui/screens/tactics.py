@@ -86,6 +86,43 @@ _ACRONYMS = {"pp": "PP", "pk": "PK", "nhl": "NHL", "ahl": "AHL",
              "nz": "Neutral Zone"}
 
 
+def power_play_lines(team):
+    """Who starts the power play, how it stands today and why, and the
+    setup that suits these men best."""
+    import html
+    import power_play
+    men = power_play.first_unit(team)
+    if len(men) < 4:
+        return []
+    names = ", ".join(html.escape(str(getattr(p, "last_name", "") or getattr(
+        p, "full_name", "?"))) for p in men)
+    why = []
+    for share, words in power_play.reading(team):
+        if abs(share) >= .005 and len(why) < 4:
+            col = GOOD if share > 0 else BAD
+            why.append(f"{html.escape(words)} "
+                       f"<span style='color:{col};'>{share * 100:+.0f}%</span>")
+    total = (power_play.edge(team) - 1) * 100
+    col = GOOD if total >= .5 else BAD if total <= -.5 else DIM
+    lines = [f"First unit: <b>{names}</b>",
+             ("Right now: about the same as an average club"
+              if col == DIM else
+              f"Right now: <b style='color:{col};'>{total:+.0f}%</b> "
+              "scoring chances next to an average club")
+             + (". " + " · ".join(why) if why else "")]
+    suits = power_play.fits(team)
+    now = _tx.team_tactics(team).get("pp")
+    if suits:
+        best = max(suits, key=suits.get)
+        if best == now:
+            lines.append("No setup suits these five better.")
+        elif suits[best] - suits.get(now, 0) >= .01:
+            lines.append(
+                f"These five suit <b>{html.escape(_system_name('pp', best))}"
+                f"</b> better: {(suits[best] - suits.get(now, 0)) * 100:+.0f}%")
+    return lines
+
+
 def _system_name(category, key):
     """What the whiteboard calls an installed system."""
     import tactics as _tx
@@ -670,6 +707,13 @@ class TacticsScreen(BaseScreen):
                 pill.clicked.connect(self._on_module_pill_clicked)
                 pill_row.addWidget(pill)
             card_lay.addWidget(pills_wrap)
+            if cat == "pp":
+                for line in safe_call(lambda: power_play_lines(team), [],
+                                      context="tactics/power_play") or []:
+                    lab = QLabel(line)
+                    style_text(lab, "text_soft", 12.5)
+                    lab.setWordWrap(True)
+                    card_lay.addWidget(lab)
             card_lay.addWidget(detail)
             card_lay.addStretch()
             lay.addWidget(card)

@@ -123,3 +123,29 @@ def test_every_engine_asks(game, clubs, monkeypatch):
     plan = tactics.matchup_modifiers(a, b)
     watch = SpatialHockeySim(a, b, seed=1, record_stats=False)
     assert watch._pp_edge("home") == pytest.approx(1.1 * plan["home_pp"])
+
+
+def test_every_setup_has_its_own_shape_on_the_ice():
+    from types import SimpleNamespace as NS
+
+    from positional_rules import _pp_spots
+    shapes = {}
+    for setup in pp.PLACES:
+        for s in (1, -1):
+            spots = _pp_spots(NS(pp=setup), s, 65.0, s * 20.0)
+            assert len(spots) == 5 and len({x[0] for x in spots}) == 5
+            places = [(x[1], x[2]) for x in spots]
+            assert all(28 < u < 89 and abs(v) < 40 for u, v in places), setup
+            assert min(((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** .5
+                       for i, a in enumerate(places)
+                       for b in places[:i]) > 8, setup   # no two in one spot
+        shapes[setup] = tuple(sorted(places))
+    assert len(set(shapes.values())) == len(pp.PLACES)
+
+
+def test_the_tactics_page_says_why(game):
+    from native_ui.screens.tactics import power_play_lines
+    lines = power_play_lines(game.user_team)
+    assert "First unit" in lines[0] and "average club" in lines[1]
+    for p in pp.first_unit(game.user_team):
+        assert p.last_name in lines[0].replace("&#x27;", "'")

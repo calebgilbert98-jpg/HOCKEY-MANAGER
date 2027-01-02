@@ -808,6 +808,37 @@ def _pp_spots(systems: TeamSystems, s: float, pu: float = 60.0,
                 _sp("pp_net_front", 83, s * 3, _ALL),
                 _sp("pp_slot", 67, -s * 7, _ALL),
                 _sp("pp_point", 33, -s * 6, _ALL)]
+    if systems.pp == "spread":
+        # Two points and two wide men: the kill has to stretch.
+        return [_sp("pp_point_strong", 35, s * 18, _ALL),
+                _sp("pp_point_weak", 35, -s * 18, _ALL),
+                _sp("pp_flank_strong", 64, s * 29, _ALL),
+                _sp("pp_slot", 66, -s * 14, _ALL),
+                _sp("pp_net_front", 83, 0, _ALL)]
+    if systems.pp == "net_crash":
+        # Three men at the crease and somebody to get it there.
+        return [_sp("pp_qb", 35, s * 9, _ALL),
+                _sp("pp_half_wall", 62, s * 26, _ALL),
+                _sp("pp_low_strong", 79, s * 13, _ALL),
+                _sp("pp_net_front", 84, 0, _ALL),
+                _sp("pp_slot", 74, -s * 9, _ALL)]
+    if systems.pp == "shoot_first":
+        # Everyone in shooting range, one man in the goalie's eyes.
+        return [_sp("pp_point_strong", 38, s * 11, _ALL),
+                _sp("pp_point_weak", 38, -s * 11, _ALL),
+                _sp("pp_flank_strong", 62, s * 21, _ALL),
+                _sp("pp_flank_weak", 62, -s * 21, _ALL),
+                _sp("pp_net_front", 83, 0, _ALL)]
+    if systems.pp == "motion":
+        # Nobody stands still: the men turn with the puck. Low, the weak
+        # flank cuts to the far post; high, the bumper slides up to help.
+        low = max(0.0, min(1.0, (pu - 50.0) / 25.0))
+        return [_sp("pp_qb", 34 + 4 * low, s * 12 * low, _ALL),
+                _sp("pp_flank_strong", 60 + 6 * low, s * 25, _ALL),
+                _sp("pp_flank_weak", 58 + 16 * low, -s * (26 - 15 * low),
+                    _ALL),
+                _sp("pp_bumper", 62 + 8 * low, s * (6 - 8 * low), _ALL),
+                _sp("pp_net_front", 83, s * 4, _ALL)]
     # 1-3-1 power play (default): QB point, two flanks, bumper, net-front.
     # Puck low on a flank: QB shades to that wall -- the PK clear goes up
     # the boards and a centred QB at (35,0) keeps nothing in (ledger:
