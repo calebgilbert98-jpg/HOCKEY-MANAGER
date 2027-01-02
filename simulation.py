@@ -6498,6 +6498,43 @@ class GameSim:
         # to _is_on_penalty_kill, so PP skaters drained at PK rate).
         return (len(self._manpower_penalties(opposing_team))
                 > len(self._manpower_penalties(team)))
+        """Determines and resolves the next gameplay event."""
+        attacking_skaters = [p for p in self._get_on_ice(attacking_team) if p.primary_position != PlayerPosition.GOALIE]
+        defending_skaters = [p for p in self._get_on_ice(defending_team) if p.primary_position != PlayerPosition.GOALIE]
+
+        if not attacking_skaters or not defending_skaters:
+            return "Turnover", self._resolve_faceoff(reason="stoppage")
+
+        attacker = random.choice(attacking_skaters)
+        # the 1v1 battle is against the nearest checker, not a random
+        # defender across the ice
+        defender, _ = self._nearest_defender(attacker, defending_skaters)
+        if defender is None:
+            defender = random.choice(defending_skaters)
+
+        if self._battle_margin(
+                attacker.skating + attacker.deking
+                + attacker.offensive_awareness,
+                defender.checking + defender.strength
+                + defender.defensive_awareness,
+                10, 0.22, intercept=-5.4) > 0:
+            self._resolve_scoring_chance(attacker, attacking_team, defending_team)
+            return "Scoring Chance", attacking_team 
+        else:
+            # Installed systems: undisciplined teams foul more when they
+            # lose the 1v1 battle.
+            try:
+                import tactics as _txd
+                _disc = self._tactics(
+                    defending_team).get("discipline", 1.0)
+            except Exception:
+                _disc = 1.0
+            if random.random() < (defender.hitting_tendency / 1000.0) * max(0.5, min(1.5, 2.0 - _disc)) and (100 - defender.discipline) / 5 > random.randint(1, 20):
+                self._resolve_penalty(defender, defending_team)
+                return "Penalty", attacking_team 
+            
+            self._log_event(f"{defender.full_name} breaks up the play.", "TURNOVER")
+            return "Turnover", defending_team
 
     def _resolve_scoring_chance(self, shooter, attacking_team, defending_team):
         """
