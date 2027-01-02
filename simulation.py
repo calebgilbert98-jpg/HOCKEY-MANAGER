@@ -3172,6 +3172,9 @@ class GameSim:
 
         # Credit goalie wins/losses (only the goalies who played)
         home_ids = {p.id for p in self.home_team.roster}
+        in_net = [r['player'].id in home_ids for r in self.game_stats.values()
+                  if r.get('player') is not None
+                  and (r.get('shots_against', 0) or r.get('saves', 0))]
         for stats in self.game_stats.values():
             player = stats.get('player')
             if player is None:
@@ -3197,6 +3200,14 @@ class GameSim:
                                 self, 'went_to_overtime', False)),
                             is_playoff=bool(getattr(
                                 self, 'is_playoff', False)))
+                    # A shutout is one man's: two goalies share none.
+                    if not (stats.get('goals_against', 0) or 0) and \
+                            not (self.away_score if is_home
+                                 else self.home_score) and \
+                            in_net.count(is_home) == 1:
+                        player.stats.shutouts = int(getattr(
+                            player.stats, 'shutouts', 0) or 0) + 1
+                        stats['shutouts'] = 1
                     player.stats._update_goalie_stats()
                     _sync_gs2(player)
             except Exception:
@@ -5352,7 +5363,7 @@ class GameSim:
         return v
 
     def _tactics(self, team):
-        """resolve_team_tactics with a sim-level exact cache.
+        """tactics.engine_tactics with a sim-level exact cache.
 
         tactics.resolve_team_tactics already memoizes on the team, but
         rebuilding its cache key (roster-id tuple, sorted coach prefs)
@@ -5383,14 +5394,14 @@ class GameSim:
             v = c.get(key)
             if v is None:
                 import tactics as _tx
-                v = _tx.resolve_team_tactics(team)
+                v = _tx.engine_tactics(team)
                 if len(c) > 64:
                     c.clear()
                 c[key] = v
             return v
         except Exception:
             import tactics as _tx
-            return _tx.resolve_team_tactics(team)
+            return _tx.engine_tactics(team)
 
     def _ppos_ensure(self):
         # Fast path: these are created once and never deleted (the only

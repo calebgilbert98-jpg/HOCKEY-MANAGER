@@ -14,10 +14,10 @@ import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
 from PySide6.QtCore import Qt
 from native_ui.wording import sentence
-from native_ui.skin import QColor
 
 from .base import (BaseScreen, bar_panel, clear_layout, left_click, team_icon,
-                   people_panel, soul_hero, team_accent, user_team, _ovr)
+                   people_panel, player_pos, shown_ovr, soul_hero,
+                   team_accent, user_team, _ovr)
 from native_ui.safe import safe_call
 import league_playoffs
 from native_ui.dialogs import modal
@@ -462,7 +462,9 @@ def projected_path(game, rounds, projected=True):
                     else:
                         pick, pick_name = b["pick"], b["pick_name"]
                 cards.append({"a": a["label"], "b": b["label"],
-                              "pick": pick})
+                              "pick": pick, "conf": a["conf"],
+                              "picks": (a["pick"], b["pick"]),
+                              "names": (a["pick_name"], b["pick_name"])})
                 next_slots.append({
                     "label": (f"Winner {a['pick']} / {b['pick']}"
                               if a["pick"] and b["pick"] else
@@ -723,6 +725,17 @@ class PlayoffsScreen(BaseScreen):
             self.game, "league", None)
         return list(getattr(league, "teams", []) or [])
 
+    def _days_left(self):
+        """Days until the last game of the regular season."""
+        gm = _resolve_gm(self.game)
+        today = getattr(gm, "current_date", None)
+        days = [e["date"] for e in getattr(getattr(gm, "league", None),
+                                           "schedule", None) or []
+                if isinstance(e, dict) and hasattr(e.get("date"), "year")]
+        if not days or today is None:
+            return None
+        return max(0, (max(days) - today).days) or None
+
     def _refresh_hero(self, data, rounds, cup_pick=None):
         accent = team_accent(self.game)
         team = user_team(self.game)
@@ -746,25 +759,37 @@ class PlayoffsScreen(BaseScreen):
             opp = (s["team2_name"] if s["team1_name"] == tname
                    else s["team1_name"])
             title = road
-            story = (f"{tname} vs {opp} — series at "
-                     f"{s['team1_wins']}–{s['team2_wins']}"
-                     + (" (projected pairing)." if data.get(
-                         "is_projection") else "."))
+            at = f"{s['team1_wins']}-{s['team2_wins']}"
+            if not w + l + otl:
+                story = ("Nobody has played yet, so this is a guess from "
+                         "the rosters.")
+            elif data.get("is_projection"):
+                story = (f"If the season ended today, you would play {opp}. "
+                         "The bracket is set when the regular season ends.")
+            elif s.get("complete"):
+                won = s["winner"] == (s["team1"] if s["team1_name"] == tname
+                                      else s["team2"])
+                story = (f"You beat {opp}." if won else
+                         f"{opp} knocked you out.")
+            else:
+                story = f"{s['team1_name']} against {s['team2_name']}: {at}."
         elif data.get("is_projection"):
             title = road
-            story = ("Projected from current standings — the real "
-                     "bracket locks in when the regular season ends.")
+            story = ("If the season ended today. The bracket is set when "
+                     "the regular season ends.")
         else:
             title = road
             story = f"{tname} are not in the playoffs this year." if tname \
                 else "Every series in the playoffs."
+        left = self._days_left() if data.get("is_projection") else None
         clear_layout(self._hero_lay)
         self._hero_lay.addWidget(soul_hero(
             title, story,
-            [("Round", data.get("current_round") or
-              ("Projection" if data.get("is_projection")
-               else "Not started")),
-             ("Series live", live), ("Series decided", done),
+            ([("Until it starts", "Not long now" if left is None else
+               f"{left} day{'s' if left != 1 else ''}")]
+             if data.get("is_projection") else
+             [("Round", data.get("current_round") or "Over"),
+              ("Series going on", live), ("Series decided", done)]) + [
              ("Your record", f"{w}-{l}-{otl}"),
              ("Cup pick" if cup_pick else "Your strength",
               cup_pick or (f"{_team_strength(team):.1f}"
@@ -827,10 +852,12 @@ class PlayoffsScreen(BaseScreen):
         started = data["started"]
         is_projection = data.get("is_projection", False)
         rounds = data["rounds"]
+        self._round_now = data.get("current_round")
+        self._champion = data.get("champion_name") or data.get("champion")
 
         if data["champion"]:
             self._status.setText(
-                f"🏆 {data.get('champion_name') or data['champion']} "
+                f"{data.get('champion_name') or data['champion']} "
                 f"win the {_trophy(self.game)}")
             if getattr(self, "_cup_sounded", None) != data["champion"]:
                 self._cup_sounded = data["champion"]
@@ -842,9 +869,12 @@ class PlayoffsScreen(BaseScreen):
         elif data["current_round"]:
             self._status.setText(f"Now: {data['current_round']}")
         elif is_projection:
-            self._status.setText("Projected bracket")
+            self._status.setText("")
         else:
             self._status.setText("Playoffs")
+
+        # The card on top says the round; this line is for the champions.
+        self._status.setVisible(bool(data["champion"]))
 
         if not started and not is_projection:
             self._scroll.hide()
@@ -864,7 +894,6 @@ class PlayoffsScreen(BaseScreen):
                 proj = {"available": False, "rounds": []}
             if proj["available"]:
                 rounds = proj["rounds"]
-                self._proj_banner.show()
             else:
                 self._scroll.hide()
                 self._empty_wrap.show()
@@ -874,17 +903,10 @@ class PlayoffsScreen(BaseScreen):
 
         self._empty_wrap.hide()
         self._scroll.show()
-        try:
-            from .base import clear_layout as _cl, empty_state_panels
-            _cl(self._bottom_lay)
-            if is_projection:
-                self._bottom_lay.addWidget(empty_state_panels(
-                    self.game, "", context="playoffs"))
-                self._bottom_wrap.show()
-            else:
-                self._bottom_wrap.hide()
-        except Exception:
-            pass
+        self._show_mine(rounds, is_projection)
+        if not _own_league(self.game) and self._draw_tree(
+                rounds, bool(is_projection)):
+            return
         for rnd in rounds:
             if not rnd["series"]:
                 continue
@@ -911,6 +933,135 @@ class PlayoffsScreen(BaseScreen):
         for i in range(self._bracket_layout.count()):
             self._bracket_layout.setStretch(i, 1)
         self._refresh_hero(data, rounds, cup_pick)
+
+    def _draw_tree(self, rounds, projected):
+        """The whole bracket in one picture; False when it is not the
+        NHL's sixteen."""
+        from .playoff_tree import ROUNDS, BracketTree
+        confs = {getattr(t, "team_name", ""): str(getattr(t, "conference", "")
+                                                  or "")
+                 for t in self._league_teams()}
+        first = next((r["series"] for r in rounds if r["key"] == ROUNDS[0]),
+                     [])
+        if len(first) != 8 or {confs.get(x["team1_name"])
+                               for x in first} != {"Eastern", "Western"}:
+            return False
+        later, _four, pick = projected_path(self.game, rounds, projected)
+
+        def played(x):
+            return {"a": x["team1"], "b": x["team2"],
+                    "a_name": x["team1_name"], "b_name": x["team2_name"],
+                    "a_wins": "" if projected else x["team1_wins"],
+                    "b_wins": "" if projected else x["team2_wins"],
+                    "winner": x["winner"] if x["complete"] else None,
+                    "tip": "Open the series",
+                    "open": (lambda sid=x["id"]: self._open_series(sid))
+                    if x.get("id") and not projected else None}
+
+        def coming(c):
+            a, b = c.get("picks") or (None, None)
+            na, nb = c.get("names") or (None, None)
+            return {"a": a or "Still to come", "b": b or "",
+                    "a_name": na, "b_name": nb, "a_wins": None,
+                    "b_wins": None, "winner": None}
+        by = {r["key"]: r["series"] for r in rounds}
+        to_come = {ph["key"]: ph["cards"] for ph in later}
+        sides = {}
+        for conf in ("Western", "Eastern"):
+            sides[conf] = [
+                [played(x) for x in by.get(key) or []
+                 if confs.get(x["team1_name"]) == conf]
+                or [coming(c) for c in to_come.get(key) or []
+                    if c.get("conf") == conf] for key in ROUNDS]
+        last = by.get("stanley_cup_final") or []
+        final = (played(last[0]) if last else
+                 coming(to_come["stanley_cup_final"][0])
+                 if to_come.get("stanley_cup_final") else
+                 {"a": "West", "b": "East", "a_wins": None})
+        mine = user_team(self.game)
+        note = None
+        if last and last[0]["complete"]:
+            pick = last[0]["team1_name"] if last[0]["winner"] \
+                == last[0]["team1"] else last[0]["team2_name"]
+            note = (pick, "Champions")
+        elif pick and projected:
+            note = (pick, "should win it, by the strength of the rosters")
+        self._bracket_layout.addWidget(BracketTree(
+            sides, final, getattr(mine, "team_name", ""),
+            team_accent(self.game), note), 1)
+        self._refresh_hero({"is_projection": projected,
+                            "current_round": self._round_now,
+                            "champion": self._champion,
+                            "champion_name": self._champion},
+                           rounds, pick if projected else None)
+        return True
+
+    def _open_series(self, sid):
+        try:
+            modal.exec_dialog(SeriesDetailDialog(self.game, sid, parent=self))
+        except Exception as e:
+            print(f"[playoffs] series detail failed: {e}")
+
+    def _show_mine(self, rounds, projected):
+        """Under the bracket: your series and the men who decide it."""
+        from .history_book import man_row
+        from .news_pages import season_stat_line
+        from .tactics_boards import _opener, text, tile
+        clear_layout(self._bottom_lay)
+        me = user_team(self.game)
+        name = getattr(me, "team_name", "")
+        mine = [x for r in rounds for x in r["series"]
+                if name and name in (x["team1_name"], x["team2_name"])]
+        live = [x for r in rounds for x in r["series"] if not x["complete"]]
+        if mine and mine[-1]["complete"] and live:
+            mine = [x for x in mine if x in live]   # out, or waiting
+        teams = {getattr(t, "team_name", ""): t for t in self._league_teams()}
+        if mine:
+            x = mine[-1]
+            other = teams.get(x["team2_name"] if x["team1_name"] == name
+                              else x["team1_name"])
+            pair = [(me, "Your best men"), (other, "Watch out for")]
+            title = ("If it started tonight, you would play "
+                     f"{getattr(other, 'team_name', '?')}" if projected else
+                     f"You and {getattr(other, 'team_name', '?')}")
+        else:
+            best = sorted((t for t in teams.values() if any(
+                t.team_name in (x["team1_name"], x["team2_name"])
+                for x in live)),
+                key=_team_strength, reverse=True)[:2]
+            pair = [(t, t.team_name) for t in best]
+            title = "The two strongest rosters left"
+        pair = [(t, w) for t, w in pair if t is not None]
+        self._bottom_wrap.setVisible(bool(pair))
+        if not pair:
+            return
+        box, lay = tile(title)
+        row = QHBoxLayout()
+        row.setSpacing(24)
+        for club, words in pair:
+            col = QVBoxLayout()
+            col.addWidget(text(words, "muted", 12, 700))
+            men = sorted((p for p in getattr(club, "roster", None) or []
+                          if not getattr(p, "is_injured", False)),
+                         key=_ovr, reverse=True)
+            goalie = [p for p in men if player_pos(p) == "G"][:1]
+            men = [p for p in men if player_pos(p) != "G"][:5] + goalie
+            grid = QHBoxLayout()
+            for half in (men[:3], men[3:]):
+                c = QVBoxLayout()
+                for p in half:
+                    c.addWidget(man_row(
+                        p, season_stat_line(p)[1].split(" in ")[0]
+                        if getattr(getattr(p, "stats", None),
+                                   "games_played", 0) else
+                        f"{player_pos(p)}, {shown_ovr(p, me)} overall",
+                        "text_soft", _opener(self), 44))
+                c.addStretch(1)
+                grid.addLayout(c, 1)
+            col.addLayout(grid)
+            row.addLayout(col, 1)
+        lay.addLayout(row)
+        self._bottom_lay.addWidget(box)
 
     def _placeholder_col(self, ph, projected):
         col = QFrame()

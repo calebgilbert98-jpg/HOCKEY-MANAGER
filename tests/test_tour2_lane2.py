@@ -288,7 +288,25 @@ def test_playoffs_screen_shows_projected_columns(app):
                  "current_round": "Round 1", "rounds": rounds,
                  "is_projection": True})
     text = " | ".join(w.text() for w in scr.findChildren(QLabel))
-    assert "round 2 (projected)" in text.lower()
-    assert "stanley cup (projected)" in text.lower()
-    assert "Projected Cup pick" in text
+    assert "round 2" in text.lower() and "west final" in text.lower()
+    assert "should win it" in text
     assert "Colorado Avalanche" in text
+
+
+def test_the_bracket_is_one_picture_and_follows_the_winners(app):
+    """West left, East right: every series feeds the one it leads to."""
+    from PySide6.QtWidgets import QLabel
+
+    from native_ui.screens.playoff_tree import BracketTree
+    from native_ui.screens.playoffs import PlayoffsScreen
+    game, rounds = _playoff_game()
+    scr = PlayoffsScreen(game, _mw())
+    scr._render({"started": True, "champion": None,
+                 "current_round": "Round 1", "rounds": rounds,
+                 "is_projection": False})
+    tree = scr.findChildren(BracketTree)[0]
+    # 8 into 4, 4 into 2, both conference champions into the final.
+    assert len(tree._links) == 8 + 4 + 2
+    words = [w.text() for w in tree.findChildren(QLabel)]
+    assert words.count("Still to come") == 7
+    assert words[0] == "Round 1" and "MTL" in words

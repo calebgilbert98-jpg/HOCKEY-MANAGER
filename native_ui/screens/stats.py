@@ -1202,7 +1202,7 @@ class StatsScreen(BaseScreen):
 
         def _row(r, goalie=False):
             p = r["player"]
-            tname = (safe_call(lambda: p.team.team_name, "", context="stats/get_team_name")
+            tname = (getattr(getattr(p, "team", None), "team_name", "")
                      or safe_call(lambda: getattr(p, "team_name", ""), "",
                                   context="stats/get_team_name"))
             base = _leader_row(p, tname)

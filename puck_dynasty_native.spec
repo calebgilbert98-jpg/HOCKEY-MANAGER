@@ -298,6 +298,7 @@ _ENGINE_ALLOWLIST = [
     "native_ui.screens.systems_rivalry",
     "native_ui.screens.tactical_report_tab",
     "native_ui.screens.tactics",
+    "native_ui.screens.playoff_tree",
     "native_ui.screens.tactics_boards",
     "native_ui.screens.team",
     "native_ui.screens.team_analytics",

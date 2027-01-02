@@ -1717,14 +1717,30 @@ def answer_edges(attacker: Any, defender: Any) -> tuple:
     return even, pp
 
 
+# How much of a side's tempo, rush game and forecheck pressure reaches the
+# ice. At 1.0 the systems decided how often a club shot more than its players
+# did: 20 to 46 shots a night by club, and the best forwards explained less of
+# the standings than the board did. shot_vol stays whole: the catalogues trade
+# it against attack and defence, so no system is simply the best.
+TEMPO_SHARE = 0.5
+
+
+def engine_tactics(team: Any) -> Dict[str, float]:
+    """resolve_team_tactics as the game engines apply it."""
+    out = dict(resolve_team_tactics(team))
+    for key in ("pace", "rush", "pressure"):
+        out[key] = out.get(key, 1.0) ** TEMPO_SHARE
+    return out
+
+
 def matchup_modifiers(home: Any, away: Any) -> Dict[str, float]:
     """The numbers the sim applies for this game.
 
     home_goals / away_goals scale each side's goal expectancy; pace scales
     total events; home_pp / away_pp scale power-play conversion.
     """
-    h = resolve_team_tactics(home)
-    a = resolve_team_tactics(away)
+    h = engine_tactics(home)
+    a = engine_tactics(away)
     # Geometric: a trap team drags the tempo down more than a rush team
     # lifts it -- (1+x)(1-x) < 1.
     pace = (h["pace"] * a["pace"]) ** 0.5
