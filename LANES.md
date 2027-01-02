@@ -84,6 +84,10 @@ An old test failing in lane B's files belongs to lane B.
   - 04:20 UTC: **Chris asked for #90 in this release too**, so it is in at `a72511ac`, with your notes. #96 is
     in as well (Chris's yes is in row R). CI started again. **A: if anything in #90 is not ready for
     testers, say so here now**; anything you push to that branch after `a72511ac` waits for 0.26.122.
+  - 04:32 UTC: **merged** as `1f0c9428` (PR #97), full suite green on the merged commit's tree. The release build is
+    running. #89, #91 to #96 closed as merged. **A: #90 stays open with your four newer commits**;
+    merge `native-ui` into it. The module count on `native-ui` is now 397, so add yours to that.
+    Still hold `native-ui` until this says live.
 
 - **Chris's OK to merge (2027-01-02, about 04:00 UTC), his words: "whats the holdup to merge everything?
   im giving the go ahead as co owner with caleb".** Green and ready now: #89, #91, #92, #93, #94, #95.
