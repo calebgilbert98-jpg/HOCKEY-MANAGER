@@ -10601,8 +10601,9 @@ NHL League Office""",
                                         _toi[_p.id] = _gsec  # dressed goalie: whole game
                         except Exception:
                             _log.debug("suppressed exception", exc_info=True)
-                        _intensity = max(0.8, min(1.4, float(
-                            getattr(full_sim, 'physical_intensity', 1.0) or 1.0)))
+                        from game_intensity import wear as _night_wear
+                        _intensity = _night_wear(getattr(
+                            full_sim, "fight_night", full_sim))
                         if went_to_ot:
                             _intensity = min(1.5, _intensity + 0.1)
                         apply_postgame_wear_for_game(
@@ -16721,7 +16722,10 @@ NHL League Office""",
                     if len(_notable) > 200:
                         del _notable[:-200]
                 sync_player_stat_mirrors(_p)
-            # Condition wear on derived TOI (real rest/travel).
+            # Condition wear on derived TOI (real rest/travel), more after
+            # a hard night.
+            import game_intensity
+            _night = game_intensity.wear(result["night"])
             try:
                 from condition_system import (apply_postgame_wear as _apw,
                                               next_game_travel as _ngt)
@@ -16736,7 +16740,7 @@ NHL League Office""",
                 except Exception:
                     _log.debug("suppressed exception", exc_info=True)
                 for _row in _side.stats.values():
-                    _apw(_row["player"], _row["toi_s"], 1.0, _rest,
+                    _apw(_row["player"], _row["toi_s"], _night, _rest,
                          travel=_travel)
             except Exception:
                 _log.debug("suppressed exception", exc_info=True)

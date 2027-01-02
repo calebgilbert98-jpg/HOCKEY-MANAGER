@@ -3682,6 +3682,8 @@ class GameSim:
                                           1.0 + (73.3 - _mean_disc) * 0.016))
         except Exception:
             pass
+        import game_intensity
+        _bg_prob *= game_intensity.whistles(self)
         if random.random() < self._sub_hazard(_bg_prob):
             return self._call_background_penalty(attacking_team, defending_team)
 
@@ -9621,14 +9623,15 @@ class GameSim:
                             if p.primary_position != PlayerPosition.GOALIE]
             away_skaters = [p for p in self._get_on_ice(self.away_team)
                             if p.primary_position != PlayerPosition.GOALIE]
-            n_pairs = min(len(home_skaters), len(away_skaters),
-                          random.randint(2, 4))
+            import line_brawl
+            _wanted = line_brawl.pair_up(self, home_skaters, away_skaters)
+            n_pairs = len(_wanted)
             if n_pairs < 2:
                 self._brawl_happened = False  # not enough skaters; may try again later
                 return
             pairs = []
             for i in range(n_pairs):
-                hp, ap = home_skaters[i], away_skaters[i]
+                hp, ap = _wanted[i]
                 pairs.append((hp, ap))
                 self._book_fight_pair(hp, self.home_team, ap, self.away_team)
                 self.penalties_called += 2  # second half of each coincidental pair
@@ -9663,12 +9666,20 @@ class GameSim:
                 })
             except Exception:
                 pass
-            try:
-                from reputation_system import record_game_incident
-                record_game_incident(self.rivalries, self.home_team,
-                                     self.away_team, "brawl")
-            except Exception:
-                pass
+            # Once in a very long while, the goalies.
+            _nets = [next((p for p in self._get_on_ice(t)
+                           if p.primary_position == PlayerPosition.GOALIE),
+                          None) for t in (self.home_team, self.away_team)]
+            _goalies = None
+            if line_brawl.goalies_go(self, *_nets):
+                _goalies = tuple(_nets)
+                for _g in _nets:
+                    line_brawl.book(_g, 5, fight=True)
+                self._log_event(
+                    f"THE GOALIES ARE GOING! {_nets[0].full_name} and "
+                    f"{_nets[1].full_name} meet at centre ice!", "BRAWL")
+            self.brawl = {"pairs": pairs, "goalies": _goalies}
+            line_brawl.remember(self, pairs, _goalies)
         finally:
             self._in_brawl = False
 

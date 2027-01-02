@@ -168,8 +168,7 @@ def _roll_incidents(home: Any, away: Any, home_score: int, away_score: int,
     out: Dict[str, Any] = {"fights": 0, "brawl": False,
                            "incidents": [], "incident_details": []}
     try:
-        from reputation_system import (game_tension, brawl_probability,
-                                       record_game_incident)
+        from reputation_system import game_tension, record_game_incident
     except Exception:
         return out
 
@@ -180,27 +179,7 @@ def _roll_incidents(home: Any, away: Any, home_score: int, away_score: int,
     except Exception:
         tension = 10.0
 
-    margin = abs(home_score - away_score)
-
-    # Line brawl: the rarest script in hockey. Needs real heat AND the
-    # classic script (blowout / late / flashpoint) -- the probability
-    # function already encodes all of it.
-    try:
-        p_brawl = float(brawl_probability(
-            tension, is_playoff=is_playoff,
-            blowout=margin >= 4, period=3))
-        if random.random() < p_brawl:
-            record_game_incident(rivalries, home, away, "brawl",
-                                 "line brawl")
-            out["brawl"] = True
-            out["incidents"].append("line_brawl")
-            out["incident_details"].append({
-                "kind": "line_brawl",
-                "home": _team_name(home), "away": _team_name(away),
-                "home_score": home_score, "away_score": away_score,
-            })
-    except Exception:
-        pass
+    # Line brawls happen in the game now, in every engine (line_brawl).
 
     # Controversial hit: under 1% of games, scaled by tension. No injury
     # invented -- the engines own injuries; this is just bad blood. The
@@ -655,6 +634,15 @@ def process_postgame(sim: Any, home: Any, away: Any,
                                         sim, rivalries, ledger)
         from bad_blood import untold
         for text in untold(rivalries, home, away):
+            # Full sim has told its own brawl.
+            if text.startswith("Line brawl") and not getattr(
+                    sim, "_brawl_happened", False):
+                out["brawl"] = True
+                out["incidents"].append("line_brawl")
+                out["incident_details"].append({
+                    "kind": "line_brawl", "text": text,
+                    "home": _team_name(home), "away": _team_name(away),
+                    "home_score": home_score, "away_score": away_score})
             out["stories"].append({
                 "kind": "bad_blood", "text": text,
                 "home": _team_name(home), "away": _team_name(away),

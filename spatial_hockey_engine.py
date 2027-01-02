@@ -2573,7 +2573,9 @@ class SpatialHockeySim:
     def _maybe_penalty(self, dt):
         # ~5.5-6 calls/game total; multiple simultaneous allowed (5v3),
         # min 3 skaters, defending team likelier, discipline-weighted.
-        rate = 0.0016 * (0.8 if self.is_playoff else 1.0)
+        import game_intensity
+        rate = 0.0016 * (0.8 if self.is_playoff else 1.0) \
+            * game_intensity.whistles(self.fight_night)
         if self.rng_streams['penalties'].random() >= dt * rate or self._delayed:
             return
         if self.carrier is not None and self.rng_streams['penalties'].random() < 0.65:
@@ -2638,10 +2640,23 @@ class SpatialHockeySim:
         waited, self._fight_t = self._fight_t, 0.0
         self._context()
         men = {s: self.on_ice(s) for s in ("home", "away")}
+        self.fight_night.goalies = {
+            self._team_name(s): self.goalies[s].player
+            for s in men if self.goalies.get(s)}
         for bout in self.fight_night.tick(
                 waited, [a.player for a in men["home"]],
                 [a.player for a in men["away"]]):
             self._drop_the_gloves(bout, men)
+        brawl = self.fight_night.brawl
+        if brawl and not brawl.get("shown"):
+            brawl["shown"] = True
+            self._emit("brawl", home_team=self.home_name,
+                       away_team=self.away_name,
+                       pairs=[(_name(h), _name(a))
+                              for h, a in brawl["pairs"]])
+            self.game_log.append(next(
+                text for _, text in reversed(self.fight_night.story)
+                if text.startswith("LINE BRAWL")))
 
     def _drop_the_gloves(self, bout, men):
         """Five minutes each. Both sit and nobody is a man short."""

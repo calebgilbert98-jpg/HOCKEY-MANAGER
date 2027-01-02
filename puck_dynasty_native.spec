@@ -154,6 +154,8 @@ _ENGINE_ALLOWLIST = [
     "star_pacts",
     "rumour_mill",
     "locker_room",
+    "game_intensity",
+    "line_brawl",
     "manager_career",
     "manager_hub_window",
     "market_value",

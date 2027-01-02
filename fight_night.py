@@ -42,6 +42,8 @@ class FightNight(EventContext):
         self._live_heat = 0.0
         self._fight_spark, self._fight_log, self._receipts = {}, [], []
         self._payback_live = None
+        #: The brawl, if there was one, and {club name: goalie in net}.
+        self.brawl, self.goalies, self._in_brawl = None, {}, False
         self._units, self._settled, self._ordered = {}, False, {}
         self._clubs = {p.id: t for t in (home_team, away_team)
                        for p in t.roster}
@@ -83,8 +85,46 @@ class FightNight(EventContext):
     def _emit_pbp(self, *_args, **_kw):
         """The engine shows the fight itself (see ``tick``)."""
 
-    def _run_brawl(self, _trigger):
-        """Line brawls are full sim only, about one a season."""
+    def _maybe_brawl(self, trigger):
+        """A fight can be the spark, by the rule full sim has."""
+        if self.brawl is not None or self._in_brawl or not self.live:
+            return
+        from reputation_system import brawl_probability
+        if self.fight_rng.random() < brawl_probability(
+                self._live_tension(), is_playoff=self.is_playoff,
+                ordered=any(self._ordered.values()),
+                blowout=abs(self.home_score - self.away_score) >= 3,
+                period=self.period):
+            self._run_brawl(trigger)
+
+    def _run_brawl(self, trigger):
+        """Everybody out there finds somebody."""
+        import line_brawl
+        busy = {p.id for f in self.fights[-1:]
+                for p in (f["player"], f["opponent"])}
+        home, away = ([p for p in self._get_on_ice(t) if p.id not in busy
+                       and "GOAL" not in str(p.primary_position).upper()]
+                      for t in (self.home_team, self.away_team))
+        pairs = line_brawl.pair_up(self, home, away)
+        if self.brawl is not None or not pairs:
+            return
+        self._in_brawl = True
+        for h, a in pairs:
+            self._book_fight_pair(h, self.home_team, a, self.away_team)
+        nets = [self.goalies.get(t.team_name)
+                for t in (self.home_team, self.away_team)]
+        goalies = None
+        if line_brawl.goalies_go(self, *nets):
+            winner = _ph.fight_outcome(nets[0], nets[1], self,
+                                       self.home_team, self.away_team)[0]
+            goalies = (nets[0], nets[1], winner)
+        self._in_brawl = False
+        self.brawl = {"trigger": trigger, "pairs": pairs,
+                      "goalies": goalies, "period": self.period,
+                      "men": home + away}
+        _ph._heat(self, 10.0)
+        self._log_event("LINE BRAWL! " + line_brawl.headline(
+            self.home_team, self.away_team, pairs, goalies) + ".", "BRAWL")
 
     def _book_fight_pair(self, player, team, opponent, other_team):
         winner, loser, method = _ph.fight_outcome(
@@ -101,6 +141,7 @@ class FightNight(EventContext):
             "other_team": other_team, "winner": winner, "loser": loser,
             "winner_team": club, "method": method, "period": self.period,
             "clock": self.clock, "debt": self._payback_live})
+        self._maybe_brawl("a fight")
 
     # -- the night ----------------------------------------------------------
     def _orders(self, period):
@@ -214,4 +255,12 @@ class FightNight(EventContext):
                 self, a, team, b, other, fight["winner"], fight["loser"],
                 fight["method"], instigator=a)
             self._payback_live = None
+        if self.brawl is not None:
+            import line_brawl
+            for man in self.brawl["men"]:       # misconducts all round
+                line_brawl.book(man, 10)
+            for man in (self.brawl["goalies"] or ())[:2]:
+                line_brawl.book(man, 5, fight=True)
+            line_brawl.remember(self, self.brawl["pairs"],
+                                self.brawl["goalies"])
         _ph.settle_receipts(self)
