@@ -491,8 +491,18 @@ def room_state(team: Any) -> Dict[str, Any]:
     except Exception:
         pass
     try:
+        # A dispute that got out is something to talk about by itself.
+        import fallouts
+        worst = (fallouts.open_ones(team, stage=fallouts.LEAK)
+                 or [None])[0]
+        if worst is not None:
+            out["dispute"] = {
+                "name": getattr(worst, "full_name", "He"),
+                "with": worst.fallout["with"],
+                "about": fallouts.CAUSES[worst.fallout["why"]][2]}
         out["messy"] = (out["avg_morale"] < ROOM_MESS_MORALE
-                        or out["atmosphere_score"] < ROOM_MESS_ATMOSPHERE)
+                        or out["atmosphere_score"] < ROOM_MESS_ATMOSPHERE
+                        or worst is not None)
     except Exception:
         out["messy"] = False
     return out
@@ -785,6 +795,9 @@ def complete_checkin(team: Any, fields: Dict[str, Any],
             team.season_mandate = mandate
         except Exception:
             pass
+        if fields.get("room_framing"):
+            import fallouts
+            fallouts.after_checkin(team, str(fields["room_framing"]))
         expire_checkin(team, "completed")
         return dict(entry)
     except Exception:
