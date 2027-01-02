@@ -3271,6 +3271,35 @@ def ai_crease_maintenance(team, league=None):
         return added
 
 
+def call_up_to_floor(draft, team, floor, cap) -> bool:
+    """Fantasy draft, a person's own club under the floor: dress better
+    paid men he drafted in place of cheaper ones, same position group,
+    giving up as little ability as it takes. Nobody joins or leaves."""
+    roster = getattr(team, "roster", None) or []
+    for _ in range(23):
+        need = floor - sum(draft._aav(p) for p in roster)
+        if need <= 0:
+            return True
+        swaps = []
+        for farm in (getattr(team, "ahl_roster", None) or [],
+                     getattr(team, "prospects", None) or []):
+            for up in farm:
+                for down in roster:
+                    gain = draft._aav(up) - draft._aav(down)
+                    if 0 < gain <= need + cap - floor and \
+                            draft._pos_group(up) == draft._pos_group(down):
+                        lost = draft._overall(down) - draft._overall(up)
+                        swaps.append(((gain < need,
+                                       lost if gain >= need else -gain),
+                                      len(swaps), farm, up, down))
+        if not swaps:
+            return False
+        _key, _n, farm, up, down = min(swaps, key=lambda s: s[:2])
+        farm[farm.index(up)] = down
+        roster[roster.index(down)] = up
+    return sum(draft._aav(p) for p in roster) >= floor
+
+
 def trade_up_to_floor(draft, team, floor, cap, human) -> bool:
     """Fantasy draft, nobody left to sign: swap with clubs that can spare the payroll.
 

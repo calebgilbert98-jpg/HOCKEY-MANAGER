@@ -51,3 +51,31 @@ def test_no_swap_pushes_the_other_club_under():
     mgr = _manager(poor, thin)
     assert mgr.enforce_salary_floor(floor=78_000_000) >= 1
     assert _payroll(thin) >= 78_000_000
+
+
+def test_a_persons_club_gets_there_with_the_men_he_drafted():
+    mine = _club("Mine", [3_300_000] * 23, person=True)
+    rich = _club("Rich", [4_000_000] * 23)
+    mine.ahl_roster = [_player(f"farm{i}", "F", 7_000_000, 60 + i)
+                       for i in range(5)]
+    drafted = {p.id for p in mine.roster + mine.ahl_roster}
+    others = [p.id for p in rich.roster]
+    mgr = _manager(mine, rich)
+    assert mgr.enforce_salary_floor(floor=78_000_000) == 0
+    assert _payroll(mine) >= 78_000_000
+    assert len(mine.roster) == 23 and len(mine.ahl_roster) == 5
+    assert {p.id for p in mine.roster + mine.ahl_roster} == drafted
+    assert [p.id for p in rich.roster] == others
+    # One swap is enough, and the best of the five is the one dressed.
+    assert sum(p.id.startswith("farm") for p in mine.roster) == 1
+    assert any(p.id == "farm4" for p in mine.roster)
+
+
+def test_nobody_is_signed_or_traded_for_a_persons_club():
+    mine = _club("Mine", [3_300_000] * 23, person=True)
+    rich = _club("Rich", [4_000_000] * 23)
+    before = [p.id for p in mine.roster]
+    mgr = _manager(mine, rich)
+    mgr.get_available_players = lambda: [_player("fa", "F", 9_000_000, 90)]
+    assert mgr.enforce_salary_floor(floor=78_000_000) == 1
+    assert [p.id for p in mine.roster] == before

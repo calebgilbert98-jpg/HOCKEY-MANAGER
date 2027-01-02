@@ -12,6 +12,7 @@ America/Halifax time.
 - Watched games score like the rest of the league: about 2.9 goals and 30 shots a team, down from about 4 and 43. Defenders in the lane block shots again.
 - Watch and Replay name both fighters and the winner.
 - Replay can read games you watched. It listed thousands of raw "skate" and "pass" lines with no names or times.
+- Fantasy draft: letting the game finish your picks could now and then leave your club under the salary floor, which blocked the first day. Automatic picks now watch the floor to the end, and your roster is chosen from the men you drafted so that it clears it. Nobody is signed or traded for you.
 - A miss at an empty net no longer counts as a shot on goal, and a watched shootout no longer warns that its stats don't match.
 
 ## [0.26.118] - 2027-01-01

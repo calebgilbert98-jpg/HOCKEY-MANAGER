@@ -20,7 +20,7 @@ from dataclasses import dataclass
 import game_classes
 from game_classes import Player, Team, PlayerPosition
 from game_classes import debug_print
-from roster_limits import trade_up_to_floor
+from roster_limits import call_up_to_floor, trade_up_to_floor
 
 def _tier_label(player):
     """User-facing talent tier label (never the numeric overall).
@@ -1046,6 +1046,10 @@ class FantasyDraftManager:
         ranked = sorted(team_picks, key=self._overall, reverse=True)[:23]
         floor_proj = (sum(self._aav(p) for p in ranked)
                       + 1_500_000 * max(0, 23 - len(ranked)))
+        if picks_made >= 23:
+            # Every slot is filled: what could this club pay its 23?
+            floor_proj = sum(sorted(
+                (self._aav(p) for p in team_picks), reverse=True)[:23])
         below_floor = cap_on and floor_proj < _floor + 1_000_000
         # Endgame quotas: remaining picks <= total deficit -> deficit
         # groups only (tool hard rule 2).
@@ -1081,7 +1085,7 @@ class FantasyDraftManager:
                 # core players are worth more, not less (the old
                 # value-hunting factor collapsed payrolls to ~$30M
                 # vs a $78M floor -- day-1 perma-blocker).
-                if below_floor and picks_made < 23:
+                if below_floor:
                     urgency = 0.45 if picks_made < 12 else 0.85
                     cap_term += min(10.0, sal_m * urgency)
             return market + need + cap_term
@@ -1290,9 +1294,9 @@ class FantasyDraftManager:
         below = 0
         for team in self.teams:
             if _human(team):
-                # A person runs this club: count it, never sign for him.
-                if sum(self._aav(p) for p in
-                       (getattr(team, "roster", None) or [])) < floor:
+                # A person runs this club: never sign or trade for him,
+                # only choose again among the men he drafted.
+                if not call_up_to_floor(self, team, floor, cap):
                     below += 1
                 continue
             roster = getattr(team, "roster", None) or []
