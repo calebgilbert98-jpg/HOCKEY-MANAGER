@@ -84,6 +84,9 @@ def test_healthy_weeks_out_count_and_injured_ones_do_not():
     for games in (20, 23, 26, 29):
         out = fallouts._sat_out(p, games)
     assert out == 3
+    for _ in range(3):                  # the season is over: no more games
+        out = fallouts._sat_out(p, 29)
+    assert out == 0
     hurt = man(stats=NS(games_played=10), is_injured=True)
     for games in (20, 23, 26, 29):
         assert fallouts._sat_out(hurt, games) == 0
