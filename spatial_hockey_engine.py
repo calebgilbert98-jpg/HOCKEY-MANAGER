@@ -179,6 +179,10 @@ class SpatialHockeySim:
     REBOUND_SPILL_ANGLE_LO = 0.45   # rad toward nearest boards
     REBOUND_SPILL_ANGLE_HI = 1.05
     REBOUND_SPILL_SPEED = 26.0      # ft/s (legacy 28 into the slot)
+    SHOOT_W = 2.8              # shooting against every other choice
+    SHOT_SPREAD = 2.5          # ft of aim error for a perfect shooter
+    BLOCK_REACH = 3.4          # ft either side of the shot's path
+    BLOCK_P = 0.72             # a man in the lane gets a piece of it
     DEFLECT_RESCUE_P = 0.24    # legacy 0.30 on any-body screen
     DEFLECT_XG_MULT = 0.82     # redirected miss, not a clean look
     # PP/assist bundle (structural pass5 laneB, qa_struct5_laneB/PREREG):
@@ -650,7 +654,7 @@ class SpatialHockeySim:
         bulk ~0.03, PPG 0.422 vs bulk ~0.60 (n=32 paired seeds).
         """
         if edge > 0:
-            return 2.1
+            return 2.9   # 2.1 until SHOOT_W was halved
         if edge < 0:
             if prime and ahead == 0:
                 return 0.9   # breakaway: the real SH chance
@@ -1470,7 +1474,7 @@ class SpatialHockeySim:
                 w *= _ce.look_share(self._composite_ctx, _unit.values(),
                                     _to, self._team(c.side)) ** 2
             if name == "shoot":
-                w *= 5.6
+                w *= self.SHOOT_W
                 if u <= 28 and not opp_goalie_out and not _gs_shoot: continue
                 if angle > 0.95 and dist_net > 34 and not _gs_shoot: continue
                 if dist_net < 26 and angle < 0.65: w *= 3.8
@@ -1841,7 +1845,7 @@ class SpatialHockeySim:
                               "point" if ctx["point"] else None),
                    x=c.x+100.0, y=c.y+42.5)
         err = (100-_attr(c.player,"shooting","shot_accuracy","overall")*c.oop_factor)*0.030
-        sd = 1.95 + err + (0.70 if ctx["point"] else 0.0) \
+        sd = self.SHOT_SPREAD + err + (0.70 if ctx["point"] else 0.0) \
             - (0.35 if one_timer else 0.0)
         ty = self.rng_streams['shooting'].gauss(0, max(0.7, sd))
         self._start_flight(None, "shot", speed=104.0, target=(89*d, ty),
@@ -2921,13 +2925,20 @@ class SpatialHockeySim:
                     ctx = fl.get("ctx"); self._flight = None
                     return self._resolve_shot(shooter, ctx)
                 opps = self.on_ice("away" if shooter.side == "home" else "home")
+                tried = fl.setdefault("tried", set())
                 for o in opps:
-                    if math.hypot(o.x-self.puck_x, o.y-self.puck_y) < 3.4 \
-                            and self.rng_streams['puck'].random() < _dl.hazard_probability(
-                                0.50 * _ce.block_factor(
-                                    self._context(), o.player, shooter.player,
-                                    self._team(o.side),
-                                    self._team(shooter.side)), dt):
+                    # A shot covers ten feet a step, so measure to its
+                    # path: looking only where it landed, it jumped clean
+                    # over most of the men in the lane. One try each.
+                    if o.pid not in tried and self._seg_dist(
+                            o.x, o.y, prev_x, prev_y, self.puck_x,
+                            self.puck_y) < self.BLOCK_REACH \
+                            and not tried.add(o.pid) \
+                            and self.rng_streams['puck'].random() < \
+                            self.BLOCK_P * _ce.block_factor(
+                                self._context(), o.player, shooter.player,
+                                self._team(o.side),
+                                self._team(shooter.side)):
                         self.game_stats[o.pid]["blocked_shots_by"] += 1
                         self._emit("blocked_shot", player=shooter.player,
                                    shooter=shooter.player, blocker=o.player,
