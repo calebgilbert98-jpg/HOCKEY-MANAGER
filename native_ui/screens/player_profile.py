@@ -59,7 +59,7 @@ _SKATER_MENTAL = [
     ("Off The Puck", "off_the_puck"),
     ("Def. Awareness", "defensive_awareness"),
     ("Consistency", "consistency"),
-    ("Important Matches", "important_matches"),
+    ("Big Game Player", "important_matches"),
     ("Leadership", "leadership"),
     ("Creativity", "creativity"), ("Determination", "determination"),
     ("Composure", "composure"), ("Confidence", "confidence"),

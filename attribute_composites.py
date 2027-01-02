@@ -455,6 +455,97 @@ def _playoff_race(player, sim) -> float:
     return 0.0
 
 
+# --- big moments (Chris, 2027-01-02) ----------------------------------------
+# How big the night is, times how big the moment is, times how this man
+# handles it. One rule for every engine.
+
+#: What a man's nerve is made of.
+NERVE = (("pressure_player", .28), ("composure", .26),
+         ("important_matches", .20), ("focus", .12), ("confidence", .14))
+#: The usual NHL regular, so big moments move who scores, not how much.
+USUAL_NERVE = 68.6
+#: Composite points between a steady man and an ordinary one at a moment
+#: of size 1.
+MOMENT = 1.1
+
+
+def night_size(player, sim) -> float:
+    """How much is at stake tonight: a league game 0.45, the playoff race
+    up to 0.75, a playoff game 0.8 and more every game of the series, an
+    elimination game 1.2, a Game 7 1.4, and a little more in the Final."""
+    if not getattr(sim, "is_playoff", False):
+        return 0.45 + 0.30 * _playoff_race(player, sim)
+    series = getattr(sim, "series_stakes", None) or {}
+    game = int(series.get("game", 0)
+               or getattr(sim, "series_game", 1) or 1)
+    size = 0.8 + 0.05 * (max(1, min(7, game)) - 1)
+    if series.get("elimination"):
+        size = 1.2
+    if series.get("game7"):
+        size = 1.4
+    return size + (0.1 if series.get("final") else 0.0)
+
+
+def moment_size(sim) -> float:
+    """How big this very moment is, 0 to 1.6: the last ten minutes of a
+    close game growing to 1 at the horn, overtime 1, and more with every
+    overtime after it."""
+    try:
+        period = int(getattr(sim, "period", 1) or 1)
+        if period >= 4:
+            return min(1.6, 1.0 + 0.2 * (period - 4))
+        if period < 3:
+            return 0.0
+        if hasattr(sim, "clock"):
+            left = float(getattr(sim, "clock", 1200.0))
+        else:
+            left = 3600.0 - float(getattr(sim, "time", 0.0) or 0.0)
+        if left >= 600.0:
+            return 0.0
+        score = getattr(sim, "score", None)
+        home = getattr(sim, "home_team", None)
+        away = getattr(sim, "away_team", None)
+        if isinstance(score, dict) and home is not None and away is not None:
+            gap = (float(score.get(getattr(home, "team_name", ""), 0) or 0)
+                   - float(score.get(getattr(away, "team_name", ""), 0) or 0))
+        else:
+            gap = (float(getattr(sim, "home_score", 0) or 0)
+                   - float(getattr(sim, "away_score", 0) or 0))
+        close = {0: 1.0, 1: 1.0, 2: 0.4}.get(int(abs(gap)), 0.0)
+        return close * (1.0 - max(0.0, left) / 600.0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def nerve_of(player, deep=False) -> float:
+    """-1 to 1: how he handles a big moment. A consistent man sinks less.
+    Deep into overtime it is his focus that goes, or doesn't."""
+    total = sum(weight * float(getattr(player, name, 70) or 70)
+                for name, weight in NERVE)
+    if deep:
+        total = .75 * total + .25 * float(getattr(player, "focus", 70) or 70)
+    nerve = max(-1.0, min(1.0, (total - USUAL_NERVE) / 18.0))
+    if nerve < 0:
+        steady = float(getattr(player, "consistency", 70) or 70)
+        nerve *= 1.0 - .4 * max(0.0, min(1.0, (steady - 50.0) / 45.0))
+    return nerve
+
+
+def _moment_shift(player, kind, sim) -> float:
+    size = moment_size(sim)
+    if not size or kind == "physical":
+        return 0.0
+    memo = getattr(sim, "_moment_nerve", None)
+    if memo is None:
+        memo = sim._moment_nerve = {}
+    deep = int(getattr(sim, "period", 1) or 1) >= 5
+    key = (getattr(player, "id", None), deep)
+    known = memo.get(key)
+    if known is None:
+        known = memo[key] = nerve_of(player, deep) * night_size(player, sim)
+    return MOMENT * size * known * (0.5 if kind == "discipline" else 1.0)
+
+
 def standing_shift(player, kind, sim) -> float:
     """The part of a player's circumstance that is settled before the
     game: condition, a recent injury, playoff nerve, personal feuds.
@@ -476,8 +567,9 @@ def standing_shift(player, kind, sim) -> float:
             getattr(sim, "home_team", None), "team_name", None):
         shift += 0.3 * (float(getattr(player, "adaptability", 70))
                         - 70.0) / 30.0
-    stakes = 1.0 if getattr(sim, "is_playoff", False) else \
-        RACE_NERVE * _playoff_race(player, sim)
+    # Game 1 asks it once; Game 7 nearly twice.
+    stakes = night_size(player, sim) / 0.8 if getattr(
+        sim, "is_playoff", False) else RACE_NERVE * _playoff_race(player, sim)
     if stakes:
         # Some players grow in the spring and some shrink. A race for the
         # last places asks the same question, more quietly.
@@ -486,6 +578,9 @@ def standing_shift(player, kind, sim) -> float:
                  + float(getattr(player, "important_matches", 70) or 70)
                  ) / 3.0
         shift += stakes * 0.8 * max(-1.0, min(1.0, (nerve - 70.0) / 20.0))
+    if kind in ("offense", "defense"):
+        from arena_atmosphere import crowd_shift
+        shift += crowd_shift(player, sim)
     if kind in ("physical", "discipline"):
         beef = _personal_feud(player, sim)
         shift += beef * (0.8 if kind == "physical" else -0.8)
@@ -601,6 +696,11 @@ def circumstance_shift(player, key, sim=None, team=None, energy=None):
         shift += _settled_shift(player, kind, sim, team)
 
         if sim is not None:
+            # --- the moment, and the man ---
+            shift += _moment_shift(player, kind, sim)
+            if getattr(sim, "_under_skin", None):
+                from bad_blood import skin_shift
+                shift += skin_shift(sim, player, kind)
             # --- score state + clock (attack and defence only) ---
             try:
                 # late game? GameSim: clock counts down from 1200. QuickSim:

@@ -2641,6 +2641,12 @@ class AITeamManager:
                     _ask = _ask / _buzz
             except Exception:
                 pass
+            # Where he'd live moves it too, as it does for the user.
+            try:
+                from where_to_live import ask_mult as _place_ask
+                _ask = _ask * _place_ask(p, team)
+            except Exception:
+                pass
             # The user's rulebook, without a counter loop: 90%+ of ask
             # signs on the spot; 70-90% is the counter zone, where the AI
             # meets the ask when the budget allows and walks otherwise;

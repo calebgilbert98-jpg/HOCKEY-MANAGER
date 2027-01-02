@@ -663,6 +663,7 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
     scenario_counts = {}    # scenario -> shots it decided
     _ctx = FightNight(home_team, away_team, rivalries, is_playoff, rng=rng,
                       live=live)
+    _ctx.goalies = {s.name: s.goalie for s in sides}
     for s in sides:
         for p in s.skaters + ([s.goalie] if s.goalie else []):
             _ctx.slot_factor[p.id] = s.factor(p)
@@ -678,6 +679,9 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
                 _ctx.player_fatigue[p.id] = tired
         return _ctx
 
+    import game_intensity
+    import power_play
+    _pp_edge = tuple(power_play.tonight(home_team, away_team).values())
     penalties = []          # {side_idx, expiry, major, culprit}
     pp_sequence_for = None  # side idx currently on a counted PP sequence
     clock, went_to_ot, shootout = 0.0, False, False
@@ -797,7 +801,8 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
                        "controlled": _controlled,
                        "kind": "controlled" if _controlled else "dump"})
         # Hit / turnover / penalty hazards ride the episode.
-        if d_unit and rng.random() < HIT_P_PER_EPISODE:
+        if d_unit and rng.random() < HIT_P_PER_EPISODE \
+                * game_intensity.hits(ctx, d_team):
             victim = rng.choice(a_unit)
             hitter = _pick(rng, d_unit, [
                 1.0 + _attr(p, "checking", 50)
@@ -847,7 +852,8 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
         # state; the PP opportunity is counted when the advantage
         # sequence starts (canonical definition), not per penalty.
         pen_p = PENALTY_P_PER_EPISODE * max(
-            0.45, min(1.9, 1.0 + (73.3 - dfn.discipline) * 0.016))
+            0.45, min(1.9, 1.0 + (73.3 - dfn.discipline) * 0.016)) \
+            * game_intensity.whistles(ctx)
         if a_str == "ev" and d_unit and rng.random() < pen_p:
             culprit = _pick(rng, d_unit, [(1.0 + max(
                 0.0, 100 - _attr(p, "discipline", 73)) * 0.08)
@@ -1027,7 +1033,8 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
         p_goal *= 1.0 + max(-0.03, min(0.03, (morale - 70.0) / 1000.0))
         p_goal *= 0.92 + 0.16 * chem
         if a_str == "pp" or pulled:
-            p_goal *= PP_CONVERSION_MULT if a_str == "pp" else 1.25
+            p_goal *= (PP_CONVERSION_MULT * _pp_edge[atk_idx]
+                       if a_str == "pp" else 1.25)
         elif a_str == "sh":
             p_goal *= SH_CONVERSION_MULT
         if en_target:
@@ -1135,6 +1142,7 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
                        "empty_net": kind == "en",
                        "location": location, "grade": grade,
                        "quality": _GRADE_QUALITY[grade]})
+        _circumstance(t, ot).scored(shooter, a_team, d_unit)
         faceoff(t)
         return atk_idx
 

@@ -1417,6 +1417,13 @@ class PlayoffBracket:
                            crowd_hype=crowd_hype_for_tension(
                                _atm.get("energy", 50.0),
                                _atm.get("mood", 30.0)))
+        # What the men on the ice know is at stake (attribute_composites).
+        game_sim.series_stakes = {
+            "game": _game_no, "elimination": _elim, "game7": _is_game7,
+            "final": "final" in str(getattr(series, "round_name", "")
+                                    or "").lower()
+            and "semi" not in str(series.round_name).lower()
+            and "conference" not in str(series.round_name).lower()}
         result = game_sim.simulate_game()
 
         # Stash headline specs (brawls, ...) for the lore system; the playoff

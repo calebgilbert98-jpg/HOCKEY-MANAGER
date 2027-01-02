@@ -28,8 +28,8 @@ def test_enforcer_rare_skill_present():
 def test_identity_dealt_for_every_player():
     players = _players()
     assert all(getattr(p, "archetype", "") for p in players)
-    assert all(getattr(p, "ambition", "") in
-               ("cup", "money", "ice_time", "stability", "home") for p in players)
+    from player_decision import AMBITIONS
+    assert all(getattr(p, "ambition", "") in AMBITIONS for p in players)
     assert all(getattr(p, "personality_blend", "") for p in players)
     labels = Counter("Model" if (p.controversy or 0) < 20 else "other"
                      for p in players)

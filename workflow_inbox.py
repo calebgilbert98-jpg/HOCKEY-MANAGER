@@ -59,9 +59,9 @@ DECISION_WINDOWS = {
 }
 # Optional interactions: a decision the GM may skip without the day
 # stopping, whatever the flags say.
-SOFT_TYPES = {"postmatch_presser"}
+SOFT_TYPES = {"postmatch_presser", "fallout"}
 # Types that never block even when due (they have their own flow).
-NEVER_BLOCK = {"game_day", "postmatch_presser"}
+NEVER_BLOCK = {"game_day", "postmatch_presser", "fallout"}
 
 STALE_OVERDUE_DAYS = 30
 

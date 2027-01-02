@@ -212,7 +212,11 @@ def expected_fill(team: Any, opp: Any = None, *, when: Any = None,
     m = float(fin.get("market") or 0.95)
     fill = 0.84 + 0.11 * m
     fill += (_sentiment(team, when) - 60.0) * 0.0035
-    fill += (_win_pct(team) - 0.5) * 0.22
+    # A hockey town comes in any weather; elsewhere they come for winners.
+    from where_to_live import hockey_town
+    town = hockey_town(team)
+    fill += (town - 0.65) * 0.10
+    fill += (_win_pct(team) - 0.5) * 0.22 * (1.85 - 1.3 * town)
     fill += _star_draw(team)
     if opp is not None:
         om = market_profile(opp)["market"]

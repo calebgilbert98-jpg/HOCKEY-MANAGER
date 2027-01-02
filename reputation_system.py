@@ -484,7 +484,12 @@ def record_controversy_event(
     ensure_reputation_fields(entity)
     weight = CONTROVERSY_WEIGHTS.get(event_type, 1.5)
     severity = max(1, min(10, severity))
-    bump = int(round(weight * severity))
+    # The same words are a bigger story in Montreal than in Anaheim.
+    from types import SimpleNamespace
+    from where_to_live import spotlight
+    club = getattr(entity, "team_name", "") or ""
+    bump = int(round(weight * severity * (spotlight(
+        SimpleNamespace(team_name=club)) if club else 1.0)))
 
     entity.controversy = max(0, min(CONTROVERSY_MAX, entity.controversy + bump))
     entity.controversy_history.append({
@@ -3108,6 +3113,26 @@ def coach_job_appeal(coach: Any, team: Any,
         score -= 8
         reasons.append("Content where he is.")
 
+    # ---- Where he'd live and work, for as much as he cares ----
+    try:
+        from where_to_live import coach_pull
+        _pull, _words = coach_pull(coach, team)
+        score += int(round(14 * _pull))
+        if _words and abs(_pull) >= .15:
+            reasons.append(_words[0].upper() + _words[1:] + ".")
+    except Exception:
+        pass
+
+    # ---- His old club, and a GM he played for ----
+    try:
+        from second_career import belonging
+        _share, _words = belonging(coach, team)
+        score += int(round(22 * _share))
+        if _words:
+            reasons.append(f"He {_words}.")
+    except Exception:
+        pass
+
     # ---- Unemployment clock (Muck 2026-10-02) ----
     days_out = _coach_days_unemployed(carousel_entry, date_str)
     is_stepdown = job_role in ("assistant", "ahl_head")
@@ -4320,8 +4345,12 @@ def coach_fan_appeal(coach: Any,
             reasons.append("Demanding -- respected more than loved")
         vol = getattr(coach, "controversy", 0) or 0
         score -= vol * 0.1
-        if (getattr(coach, "favorite_team", "") or "") == ctx.get("team_name", ""):
-            score += 8
+        from types import SimpleNamespace
+        from second_career import backing
+        ours = backing(coach, SimpleNamespace(
+            team_name=ctx.get("team_name", "")))
+        if (getattr(coach, "favorite_team", "") or "") == ctx.get("team_name", "") or ours >= .3:
+            score += max(8, 26 * ours)
             reasons.append("One of our own")
     except Exception:
         pass
@@ -4450,6 +4479,8 @@ def _where_they_settle(a: Any, b: Any, bond: Dict[str, Any],
              + (9 if unit and unit == unit_of.get(id(b)) else 0))
     if b.id in (getattr(a, "family_ids", None) or ()):
         return max(level, 75.0)     # brothers
+    from pair_chemistry import two_egos
+    level -= two_egos(a, b)         # whose team is it?
     return level if level > 0 else level * 0.6
 
 
@@ -4472,8 +4503,10 @@ def bonds_monthly(teams: List[Any], league: Any, month: str,
         for p in roster:
             bonds = _ensure_relationships(p)
             family = set(getattr(p, "family_ids", None) or ())
+            lifelong = getattr(p, "old_friends", None) or {}
             for other, value in list(bonds.items()):
-                if other in here or other in family:
+                if other in here or other in family or (
+                        0 < value <= 60 and str(other) in lifelong):
                     continue
                 left = int(value * APART_KEEPS ** months)
                 if abs(left) < 3:
@@ -4537,11 +4570,17 @@ def evolve_relationships(roster: List[Any], league: Any = None,
 def who_he_knows(player: Any, team: Any) -> Tuple[float, str]:
     """(pull, words): how much the men there draw him or put him off, from
     -1 to 1. One close friend or one real enemy is what counts."""
+    import fallouts
+    past, why = fallouts.what_he_remembers(player, team)
+    if past:                    # he fell out with someone there himself
+        return past, why
     bonds = getattr(player, "relationships", None) or {}
     known = [(bonds[p.id], p) for p in getattr(team, "roster", None) or []
              if p is not player and p.id in bonds]
-    if not known:
-        return 0.0, ""
+    from second_career import staff_friend
+    mate, mate_words = staff_friend(player, team)
+    if not known or 100 * mate > max(k[0] for k in known) > -25:
+        return round(mate, 3), mate_words if mate >= .1 else ""
     friend = max(known, key=lambda k: k[0])
     enemy = min(known, key=lambda k: k[0])
     drawn = max(0, friend[0] - 25) / 75
@@ -4929,6 +4968,10 @@ def on_player_transfer(rivalries: list, player: Any,
                      f"{len(left)} ambient one(s) left behind.")}
 
 
+#: Ways to leave that the old building remembers on his first night back.
+HOMECOMING_ORIGINS = ("defection", "elimination_defection", "trade_demand")
+
+
 def consume_homecomings(rivalries: list, home_team: Any,
                         away_team: Any) -> List[Dict[str, Any]]:
     """First game back in the old barn after a perceived betrayal. Finds
@@ -4946,8 +4989,7 @@ def consume_homecomings(rivalries: list, home_team: Any,
                 _other = _r["b"] if _r.get("a") == _pk else _r.get("a")
                 if _other != _hk:
                     continue
-                if _r.get("origin") not in ("defection",
-                                            "elimination_defection"):
+                if _r.get("origin") not in HOMECOMING_ORIGINS:
                     continue
                 _r["faced"] = True
                 out.append({"player": _p, "record": _r})
@@ -4985,8 +5027,7 @@ def simmering_hate(rivalries: list, home_team: Any,
                 _other = _r["b"] if _r.get("a") == _pk else _r.get("a")
                 if _other != _hk:
                     continue
-                if _r.get("origin") not in ("defection", "elimination_defection",
-                                            "trade_demand"):
+                if _r.get("origin") not in HOMECOMING_ORIGINS:
                     continue
                 if best is None or _r.get("intensity", 0) > best.get("intensity", 0):
                     best = _r
@@ -5067,6 +5108,8 @@ def apply_international_tournament(rivalries: list, players: List[Any],
                     elif r.get("solidified") and r["intensity"] < 60:
                         # Even entrenched hate thaws a little.
                         r["intensity"] = 60
+        from pair_chemistry import national_team
+        national_team(players)
         if result == "gold":
             for p in players:
                 try:
@@ -5403,11 +5446,14 @@ INCIDENT_WEIGHTS = {
     "player_injured": 12,
     "controversial_hit": 10,
     "bad_call": 8,            # a missed call / uncalled infraction -- we remember
+    "player_comments": 6,     # called somebody out in the room
     "coach_comments": 8,     # he ran his mouth in the media
     "brawl": 15,
     "fight": 4,               # W5: fights are stored now -- common, but the
                               # feud remembers each one (decayed like the rest)
     "statement_goal": 6,      # W5: answering a dirty play on the scoresheet
+    "celebration": 5,         # he rubbed it in, and they had a reason to mind
+    "taunt": 11,              # the man they hate, in their faces (bad_blood)
     "unanswered_receipt": 8,  # W5: a retaliation debt never paid -- the
                              # rivalry remembers into the next meeting
 }
@@ -5544,9 +5590,12 @@ INCIDENT_LABELS = {
     "player_injured": "Player injured",
     "controversial_hit": "Controversial hit",
     "coach_comments": "Coach ran his mouth",
+    "player_comments": "Words in the press",
     "brawl": "Brawl",
     "fight": "Fight",
     "statement_goal": "Statement goal",
+    "celebration": "Rubbed it in",
+    "taunt": "Taunted their bench",
     "unanswered_receipt": "Unanswered receipt",
 }
 
@@ -5624,8 +5673,7 @@ def game_tension_breakdown(home_team: Any, away_team: Any, rivalries: list,
                     _other = _r["b"] if _r.get("a") == _pk else _r.get("a")
                     if _other != _hk:
                         continue
-                    if _r.get("origin") not in ("defection",
-                                                "elimination_defection"):
+                    if _r.get("origin") not in HOMECOMING_ORIGINS:
                         continue
                     drivers.append({
                         "label": f"Hostile homecoming: {_ename(_p)} returns",

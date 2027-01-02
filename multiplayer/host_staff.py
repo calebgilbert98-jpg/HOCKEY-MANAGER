@@ -235,6 +235,22 @@ class StaffHandlers:
                        getattr(staffer, "full_name", "staffer"))
         return True, f"Hired {name} ({years}y, ${salary:,}/yr)."
 
+    def _mp_fallout_answer(self, params, team, manager):
+        """A remote GM answers a dispute inside their own club. The letter
+        is the authorization, and it is spent before anything happens."""
+        params = params or {}
+        msg = self._mp_find_inbox_msg(team, params.get("message_id"))
+        data = getattr(msg, "action_data", None) or {}
+        if params.get("choice") not in (data.get("choices") or {}):
+            return False, "that isn't one of the choices"
+        msg = self._mp_claim_inbox_single(
+            team, params.get("message_id"), "fallout")
+        if msg is None:
+            return False, "you have answered this"
+        import fallouts
+        return True, fallouts.answer_letter(self, team, msg,
+                                            params["choice"])
+
     def _mp_media_fine_answer(self, params, team, manager):
         """A remote GM answers a league fine on their own club (appeal
         or accept). Host-authoritative: the host owns the fines ledger.
