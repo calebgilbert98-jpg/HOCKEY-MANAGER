@@ -11,6 +11,7 @@ from datetime import datetime, timedelta
 from enum import Enum, auto
 from dataclasses import dataclass, field
 from typing import List, Dict, Tuple, Optional
+import coach_practice
 from nhl_schedule_rules import SEASON_END
 from salary_cap_system import SalaryCapSystem
 from datetime import date, timedelta, datetime, time
@@ -1828,12 +1829,17 @@ class Player:
             if random.random() < _bust_p:
                 self.potential_grade = self.POTENTIAL_LADDER[idx - 1]
 
-    def age_one_year(self, env_factor: float = 1.0):
+    def age_one_year(self, env_factor: float = 1.0,
+                     coach_factor: float = 1.0):
         """Handles player aging, development, and decline.
 
         env_factor: the prospect-development environment multiplier
         (prospect_development.development_environment_factor) -- age window,
         league quality, morale, role. Defaults to 1.0 (old behavior).
+
+        coach_factor: how well his bench taught this season next to the
+        other benches at his level (coach_practice.season_teaching). Scales
+        growth only; the ceiling and decline are his own.
         """
         self.age += 1
         if self.contract.years_remaining > 0:
@@ -2000,7 +2006,8 @@ class Player:
             # year in a bad org now genuinely stalls a prospect, his farm
             # production sags, and the evaluator can cool his ceiling.
             gain = min(gain, 7.0 * dev["development_speed"])
-            gain = min(gain, gap)
+            # After the surge cap, or a raw teenager's coaches never count.
+            gain = min(gain * coach_factor, gap)
             per_point = 0.9 / max(1, len(self._ovr_attributes()))
             # Stochastic rounding: sub-point expected gains happen with
             # matching probability instead of a guaranteed +1 attribute.
@@ -3031,6 +3038,8 @@ def ai_renew_staff_decision(staff, team) -> bool:
         role_v = getattr(getattr(staff, "role", None), "value", "") or ""
     except Exception:
         role_v = ""
+    if role_v == "General Manager":
+        return True    # the board's weekly review decides his job
     if role_v == "Head Coach":
         return rep >= 60
     return rep >= 70
@@ -8834,6 +8843,14 @@ class League:
                         pass
         except Exception:
             pass
+        # Who taught him this year. Read before staff age, retire or leave.
+        _bench_of = {}
+        for _t in self.teams:
+            for _p in _t.roster:
+                _bench_of.setdefault(_p.id, (_t, "nhl"))
+            for _p in getattr(_t, "ahl_roster", None) or []:
+                _bench_of.setdefault(_p.id, (_t, "ahl"))
+        _teaching = coach_practice.season_teaching(self.teams)
         all_players = self.get_all_players()
         for player in all_players:
             # Potential band: seed BEFORE the evaluator runs, so a grade
@@ -8896,7 +8913,11 @@ class League:
                         authority=True)
                 except Exception:
                     pass
-            player.age_one_year(env_factor=_env)
+            player.age_one_year(
+                env_factor=_env,
+                coach_factor=coach_practice.season_teaching_for(
+                    _teaching, *_bench_of.get(player.id, (None, "")),
+                    player))
             # Calder archive: record this season's NHL GP for rookie
             # eligibility BEFORE stats are wiped. Only NHL-roster games
             # count -- minor-league seasons never touch rookie status
@@ -9223,6 +9244,9 @@ class League:
                 _july = _date_eos(int(getattr(self, "season_year", 2026)
                                       or 2026) + 1, 7, 1)
                 _mn = _sm_eos.ai_staff_market_pass(
+                    self, user_team=getattr(self, "user_team", None),
+                    current_date=_july)
+                _sm_eos.fill_support_chairs(
                     self, user_team=getattr(self, "user_team", None),
                     current_date=_july)
                 _sm_eos.replenish_pool(self)
