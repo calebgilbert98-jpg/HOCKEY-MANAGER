@@ -43,7 +43,7 @@ def topic(team):
                  key=lambda p: -p.overall_rating())[:14]
     for a, b in itertools.combinations(men, 2):
         value = min(float((getattr(p, "relationships", None) or {}).get(
-            q.id, 0)) for p, q in ((a, b), (b, a)))
+            getattr(q, "id", None), 0)) for p, q in ((a, b), (b, a)))
         if value <= FEUD and (worst is None or value < worst[0]):
             worst = (value, a, b)
     if worst:
