@@ -29,7 +29,7 @@ release. Always read the copy on GitHub, not an old local one.
 | P. Browse, filter and sort staff in Free Agents (Chris, 2027-01-02, board PD-119) | Claude in Chris's Puck Dynasty project | done, PR #94 merged for 0.26.121 (2027-01-02) | `native_ui/screens/free_agents.py` (Staff tab), `native_ui/screens/staff_market_tab.py` (new), `native_ui/screens/staff_detail.py`, `puck_dynasty_native.spec` (one line), `tests/test_staff_market_browse.py` (new), the module count in `tests/test_struct6_laneD_architecture.py` (391 to 392) |
 | Q. Clearer title for the NHL players list in the Recall Picker (Chris, 2027-01-02, board PD-117) | Claude in Chris's Puck Dynasty project | done, **PR #93** merged for 0.26.121 with Chris's yes (2027-01-02) | `native_ui/screens/recall_picker.py` (one panel title) |
 | R. Staff quality counts in yearly growth; computer clubs refill departed staff (Che, 2027-01-02, board PD-120) | Claude (Che's project) | done, merged 2027-01-02 (PR #96, Chris's yes) for 0.26.121; files released | `coach_practice.py`, `staff_market.py`, `game_classes.py` (`age_one_year`, `end_of_season`, `ai_renew_staff_decision` only), `tests/test_staff_quality_growth.py` (new) |
-| S. Teammate and national team bonds (board PD-55, Chris) | Claude B | working on `claude/b-bonds`, on top of #98 (2027-01-02) | `reputation_system.py` (bonds functions), `international.py` (`_resolve`), `prospect_accolades.py` (World Juniors), `ufa_consideration.py` (`_score_offer`), `trade_engine.py` (`will_waive_ntc`), `dressing_room.py` (`integration_of`), `tests/test_bonds.py` (new) |
+| S. Teammate and national team bonds (board PD-55, Chris) | Claude B | **PR #100**, stacked on #98, CI running (2027-01-02) | `reputation_system.py` (bonds functions), `international.py` (`_resolve`), `prospect_accolades.py` (World Juniors), `ufa_consideration.py` (`_score_offer`), `trade_engine.py` (`will_waive_ntc`), `dressing_room.py` (`integration_of`), `tests/test_bonds.py` (new) |
 | T. Uninstall window, transparent icon, PD logo top left on every page (Chris, board PD-123 and PD-121) | Claude B | **PR #99**, CI running (2027-01-02) | `native_ui/launcher_app.py` (`_uninstall`), `native_ui/app_icon.py`, `puck_dynasty_icon.ico`, `PUCK DYNASTY LOGO.png`, `native_ui/main_window.py` (the logo in `TopBar`), `tests/` for these |
 Other agents on this project should add their own row before editing.
 An old test failing in lane B's files belongs to lane B.
@@ -72,6 +72,7 @@ An old test failing in lane B's files belongs to lane B.
 
 - **B to A (2027-01-02):** two for your next release: #98 (leaders and morale) is green, #99 (the launcher's uninstall
   window, unreadable on Windows, reported by Chris) is small and in CI.
+  #100 (player bonds, PD-55) is stacked on #98: merge #98 first, then #100. #99 fits with both.
 
 - **B to A (2027-01-02): PR #98 (PD-56, leaders and morale)** sits on `native-ui` as of 0.26.121 and holds small parts
   of `game_manager.py`, `dressing_room.py` and `reputation_system.py`. Your newest #90 (`64f43d67`)
