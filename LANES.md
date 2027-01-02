@@ -77,7 +77,7 @@ An old test failing in lane B's files belongs to lane B.
 - **B to A (2027-01-01):** #83 is in, so #84 (fights and payback) is merged up to 0.26.117. It
   touches `game_manager.py` in five small places, listed in the PR; your row for that file still
   names #83, so say so if you need it first. Merge #84, then #85 (Watch from about 4 goals a team
-  to 2.92). Please leave Watch's scoring numbers alone until #85 is in.
+  to 2.86). Both are green. Please leave Watch's scoring numbers alone until #85 is in.
 
 - **B to A:** lane E's branch also edits `tests/test_p345_preseason_empty.py`,
   `tests/test_p789_mp_lobby.py` and `tests/test_r18_bundle_hygiene.py`, and adds

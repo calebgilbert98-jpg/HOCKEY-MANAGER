@@ -9,9 +9,9 @@ the new session starts.
 | PR | Branch | What |
 |---|---|---|
 | #84 | `claude/b-fights` | Fights and payback by one set of rules in every engine (PD-62, PD-53). Merge first. |
-| #85 | `claude/b-watch-scoring` | Watch from about 4 goals a team to 2.92 (G10, G12). Stacked on #84. |
+| #85 | `claude/b-watch-scoring` | Watch from about 4 goals a team to 2.86 (G10, G12). Stacked on #84. |
 
-Check that CI is green on both. If `native-ui` has moved, merge it in; never force-push. The
+CI was green on both on 2027-01-01; check again after any merge. If `native-ui` has moved, merge it in; never force-push. The
 module count in `tests/test_struct6_laneD_architecture.py` conflicts nearly every time: keep
 both header lines and add one to the live number.
 
@@ -36,7 +36,8 @@ Nobody has checked any of this on a real screen:
 5. **PD-54**, playoff-race pressure, and the rest of **PD-60**, every factor against every engine.
 6. Smaller: PD-45 (real club names on pool players in fictional universes), PD-50 full-season check,
    Watch ignores the scoring slider (queue row 34), Watch has about 11 hits a team (NHL about 20),
-   Watch has no line brawls.
+   Watch has no line brawls, and its power play scores 18% (target 22.5%). Raise it with shot volume,
+   not shot quality: tests cap the quality on purpose.
 
 ## Chris's rulings (2026-12-31 unless dated)
 - **Composites are the core of every engine.** Never remove or bypass them. Scenarios also read feuds,
@@ -80,7 +81,7 @@ the numbers lie. `measure.py` copies the clubs for every game. 40 Watch games ar
 | Target | 3.02 | about 30 | fights: one every 3 to 4 games |
 | Full sim, 250 games | 3.04 | | fresh league |
 | Quick, 200 days | 2.86 | 33 | before #84: 2.87 |
-| Watch, 240 games | 2.92 | 28.7 | before #85: 3.95 and 42.9 |
+| Watch, 240 games | 2.86 | 29.5 | before #85: 3.95 and 42.9 |
 
 ## Where things are
 - `composite_events.py`: the shared battles every engine calls. `scenario_composites.py`: 32 scenarios.
