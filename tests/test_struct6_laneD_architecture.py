@@ -56,6 +56,7 @@ Then 382: the looks (native_ui.skin), the Themes page and the ticker.
 Then 387: the sidebar and search, the matchup, the rink, line icons, heading words.
 Then 388: the rules of the leagues you can manage in besides the NHL.
 Then 389: their playoffs.
+Then 390: their clubs shop for players (league_market).
 
 Packaging beta25/26 attempted local-only and halted on
 execution-risk (VERSION mismatch + tree mutating under concurrent
@@ -87,7 +88,7 @@ class TestBundleClosure(unittest.TestCase):
             closure, allow,
             f"missing={sorted(closure - allow)[:10]} "
             f"extra={sorted(allow - closure)[:10]}")
-        self.assertEqual(len(closure), 389)  # see header census
+        self.assertEqual(len(closure), 390)  # see header census
 
     def test_quarantined_stay_out_and_excluded(self):
         _mods, closure, importers = _census()

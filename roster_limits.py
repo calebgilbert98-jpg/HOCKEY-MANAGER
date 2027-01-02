@@ -2751,10 +2751,6 @@ def promote_best_available(team, league=None, max_swaps=4, margin=3.0):
                                         dict)
                              and isinstance(
                                  p.pipeline_state.get("loan"), dict))]
-            case = {id(p): callup_case(p, team) for p in farm}
-            farm.sort(key=lambda p: -case[id(p)])
-            if not farm:
-                break
             actives = [p for p in _unique_players(roster)
                        if has_active_contract(p)
                        and not is_emergency_filler(p)
@@ -2768,6 +2764,19 @@ def promote_best_available(team, league=None, max_swaps=4, margin=3.0):
                              "no_movement_clause", False))
                          and not bool(getattr(p, "no_movement_clause",
                                               False))]
+            # Grading a case is slow, so leave out anyone who would stay
+            # down even with the best one.
+            bar = {}
+            for q in demotable:
+                grp, ovr = _pos_group(q), _overall(q)
+                bar[grp] = min(bar.get(grp, ovr), ovr)
+            lift = min(0.0, margin - CALLUP_SWING)
+            farm = [p for p in farm if _overall(p) - lift
+                    >= bar.get(_pos_group(p), float("-inf"))]
+            if not farm:
+                break
+            case = {id(p): callup_case(p, team) for p in farm}
+            farm.sort(key=lambda p: -case[id(p)])
             moved = False
             for cand in farm:
                 grp = _pos_group(cand)

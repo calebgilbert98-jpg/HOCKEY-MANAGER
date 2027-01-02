@@ -5,6 +5,8 @@ America/Halifax time.
 
 ## [Unreleased]
 - Days go by faster. A quickly simulated game takes about a quarter less time, with the same results, and the weekly autosave is quicker. Save files are about a fifth larger.
+- Games simulated in Full detail take about a tenth less time, with the same results.
+- KHL and ECHL careers: the other clubs keep some of their own players each summer and sign new ones, so squads stay full and as strong as before. They take imports only up to the league's usual share. Contracts there just run out: no qualifying offers or offer sheets.
 - KHL and ECHL careers now end in their own playoffs: the real field, byes and series lengths, played day by day, with a champion and a trophy. The Playoffs page shows your league's bracket and your season no longer ends before it is over.
 - KHL and ECHL careers: Home, Schedule and Calendar list your own club's games; they only ever looked for NHL ones. September games there count and are no longer called preseason.
 - KHL and ECHL careers: one league table with the playoff line in place of "Unknown" conferences and divisions, and payroll in place of a $1,000M salary cap.

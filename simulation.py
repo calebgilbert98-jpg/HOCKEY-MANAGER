@@ -968,8 +968,20 @@ class GameSim:
         try:
             if situation is None:
                 situation = self._oop_situation(team)
-            return _oop_factor(player, getattr(team, "lineup", None),
-                               situation)
+            # Nobody's slot or positions change during a game, and finding
+            # a man's slot reads the whole line-up.
+            lineup = team.lineup
+            seen = self.__dict__.setdefault("_oop_seen", {})
+            known = seen.get(team.team_name)
+            if known is None or known[0] is not lineup \
+                    or known[1] != len(lineup):
+                known = seen[team.team_name] = (lineup, len(lineup), {})
+            key = (player.id, situation)
+            factor = known[2].get(key)
+            if factor is None:
+                factor = known[2][key] = _oop_factor(player, lineup,
+                                                     situation)
+            return factor
         except Exception:
             return 1.0
 
@@ -4185,8 +4197,17 @@ class GameSim:
     def _energy_mult(self, player):
         """Shared fatigue performance curve (condition_system)."""
         try:
-            from condition_system import energy_performance_mult as _epm
-            return _epm(player)
+            # condition_system.energy_performance_mult, with the part that
+            # can't change during a game worked out once.
+            tires = self.__dict__.setdefault("_tires", {})
+            pid = player.id
+            rate = tires.get(pid)
+            if rate is None:
+                from condition_system import fatigue_resistance
+                rate = tires[pid] = 70.0 / max(30.0,
+                                               fatigue_resistance(player))
+            e = max(0.0, min(100.0, float(player.game_energy)))
+            return max(0.5, 1.0 - 0.5 * ((100.0 - e) / 100.0) * rate)
         except Exception:
             e = self.player_fatigue.get(getattr(player, "id", None), 100)
             return 0.5 + 0.5 * (e / 100.0)
@@ -5459,8 +5480,20 @@ class GameSim:
 
     def _on_ice_skaters(self, team):
         # _ppos_role(p) == "G" iff primary_position is GOALIE.
-        return [p for p in self._get_on_ice(team)
-                if p.primary_position != PlayerPosition.GOALIE]
+        key, _, unit, _ = self._on_ice_cache_lookup(
+            team, team is self.home_team)
+        if unit is None:
+            return [p for p in self._get_on_ice(team)
+                    if p.primary_position != PlayerPosition.GOALIE]
+        seen = self.__dict__.setdefault("_skaters_seen", {})
+        known = seen.get(key)
+        if known is None or known[0] is not unit:
+            if len(seen) > 1024:
+                seen.clear()
+            known = seen[key] = (unit, [
+                p for p in unit
+                if p.primary_position != PlayerPosition.GOALIE])
+        return list(known[1])
 
     def _on_ice_goalie(self, team):
         for p in self._get_on_ice(team):
@@ -6465,43 +6498,6 @@ class GameSim:
         # to _is_on_penalty_kill, so PP skaters drained at PK rate).
         return (len(self._manpower_penalties(opposing_team))
                 > len(self._manpower_penalties(team)))
-        """Determines and resolves the next gameplay event."""
-        attacking_skaters = [p for p in self._get_on_ice(attacking_team) if p.primary_position != PlayerPosition.GOALIE]
-        defending_skaters = [p for p in self._get_on_ice(defending_team) if p.primary_position != PlayerPosition.GOALIE]
-
-        if not attacking_skaters or not defending_skaters:
-            return "Turnover", self._resolve_faceoff(reason="stoppage")
-
-        attacker = random.choice(attacking_skaters)
-        # the 1v1 battle is against the nearest checker, not a random
-        # defender across the ice
-        defender, _ = self._nearest_defender(attacker, defending_skaters)
-        if defender is None:
-            defender = random.choice(defending_skaters)
-
-        if self._battle_margin(
-                attacker.skating + attacker.deking
-                + attacker.offensive_awareness,
-                defender.checking + defender.strength
-                + defender.defensive_awareness,
-                10, 0.22, intercept=-5.4) > 0:
-            self._resolve_scoring_chance(attacker, attacking_team, defending_team)
-            return "Scoring Chance", attacking_team 
-        else:
-            # Installed systems: undisciplined teams foul more when they
-            # lose the 1v1 battle.
-            try:
-                import tactics as _txd
-                _disc = self._tactics(
-                    defending_team).get("discipline", 1.0)
-            except Exception:
-                _disc = 1.0
-            if random.random() < (defender.hitting_tendency / 1000.0) * max(0.5, min(1.5, 2.0 - _disc)) and (100 - defender.discipline) / 5 > random.randint(1, 20):
-                self._resolve_penalty(defender, defending_team)
-                return "Penalty", attacking_team 
-            
-            self._log_event(f"{defender.full_name} breaks up the play.", "TURNOVER")
-            return "Turnover", defending_team
 
     def _resolve_scoring_chance(self, shooter, attacking_team, defending_team):
         """
@@ -11415,12 +11411,8 @@ class GameSim:
         dress (the flat path used to check injury only).
         """
         lineup = getattr(team, 'lineup', None) or {}
-        roster_ids = {getattr(p, 'id', None)
-                      for p in getattr(team, 'roster', []) or []}
-
         def _dressable(p):
             return (p is not None
-                    and getattr(p, 'id', None) in roster_ids
                     and not getattr(p, 'is_injured', False)
                     and (getattr(p, 'injury_games_remaining', 0) or 0) <= 0
                     and not (getattr(p, 'suspension_games_remaining', 0)
@@ -11428,7 +11420,9 @@ class GameSim:
                     and not getattr(p, 'season_ineligible', False)
                     and not getattr(p, 'on_waivers', False)
                     and str(getattr(p, 'ir_status', 'None') or 'None')
-                    not in ('IR', 'LTIR'))
+                    not in ('IR', 'LTIR')
+                    and any(getattr(q, 'id', None) == getattr(p, 'id', None)
+                            for q in getattr(team, 'roster', None) or []))
 
         # Canonical slot for the requested flat key.
         canon = flat_key
@@ -11660,13 +11654,13 @@ class GameSim:
         # list(hit) exactly as the inline code did.
         _nlc = None
         try:
-            _nlc = getattr(self, '_no_line_change_team', None)
-            _gp = getattr(self, 'goalie_pulled', ())
+            _read = self.__dict__.get
+            _nlc = _read('_no_line_change_team')
+            _gp = _read('goalie_pulled', ())
             # Beta10 laneB: the shift unit itself was missing from the
             # cache key, so a line change inside a 15s clock bucket
             # kept dressing the old unit (HF hit this constantly).
-            _states = getattr(self, '_shift_states', None) or {}
-            _st0 = _states.get(getattr(team, 'team_name', None))
+            _st0 = (_read('_shift_states') or {}).get(team.team_name)
             _unit_key = ((_st0.f_line, _st0.d_pair, _st0.pp_unit,
                           _st0.pk_unit) if _st0 is not None else None)
             if self._misconduct_bench:
@@ -11680,12 +11674,10 @@ class GameSim:
                 _key = (is_home, self.period, self.clock // 15,
                         self.clock // 60, self.home_score,
                         self.away_score,
-                        bool(getattr(self, '_ot_4v4_until_whistle',
-                                     False)),
-                        getattr(self, '_frozen_line', 0),
-                        getattr(self, '_frozen_d_pair', 0),
-                        _unit_key,
-                        id(getattr(team, 'lineup', None)))
+                        bool(_read('_ot_4v4_until_whistle')),
+                        _read('_frozen_line', 0),
+                        _read('_frozen_d_pair', 0),
+                        _unit_key, id(team.lineup))
             else:
                 _key = (
                     is_home, self.period, self.clock // 15,

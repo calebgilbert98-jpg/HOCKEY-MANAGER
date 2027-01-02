@@ -4718,6 +4718,7 @@ NHL League Office""",
                 self._set_continue_feedback(True, "Processing daily tasks...")
                 self._process_daily_maintenance()
                 league_playoffs.play_day(self)
+                importlib.import_module("league_market").shop(self)
             
             # Get today's games - OPTIMIZED with early break and caching
             todays_games = []

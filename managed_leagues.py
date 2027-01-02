@@ -12,6 +12,7 @@ A league here is keyed by its short code, which is also the
 """
 from __future__ import annotations
 
+import functools
 import random
 from datetime import date, timedelta
 from typing import Any, Dict, List, Tuple
@@ -71,6 +72,17 @@ def fixture_code(team) -> str:
     """The league code on the team's own games in ``league.schedule``."""
     code = getattr(team, "league_name", "") or ""
     return code if is_managed(code) else "NHL"
+
+
+@functools.lru_cache(maxsize=1)
+def _club_names() -> frozenset:
+    return frozenset(name for key in RULES for name, _city in clubs(key))
+
+
+def plays_in_one(player: Any) -> bool:
+    """Is the player's club, or his last one, in a league besides the NHL
+    and AHL that has its own rules here?"""
+    return getattr(player, "team_name", "") in _club_names()
 
 
 def has_cap(team) -> bool:

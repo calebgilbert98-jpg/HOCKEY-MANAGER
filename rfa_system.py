@@ -219,8 +219,11 @@ def is_group6_ufa(player) -> bool:
 
 def is_ufa_eligible(player) -> bool:
     """UFA bar: 27+ on June 30 or 7+ accrued seasons (Group 3), or the
-    Group 6 carve-out (25+/3+ pro seasons but barely any NHL games)."""
-    return (_age(player) >= 27 or _service_years(player) >= 7
+    Group 6 carve-out (25+/3+ pro seasons but barely any NHL games).
+    Leagues besides the NHL have no restricted free agents."""
+    import managed_leagues
+    return (managed_leagues.plays_in_one(player)
+            or _age(player) >= 27 or _service_years(player) >= 7
             or is_group6_ufa(player))
 
 
@@ -911,6 +914,10 @@ def process_rfa_offseason(league, app=None, rng=None) -> Dict[str, Any]:
                     player.season_ineligible = False
             except Exception:
                 continue
+
+    # Clubs in the other leagues keep who they want before the rest leave.
+    import league_market
+    league_market.keep_own(league, ai_teams)
 
     # --- 1. Classify every expired contract --------------------------------
     for team in list(getattr(league, "teams", []) or []):

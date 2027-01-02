@@ -125,6 +125,10 @@ CONTROVERSY_TIERS = [
 # Field management (save compatibility)
 # ---------------------------------------------------------------------------
 
+_STAFF_FIELDS = ("leadership", "years_with_team", "gm_trust", "ambition",
+                 "favorite_team", "control_need", "first_nhl_chair")
+
+
 def ensure_reputation_fields(entity: Any) -> None:
     """Backfill reputation fields on entities loaded from old saves.
 
@@ -156,7 +160,8 @@ def ensure_reputation_fields(entity: Any) -> None:
     # Staff-only: leadership (1-100) and team tenure feed the
     # room-status model. Seeded here for old saves; new Staff get real
     # dataclass defaults (see the game_classes patch).
-    if hasattr(entity, "role") and not hasattr(entity, "primary_position"):
+    if (hasattr(entity, "role") and not hasattr(entity, "primary_position")
+            and not all(hasattr(entity, _name) for _name in _STAFF_FIELDS)):
         # His own stream: loading an old save must not shift the league's.
         rng = random.Random(f"staff-backfill-{getattr(entity, 'id', '')}")
         if not hasattr(entity, "leadership"):
