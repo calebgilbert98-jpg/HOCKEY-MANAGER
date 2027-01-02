@@ -36,6 +36,42 @@ from typing import Any, Dict, List, Optional, Tuple
 
 
 # ---------------------------------------------------------------------------
+# The playoff race (Chris, 2026-12-31): late games near the line matter more
+# ---------------------------------------------------------------------------
+
+SEASON = 82
+RACE_GAMES = 20     # it starts to count with this many left, slowly
+RACE_GAP = 8.0      # points from the line where a club is out of it, or safe
+
+
+def mark_playoff_race(league: Any) -> None:
+    """Stamp each NHL club's stake in the race, 0 to 1, for the games about
+    to be played. How late it is, times how near the line the club sits."""
+    clubs = [t for t in getattr(league, "teams", None) or ()
+             if getattr(t, "league_name", "") == "National Hockey League"]
+    conferences: Dict[Any, List[Any]] = {}
+    for team in clubs:
+        conferences.setdefault(getattr(team, "conference", ""),
+                               []).append(team)
+    for teams in conferences.values():
+        teams.sort(key=lambda t: -float(getattr(t, "points", 0) or 0))
+        for place, team in enumerate(teams):
+            team.playoff_race = 0.0
+            left = SEASON - int(getattr(team, "games_played", 0) or 0)
+            if len(teams) < 9 or not 0 < left <= RACE_GAMES:
+                continue
+            # The men in look over their shoulder, the others look up.
+            line = teams[8] if place < 8 else teams[7]
+            gap = abs(float(getattr(team, "points", 0) or 0)
+                      - float(getattr(line, "points", 0) or 0))
+            if gap > 2 * left:
+                continue                # settled
+            late = min(1.0, (RACE_GAMES + 1 - left) / 15.0)
+            team.playoff_race = round(
+                late * max(0.0, 1.0 - gap / RACE_GAP), 3)
+
+
+# ---------------------------------------------------------------------------
 # Pregame crowd
 # ---------------------------------------------------------------------------
 
@@ -129,6 +165,15 @@ def pregame_crowd(home_team: Any, away_team: Any, ledger: Any = None,
             energy += 6.0
             mood += 6.0
             drivers.append("Game 7")
+
+    # --- the playoff race: about half a playoff night at most ---------------
+    race = float(getattr(home_team, "playoff_race", 0.0) or 0.0)
+    if race > 0.0 and not is_playoff:
+        energy += 6.0 * race
+        mood += 6.0 * race
+        if race >= 0.5:
+            drivers.append("Playoff race")
+            big_game = True
 
     # --- special nights ----------------------------------------------------
     if milestone_home:

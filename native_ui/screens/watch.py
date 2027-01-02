@@ -749,6 +749,9 @@ def _ensure_live_sim(game):
         # (neither codebase lets users watch playoff games today).
         # Regular-season entries get (False, 0) -- behavior unchanged.
         _po, _sg = _playoff_context(entry)
+        from arena_atmosphere import mark_playoff_race
+        safe_call(lambda: mark_playoff_race(gm.league),
+                  context="watch/ensure_sim:race")
         # S1: actual preseason flag -- exhibitions must not flush
         # season stats (spatial sim snapshots/restores when preseason).
         from .schedule import _entry_preseason

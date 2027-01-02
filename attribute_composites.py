@@ -441,6 +441,20 @@ def bump_composite_to_floor(player, key, floor, max_iter=25, step=4) -> bool:
         return False
 
 
+#: A game that can decide a playoff place, next to a playoff game.
+RACE_NERVE = 0.5
+
+
+def _playoff_race(player, sim) -> float:
+    """His club's stake tonight, 0 to 1 (arena_atmosphere)."""
+    name = getattr(player, "team_name", "")
+    for side in ("home_team", "away_team"):
+        team = getattr(sim, side, None)
+        if name and getattr(team, "team_name", None) == name:
+            return float(getattr(team, "playoff_race", 0.0) or 0.0)
+    return 0.0
+
+
 def standing_shift(player, kind, sim) -> float:
     """The part of a player's circumstance that is settled before the
     game: condition, a recent injury, playoff nerve, personal feuds.
@@ -462,13 +476,16 @@ def standing_shift(player, kind, sim) -> float:
             getattr(sim, "home_team", None), "team_name", None):
         shift += 0.3 * (float(getattr(player, "adaptability", 70))
                         - 70.0) / 30.0
-    if getattr(sim, "is_playoff", False):
-        # Some players grow in the spring and some shrink.
+    stakes = 1.0 if getattr(sim, "is_playoff", False) else \
+        RACE_NERVE * _playoff_race(player, sim)
+    if stakes:
+        # Some players grow in the spring and some shrink. A race for the
+        # last places asks the same question, more quietly.
         nerve = (float(getattr(player, "composure", 70) or 70)
                  + float(getattr(player, "pressure_player", 70) or 70)
                  + float(getattr(player, "important_matches", 70) or 70)
                  ) / 3.0
-        shift += 0.8 * max(-1.0, min(1.0, (nerve - 70.0) / 20.0))
+        shift += stakes * 0.8 * max(-1.0, min(1.0, (nerve - 70.0) / 20.0))
     if kind in ("physical", "discipline"):
         beef = _personal_feud(player, sim)
         shift += beef * (0.8 if kind == "physical" else -0.8)

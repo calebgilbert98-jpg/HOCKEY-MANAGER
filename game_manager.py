@@ -4410,6 +4410,11 @@ NHL League Office""",
         self._early_return_reason = None
         self._ensure_league_history()
         try:
+            from arena_atmosphere import mark_playoff_race
+            mark_playoff_race(self.league)
+        except Exception:
+            _log.exception("playoff race not marked")
+        try:
             result = self._simulate_day_impl()
         except Exception:
             self._advance_thread_id = _prev_adv_tid
