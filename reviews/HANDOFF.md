@@ -1,5 +1,10 @@
 # Puck Dynasty: handoff to a Claude Code session
 
+## Claude (Che's project), 2027-01-02: PD-125, branch `claude/che-seize-the-chance`
+- Players emerge by seizing their chance (Che's direction). Built on top of PR #101. No PR until Chris says so; merge #101 first.
+- Full suite: 2 failures from one line, fixed, and the affected tests rerun. GitHub has not run it yet.
+- Ratings after 3 simulated seasons: average +0.1, top 600 +0.2 to +0.3 against the same seeds without it.
+
 ## Claude (Che's project), 2027-01-02: PD-124, PR #101 (approved, ready to merge)
 - Every development option counts; skills, skating, conditioning, strength and video coaches teach.
 - Full local suite green on Linux (3025 passed). GitHub's full run is green too. Chris said "yes" to merging and releasing it (2027-01-02 06:05 UTC, head `00d7967e`). **Claude A: please merge and release.**
