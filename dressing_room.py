@@ -3082,17 +3082,40 @@ def _room_head_coach(team: Any) -> Any:
     return getattr(team, "head_coach", None)
 
 
+#: Points of team fatigue for each point of condition his men are missing.
+#: A normal week in the season (condition near 96) reads about 10.
+FATIGUE_PER_CONDITION = 2.5
+
+
+def _tiring(team: Any) -> List[Any]:
+    """The healthy skaters: the men practice tires and rests."""
+    out = []
+    for p in _roster(team):
+        pos = getattr(getattr(p, "primary_position", None), "value", "")
+        if pos != "G" and not getattr(p, "is_injured", False):
+            out.append(p)
+    return out
+
+
 def team_fatigue(team: Any) -> float:
-    dr = ensure_dressing_room_fields(team)
-    try:
-        return float(dr.get("team_fatigue", 25.0))
-    except Exception:
-        return 25.0
+    """How tired the room is, 0 to 100, read off the men's own condition.
+
+    Practice used to keep a number of its own: the room could be "83 tired"
+    with every man fresh, and a brutal week cost nothing on the ice."""
+    from condition_system import get_condition
+    men = _tiring(team)
+    if not men:
+        return 0.0
+    level = sum(get_condition(p) for p in men) / len(men)
+    return max(0.0, min(100.0, (100.0 - level) * FATIGUE_PER_CONDITION))
 
 
 def _set_team_fatigue(team: Any, value: float) -> None:
-    dr = ensure_dressing_room_fields(team)
-    dr["team_fatigue"] = max(0.0, min(100.0, float(value)))
+    """Tire or rest every healthy skater by the same step."""
+    from condition_system import _set_condition, get_condition
+    step = (team_fatigue(team) - float(value)) / FATIGUE_PER_CONDITION
+    for p in _tiring(team):
+        _set_condition(p, get_condition(p) + step)
 
 
 def assistant_session_match(team: Any, focus: str) -> List[Dict[str, Any]]:
@@ -3475,9 +3498,9 @@ def auto_weekly_practice(team: Any, date_str: str = "",
     fam = float(getattr(team, "tactics_familiarity", 85.0))
 
     focus, intensity, bag = "systems", "moderate", False
-    if mood < 40 or fatigue >= 70:
+    if mood < 40 or fatigue >= 45:   # condition 82: legs cost goals below it
         focus, intensity = "recovery", "light"
-    elif form.get("losing_streak", 0) >= 3 and recent_bags < 2 and fatigue < 70:
+    elif form.get("losing_streak", 0) >= 3 and recent_bags < 2 and fatigue < 45:
         focus, intensity, bag = "conditioning", "hard", True
     elif form.get("losing_streak", 0) >= 2:
         focus, intensity = "conditioning", "moderate"

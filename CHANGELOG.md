@@ -28,6 +28,11 @@ America/Halifax time.
 - Deadline shows who could be had, who is buying and selling with their cap room, and who got what in every deal.
 - Fixed: the trade block's Other Teams tab was always empty. It lists every man the other clubs would move, why, and how many clubs are asking. Interest shows which clubs want which of your men, and turning a club away now sticks.
 - Season Flow: your next game, one row of jumps, and the year's big dates, which you can click to play through to.
+- Lineups: an emergency no longer becomes the plan. Most clubs ended up with defencemen on the wing and forwards on defence for the rest of the season, and a star back from injury stayed on the fourth line. Coaches now put everyone back at his own position, move a clearly better man up, and call up a defenceman when they are short of one. Lines you set yourself are not touched.
+- Ice time follows the lines: a fourth line can no longer get more ice than the first over a hair's difference in form. A clearly better one still can.
+- Practice and games share one tiredness. A hard week now takes something out of your players' condition, and a recovery week gives it back.
+- Staff: faces on every tab. Staff Report shows your best people, where you are thin and whose contract is ending; Assistants shows who each one makes better.
+- Deployment and Condition show the men: every line with its share of the ice, who could use a night off and who is most at risk.
 - Tactics: every system is drawn on the ice. Identity shows who on your roster each style suits and who would struggle, Coach puts his hockey next to yours, and Practice shows what a week gives and who pays for it. "Suits your men" no longer reads 100% for everything.
 - Finances: the cap is one strip on top, not half of every tab. New: your best and worst deals against what each man would ask today, and every coming summer with the men whose deals end. Player names in the contract and buyout lists are no longer cut off.
 - Standings: Divisions fits the page, with each race drawn as points.

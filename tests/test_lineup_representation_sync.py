@@ -80,13 +80,13 @@ def test_boston_desync_synced_and_idempotent():
     team = boston_like()
     lu, fixed = scrub_team_lineup(team)
     assert fixed > 0
-    # Coach upgrade dressed the scratches in every representation.
-    for key in ("LW2", "F2_LW"):
-        assert lu[key].full_name == "Braden Lachance", key
-    for key in ("LW3", "F3_LW"):
-        assert lu[key].full_name == "Nikolai Titov", key
-    assert lu["Forwards"][1][0].full_name == "Braden Lachance"
-    assert lu["Forwards"][2][0].full_name == "Nikolai Titov"
+    # The 80 on line 4 moves up past the 70s, then the two scratches take
+    # the 70s' places, in every representation.
+    for line, name in ((2, "LW4"), (3, "Braden Lachance"),
+                       (4, "Nikolai Titov")):
+        for key in (f"LW{line}", f"F{line}_LW"):
+            assert lu[key].full_name == name, key
+        assert lu["Forwards"][line - 1][0].full_name == name
     # PP2 unit choice survives, and agrees in all representations.
     assert lu["PP2_LW"].full_name == "Roman Steiner"
     assert lu["PP2"]["Forwards"][0].full_name == "Roman Steiner"

@@ -1,4 +1,4 @@
-"""Systems: Ice-Time Deployment (read-only).
+"""Systems: who gets the ice (read-only).
 
 Read-only over deployment_policy: the coach's deployment policy in
 effect (style, concentration, soft-cap triggers), per-line deployment
@@ -6,14 +6,15 @@ shares for a neutral (0-0, 1st period) game state, honored GM advice,
 and the cap exceptions. Numbers come straight from
 deployment_policy.deployment_weights; nothing here simulates.
 """
-from PySide6.QtWidgets import (QLabel, QFrame, QVBoxLayout, QHBoxLayout,
-                               QScrollArea, QWidget, QProgressBar)
+from PySide6.QtWidgets import (QGridLayout, QLabel, QFrame, QVBoxLayout,
+                               QHBoxLayout, QScrollArea, QWidget)
 
 from .base import BaseScreen
-from .systems_common import (user_team, tone_color, explainer_label,
-                             section_title, no_game_label, clear_layout)
+from .history_book import bar, man_row
+from .systems_common import user_team, no_game_label, clear_layout
+from .tactics_boards import text, tile
 from .systems_common import systems_nav_bar
-from native_ui.theme import TOKENS, style_text
+from .base import portrait
 
 
 class SystemsDeploymentScreen(BaseScreen):
@@ -29,17 +30,17 @@ class SystemsDeploymentScreen(BaseScreen):
     }
 
     _GROUPS = [
-        ("F", "Forwards", ["L1", "L2", "L3", "L4"]),
-        ("D", "Defense", ["Pair 1", "Pair 2", "Pair 3"]),
-        ("PP", "Power play", ["PP1", "PP2"]),
-        ("PK", "Penalty kill", ["PK1", "PK2"]),
+        ("F", "First line|Second line|Third line|Fourth line"),
+        ("D", "First pair|Second pair|Third pair"),
+        ("PP", "First power play|Second power play"),
+        ("PK", "First penalty kill|Second penalty kill"),
     ]
 
     _CONC_LABELS = [
-        (0.70, "Rides the top units (star-heavy)"),
-        (0.55, "Leans on the top units"),
-        (0.38, "Balanced deployment"),
-        (0.00, "Rolls four lines / three pairs"),
+        (0.70, "rides his top men hard"),
+        (0.55, "leans on his top men"),
+        (0.38, "gives his best a little more"),
+        (0.00, "rolls four lines and three pairs"),
     ]
 
     @classmethod
@@ -47,7 +48,7 @@ class SystemsDeploymentScreen(BaseScreen):
         for cutoff, label in cls._CONC_LABELS:
             if c >= cutoff:
                 return label
-        return "Balanced deployment"
+        return "gives his best a little more"
 
     def _build_body(self):
         self._layout.addLayout(systems_nav_bar(self))
@@ -72,7 +73,7 @@ class SystemsDeploymentScreen(BaseScreen):
             content.addStretch()
             return
 
-        coach_name, style_label = "?", "Balanced"
+        coach, coach_name, style_label = None, "Your coach", "Balanced"
         style_key = "balanced"
         family = "balanced"
         try:
@@ -85,7 +86,7 @@ class SystemsDeploymentScreen(BaseScreen):
                 if coach is not None:
                     first = getattr(coach, "first_name", "") or ""
                     last = getattr(coach, "last_name", "") or ""
-                    coach_name = f"{first} {last}".strip() or "?"
+                    coach_name = f"{first} {last}".strip() or "Your coach"
                     try:
                         import reputation_system as rs
                         cs = rs.coach_style(coach) or {}
@@ -103,143 +104,117 @@ class SystemsDeploymentScreen(BaseScreen):
         if family not in ("pressure", "structure", "balanced"):
             family = "balanced"
 
-        # --- Policy in effect ---
-        content.addWidget(section_title("Deployment policy in effect"))
-        content.addWidget(explainer_label(
-            "Neutral game state (0-0, 1st period) \u2014 score and clock "
-            "tilt this live."))
-        pcard = QFrame()
-        pcard.setObjectName("tile")
-        pl = QVBoxLayout(pcard)
-        header = QLabel(f"{style_label}  \u00b7  {family.capitalize()} family")
-        header.setObjectName("tile-title")
-        sub = QLabel(f"Head coach: {coach_name}")
-        sub.setObjectName("tile-sub")
-        pl.addWidget(header)
-        pl.addWidget(sub)
-
-        conc = conc_label = None
-        overload = False
+        w = {}
         if dp is not None:
             try:
-                w = dp.deployment_weights(team, {"key": style_key},
-                                          family,
+                w = dp.deployment_weights(team, {"key": style_key}, family,
                                           dict(self._NEUTRAL_STATE)) or {}
-                meta = w.get("meta", {}) or {}
-                c = meta.get("concentration")
-                if c is not None:
-                    conc = round(float(c), 3)
-                    conc_label = self._concentration_label(float(c))
-                overload = bool(meta.get("overload"))
             except Exception:
                 w = {}
-        else:
-            w = {}
-        if conc is not None:
-            cl = QLabel(f"Concentration {conc:.3f} \u2014 {conc_label}")
-        else:
-            cl = QLabel(conc_label or "Balanced deployment")
-        style_text(cl, tone_color('gold' if overload else 'slate'), 13)
-        pl.addWidget(cl)
-        if overload:
-            pl.addWidget(explainer_label(
-                "Overload: the coach is leaning on the top units beyond "
-                "the normal policy."))
-        content.addWidget(pcard)
+        meta = w.get("meta") or {}
+        conc = float(meta.get("concentration") or 0.4)
 
-        # --- Line deployment shares ---
-        content.addWidget(section_title("Line deployment shares"))
-        content.addWidget(explainer_label(
-            "Share of each unit's ice the coach plans at the base policy."))
-        for gkey, gtitle, labels in self._GROUPS:
-            shares = (w.get(gkey) or []) if isinstance(w, dict) else []
-            rows = []
-            for label, share in zip(labels, shares):
-                try:
-                    s = float(share)
-                except (TypeError, ValueError):
-                    s = 0.0
-                rows.append((label, round(s, 3)))
-            if not rows:
-                continue
-            gcard = QFrame()
-            gcard.setObjectName("tile")
-            gl = QVBoxLayout(gcard)
-            gt = QLabel(gtitle)
-            gt.setObjectName("tile-title")
-            gl.addWidget(gt)
-            for label, s in rows:
-                rl = QHBoxLayout()
-                nl = QLabel(label)
-                nl.setFixedWidth(70)
-                bar = QProgressBar()
-                bar.setRange(0, 100)
-                bar.setValue(int(round(s * 100)))
-                bar.setTextVisible(False)
-                bar.setFixedHeight(8)
-                share = QLabel(f"{s * 100:.1f}%")
-                share.setFixedWidth(52)
-                bar.setStyleSheet(
-                    f"QProgressBar {{ background: {TOKENS['panel_alt']}; border: none; "
-                    "border-radius: 4px; }"
-                    "QProgressBar::chunk { background: #f1f5f9;"
-                    " border-radius: 4px; }")
-                rl.addWidget(nl)
-                rl.addWidget(bar)
-                rl.addWidget(share)
-                gl.addLayout(rl)
-            content.addWidget(gcard)
+        # --- the man who decides ---
+        top = QFrame()
+        top.setObjectName("tile")
+        tl = QHBoxLayout(top)
+        tl.setContentsMargins(16, 12, 16, 12)
+        tl.setSpacing(16)
+        pic = portrait(coach, 92) if coach is not None else None
+        if pic is not None:
+            face = QLabel()
+            face.setPixmap(pic)
+            tl.addWidget(face)
+        words = QVBoxLayout()
+        words.setSpacing(4)
+        words.addWidget(text(
+            f"{coach_name} {self._concentration_label(conc)}",
+            "text_strong", 19, 700))
+        words.addWidget(text(
+            f"{style_label} coach, {family} hockey. This is his plan at "
+            "0-0: behind, he shortens his bench; a tired man gives some "
+            "of his ice away.", "muted", 13))
+        words.addWidget(bar(conc, "gold" if conc >= 0.55 else "accent"))
+        ends = QHBoxLayout()
+        ends.addWidget(text("Everyone plays", "muted", 11, wrap=False))
+        ends.addStretch()
+        ends.addWidget(text("The stars play", "muted", 11, wrap=False))
+        words.addLayout(ends)
+        tl.addLayout(words, 3)
+        asked = QVBoxLayout()
+        asked.addWidget(text("What you asked of him", "text_strong", 14, 700))
+        advice = self._advice(dp, team)
+        for line in advice or ["Nothing yet. Ask on the Morale page's "
+                               "Coach tab."]:
+            asked.addWidget(text(line, "text_soft" if advice else "muted",
+                                 12))
+        asked.addStretch()
+        tl.addLayout(asked, 2)
+        content.addWidget(top)
 
-        # --- Soft-cap governor ---
-        content.addWidget(section_title("Soft-cap governor"))
-        content.addWidget(explainer_label(
-            "Elite skaters are sheltered once total TOI binds; deployment "
-            "shifts to the next lines."))
-        exceptions = []
-        if dp is not None:
-            try:
-                exc = dp.soft_cap_exceptions(dict(self._NEUTRAL_STATE)) or {}
-                exceptions = sorted(str(k) for k, v in exc.items() if v)
-            except Exception:
-                pass
-        if exceptions:
-            ecard = QFrame()
-            ecard.setObjectName("tile")
-            el = QVBoxLayout(ecard)
-            for e in exceptions:
-                lbl = QLabel(f"\u2022 {e}")
-                style_text(lbl, "text", 13)
-                el.addWidget(lbl)
-            content.addWidget(ecard)
-        else:
-            content.addWidget(explainer_label(
-                "No soft-cap triggers at the neutral state."))
-
-        # --- Honored GM advice ---
-        content.addWidget(section_title("Honored GM advice"))
-        content.addWidget(explainer_label(
-            "Standing instructions from Advise Coach the coach is carrying."))
-        advice = []
-        if dp is not None:
-            try:
-                adv = dp._honored_advice(team) or {}
-                keys = adv.get("keys", set()) if isinstance(adv, dict) else set()
-                label_of = {v: k for k, v in
-                            getattr(dp, "_ADVICE_LABELS", {}).items()}
-                advice = sorted(
-                    str(label_of.get(k, k)).capitalize() for k in keys)
-            except Exception:
-                pass
-        if advice:
-            acard = QFrame()
-            acard.setObjectName("tile")
-            al = QVBoxLayout(acard)
-            for a in advice:
-                lbl = QLabel(f"\u2022 {a}")
-                style_text(lbl, "text", 13)
-                al.addWidget(lbl)
-            content.addWidget(acard)
-        else:
-            content.addWidget(explainer_label("None."))
-
+        # --- every unit with its men ---
+        from condition_system import get_condition
+        grid = QGridLayout()
+        grid.setSpacing(12)
+        for gkey, names in self._GROUPS:
+            names, shares = names.split("|"), w.get(gkey) or []
+            even = 1.0 / len(names)
+            small = gkey in ("PP", "PK")
+            for i, name in enumerate(names):
+                share = float(shares[i]) if i < len(shares) else 0.0
+                men = self._men(dp, team, gkey, i + 1)
+                box, bl = tile(name)
+                line = QHBoxLayout()
+                line.addWidget(text(f"{share * 100:.0f}% of the ice",
+                                    "good" if share > even + 0.02 else
+                                    "muted" if share < even - 0.02 else
+                                    "text_soft", 13, 600, wrap=False))
+                line.addStretch()
+                bl.addLayout(line)
+                bl.addWidget(bar(min(1.0, share / 0.45 if not small
+                                     else share),
+                                 "good" if share > even else "accent"))
+                for p in men:
+                    last = float(getattr(p, "_w3_last_toi_min", 0) or 0)
+                    bl.addWidget(man_row(
+                        p, f"{last:.0f} min last game" if last else
+                        f"Condition {get_condition(p):.0f}", "text_soft",
+                        self._open, 34))
+                if not men:
+                    bl.addWidget(text("Nobody here", "muted", 12))
+                bl.addStretch()
+                if gkey == "F":
+                    grid.addWidget(box, 0, i * 3, 1, 3)
+                elif gkey == "D":
+                    grid.addWidget(box, 1, i * 4, 1, 4)
+                else:
+                    grid.addWidget(box, 2, (i + 2 * (gkey == "PK")) * 3,
+                                   1, 3)
+        content.addLayout(grid)
         content.addStretch()
+
+    def _open(self, player):
+        show = getattr(self.main_window, "show_player", None)
+        if callable(show):
+            show(player)
+
+    @staticmethod
+    def _men(dp, team, kind, unit):
+        try:
+            return dp._unit_players(getattr(team, "lineup", None) or {},
+                                    kind, unit)
+        except Exception:
+            return []
+
+    @staticmethod
+    def _advice(dp, team):
+        try:
+            got = dp._honored_advice(team) or {}
+            names = {v: k for k, v in dp._ADVICE_LABELS.items()}
+            out = sorted(str(names.get(k, k)).replace("_", " ").capitalize()
+                         for k in got.get("keys", ()))
+            by_id = {p.id: p.full_name for p in team.roster}
+            return out + [f"More ice for {by_id[i]}"
+                          for i in got.get("featured_ids", ()) if i in by_id]
+        except Exception:
+            return []

@@ -13,16 +13,14 @@ Calls the game object directly -- no HTTP, no serialization.
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QTabWidget,
     QFrame, QScrollArea, QDialog, QComboBox, QMessageBox, QGridLayout,
-    QProgressBar, QTableWidget, QTableWidgetItem, QHeaderView,
-    QLineEdit, QSpinBox, QFormLayout, QLayout,
+    QProgressBar, QLineEdit, QSpinBox, QFormLayout, QLayout,
 )
-import importlib  # R18: deferred Tk-module imports use importlib.import_module
-                  # (invisible to PyInstaller's static analysis).
 from PySide6.QtCore import Qt
 from native_ui.wording import sentence
-from native_ui.skin import QColor
 
-from .base import BaseScreen, left_click
+from .base import BaseScreen, avatar_icon, left_click, portrait
+from .history_book import bar, man_row
+from .tactics_boards import text, tile
 from native_ui.safe import safe_call
 from native_ui.dialogs import modal
 from native_ui.theme import TOKENS, style_text
@@ -783,6 +781,8 @@ class StaffScreen(BaseScreen):
 
         # Header: rating badge + name/sub + expiry badge
         head = QHBoxLayout()
+        head.setSpacing(8)
+        head.addWidget(self._face(s, 42))
         badge = QLabel(str(rating))
         style_text(badge, color, 20, 900, extra="min-width: 34px;")
         badge.setAlignment(Qt.AlignVCenter | Qt.AlignLeft)
@@ -807,6 +807,9 @@ class StaffScreen(BaseScreen):
                          + ([f"Age {age}"] if age else [])
                          + ([_humanize(nat)] if nat else []))
         sub_lbl = QLabel(sub)
+        sub_lbl.setToolTip(sub)
+        # A long job title gives way to the card, never widens it.
+        sub_lbl.setMinimumWidth(1)
         style_text(sub_lbl, "muted2", 11.5)
         name_col.addWidget(sub_lbl)
         head.addLayout(name_col, 1)
@@ -1013,8 +1016,19 @@ class StaffScreen(BaseScreen):
             box.addWidget(exp_lbl)
         w = QWidget()
         w.setStyleSheet("background: transparent;")
-        w.setLayout(box)
+        row = QHBoxLayout(w)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(8)
+        row.addWidget(self._face(s, 34), 0, Qt.AlignTop)
+        row.addLayout(box, 1)
         return w
+
+    @staticmethod
+    def _face(s, size):
+        face = QLabel()
+        face.setPixmap(avatar_icon(s, size=size).pixmap(size, size))
+        face.setFixedSize(size, size)
+        return face
 
     def _org_frame(self, role_lbl, kind, payload, cols=3):
         """One org-chart role frame, sized by its caller via row
@@ -1117,98 +1131,80 @@ class StaffScreen(BaseScreen):
 
     # --- Staff report tab ------------------------------------------------------
     def _render_report(self):
+        """What the staff gives you, and where it is thin."""
         lay = self._report_lay
         self._clear(lay)
-        title = QLabel(
-            f"{self._team_name or 'Club'} Staff Analysis Report"
-            .upper())
-        title.setObjectName("section-subheader")
-        lay.addWidget(title)
 
-        staff = self._staff
-        total = len(staff)
-        exp = sum(int(safe_call(lambda: getattr(s, "experience", 0), 0, context='report total experience') or 0)
-                  for s in staff)
-        rat = sum(int(safe_call(lambda: getattr(s, "overall_rating", 0), 0, context='report total rating') or 0)
-                  for s in staff)
-        tot_sal = sum(int(safe_call(lambda: getattr(s, "salary", 0), 0, context='report total salary') or 0)
-                      for s in staff)
-        avg_exp = round(exp / total, 1) if total else 0
-        avg_rat = round(rat / total, 1) if total else 0
+        def num(s, name):
+            return int(safe_call(lambda: getattr(s, name, 0), 0,
+                                 context=f"report {name}") or 0)
 
-        summary = QHBoxLayout()
-        summary.setSpacing(10)
-        for val, lbl in [(str(total), "Total staff"),
-                         (_fmt_money(tot_sal), "Total salary"),
-                         (f"{avg_exp}y", "Avg experience"),
-                         (str(avg_rat), "Avg rating")]:
-            card = QFrame()
-            card.setObjectName("tile")
-            cl = QVBoxLayout(card)
-            vl = QLabel(val)
-            vl.setObjectName("tile-value")
-            ll = QLabel(lbl)
-            ll.setObjectName("tile-sub")
-            cl.addWidget(vl)
-            cl.addWidget(ll)
-            summary.addWidget(card, 1)
-        lay.addLayout(summary)
+        def words(s):
+            years = num(s, "contract_years")
+            return (f"{_staff_role_value(s)}, {num(s, 'overall_rating')} "
+                    f"overall, {_fmt_money(num(s, 'salary'))}, "
+                    f"{years} year{'s' if years != 1 else ''} left")
+
+        staff = sorted(self._staff, key=lambda s: -num(s, "overall_rating"))
+        if not staff:
+            lay.addWidget(text("Nobody works here yet.", "muted", 13))
+            lay.addStretch()
+            return
+        avg = sum(num(s, "overall_rating") for s in staff) / len(staff)
+        lay.addWidget(text(
+            f"{len(staff)} people, {avg:.0f} overall on average, "
+            f"{_fmt_money(sum(num(s, 'salary') for s in staff))} a year",
+            "text_strong", 16, 700))
+        # A head coach matters more than a statistician: thin spots are
+        # looked for among the men who touch players.
+        bench = [s for s in staff if _staff_cat(s) in
+                 ("Management", "Coaching", "Scouting", "Medical")]
+        ending = [s for s in staff if _expiry_badge_text(s)]
+        top = QHBoxLayout()
+        top.setSpacing(12)
+        for title, note, men, tone in (
+                ("Your best people", "Keep them happy", staff[:4], "good"),
+                ("Where you are thin", "Better people are for hire",
+                 bench[::-1][:4], "danger"),
+                ("Contracts ending", "Talk now or lose them this summer",
+                 ending[:4], "gold")):
+            box, bl = tile(title, note)
+            for s in men:
+                bl.addWidget(man_row(s, words(s), tone,
+                                     self._open_staff_detail, 42))
+            if not men:
+                bl.addWidget(text("None this summer.", "muted", 12))
+            bl.addStretch()
+            top.addWidget(box, 1)
+        lay.addLayout(top)
 
         cats = {}
         for s in staff:
             cats.setdefault(_staff_cat(s), []).append(s)
-        for cat in [c for c, _ in _STAFF_CATEGORIES] + ["Other"]:
-            members = cats.get(cat, [])
-            if not members:
-                continue
-            members.sort(key=lambda m: int(
-                safe_call(lambda: getattr(m, "overall_rating", 0), 0, context='org/report sort overall_rating') or 0),
-                reverse=True)
-            sal_sum = sum(int(safe_call(lambda: getattr(s, "salary", 0), 0, context='report dept salary sum') or 0)
-                          for s in members)
-            rat_sum = sum(int(safe_call(lambda: getattr(s, "overall_rating", 0),
-                                    0, context='report dept rating sum') or 0) for s in members)
-            avg = round(rat_sum / len(members), 1) if members else 0
-            header = QLabel(
-                f"{cat.upper()} DEPARTMENT  ({len(members)})"
-                f"   avg {avg} · {_fmt_money(sal_sum)}")
-            header.setObjectName("section-subheader")
-            lay.addWidget(header)
-            for s in members:
-                years = int(safe_call(lambda: getattr(s, "contract_years", 0),
-                                  0, context='report row contract_years') or 0)
-                row = QWidget()
-                rl = QHBoxLayout(row)
-                rl.setContentsMargins(0, 2, 0, 2)
-                nm = QLabel(f"<b>{_humanize(_staff_name(s))}</b>")
-                style_text(nm, "accent_light", None, None, extra="text-decoration: underline;")
-                nm.setCursor(Qt.PointingHandCursor)
-                nm.mousePressEvent = left_click(
-                    lambda staff=s: self._open_staff_detail(staff))
-                rl.addWidget(nm)
-                detail = QLabel(
-                    f"{_staff_role_value(s)} · "
-                    f"{safe_call(lambda: getattr(s, 'overall_rating', '?'), '?', context='report row overall_rating')} "
-                    f"OVR · "
-                    f"{safe_call(lambda: getattr(s, 'experience', '?'), '?', context='report row experience')}y · "
-                    f"{_fmt_money(safe_call(lambda: getattr(s, 'salary', 0), 0, context='report row salary'))} "
-                    f"· {years}y left · {_humanize(_staff_status(s))}")
-                style_text(detail, "muted2", 12)
-                rl.addWidget(detail, 1)
-                lay.addWidget(row)
-
-        expiring = [s for s in staff if _expiry_badge_text(s)]
-        if expiring:
-            header = QLabel("Contract expirations")
-            header.setObjectName("section-subheader")
-            lay.addWidget(header)
-            for s in expiring:
-                years = _contract_years(s) or 0
-                row = QLabel(
-                    f"• <b>{_humanize(_staff_name(s))}</b> "
-                    f"<span style='color:{TOKENS['muted2']}'>{_staff_role_value(s)} — "
-                    f"{years} year{'s' if years != 1 else ''} remaining</span>")
-                lay.addWidget(row)
+        grid = QGridLayout()
+        grid.setSpacing(12)
+        shown = [c for c in [c for c, _ in _STAFF_CATEGORIES] + ["Other"]
+                 if cats.get(c)]
+        for i, cat in enumerate(shown):
+            men = cats[cat]
+            level = sum(num(s, "overall_rating") for s in men) / len(men)
+            box, bl = tile(
+                cat, f"{len(men)} {'person' if len(men) == 1 else 'people'}, "
+                f"{_fmt_money(sum(num(s, 'salary') for s in men))} a year")
+            tone = ("good" if level >= 70 else "gold" if level >= 60
+                    else "danger")
+            bl.addWidget(text(f"{level:.0f} on average", tone, 15, 700))
+            bl.addWidget(bar(max(0.0, (level - 40) / 60), tone))
+            bl.addWidget(text(f"Best: {_staff_name(men[0])}, "
+                              f"{num(men[0], 'overall_rating')}",
+                              "text_soft", 12))
+            if len(men) > 1:
+                bl.addWidget(text(f"Weakest: {_staff_name(men[-1])}, "
+                                  f"{num(men[-1], 'overall_rating')}",
+                                  "text_soft", 12))
+            bl.addStretch()
+            grid.addWidget(box, i // 3, i % 3)
+        lay.addLayout(grid)
         lay.addStretch()
 
     # --- actions --------------------------------------------------------------
@@ -1389,14 +1385,21 @@ class StaffScreen(BaseScreen):
         # Development deltas, grouped per coach (real engine terms).
         deltas = self._assistant_deltas(team, assistants, aco)
 
-        lay.addWidget(self._asst_overview_table(rows))
-        for r in rows:
-            lay.addWidget(self._asst_coach_card(r, deltas.get(
-                r["name"], []), aco))
+        lay.addWidget(text(
+            "Each assistant grows the men under 27 in his own group. His "
+            "form moves with results, how well he fits the head coach, and "
+            "how long he has been here.", "muted", 13))
+        by_name = {getattr(p, "full_name", ""): p for p in team.roster}
+        grid = QGridLayout()
+        grid.setSpacing(12)
+        for i, r in enumerate(rows):
+            grid.addWidget(self._asst_coach_card(
+                r, deltas.get(r["name"], []), by_name), i // 2, i % 2)
+        lay.addLayout(grid)
         lay.addStretch()
 
-    def _asst_empty(self, text):
-        lbl = QLabel(text)
+    def _asst_empty(self, words):
+        lbl = QLabel(words)
         style_text(lbl, "faint", 14)
         lbl.setAlignment(Qt.AlignCenter)
         lbl.setWordWrap(True)
@@ -1436,131 +1439,61 @@ class StaffScreen(BaseScreen):
                         break
         return grouped
 
-    def _asst_form_text(self, drift):
-        if abs(drift) >= 0.5:
-            return f"{drift:+.0f}"
-        return "on resume"
-
-    def _asst_overview_table(self, rows):
-        """Ranked comparison: coach / specialty / prowess / effectiveness /
-        form. Ordered by current effectiveness."""
-        card = QFrame()
-        card.setObjectName("tile")
-        v = QVBoxLayout(card)
-        v.setContentsMargins(10, 8, 10, 8)
-        v.setSpacing(6)
-        head = QLabel("The bench — ranked by effectiveness")
-        head.setObjectName("section-subheader")
-        v.addWidget(head)
-        note = QLabel("Assistants grow players at their position group "
-                      "(defense / offense / goalie). Prowess is the resume; "
-                      "effectiveness is right now — results, mesh and shelf "
-                      "life move it month to month.")
-        style_text(note, "muted2", 12)
-        note.setWordWrap(True)
-        v.addWidget(note)
-
-        table = QTableWidget(len(rows), 5)
-        table.setHorizontalHeaderLabels(
-            ["Coach", "Specialty", "Prowess", "Effectiveness", "Form"])
-        table.verticalHeader().setVisible(False)
-        table.setEditTriggers(QTableWidget.NoEditTriggers)
-        table.setSelectionMode(QTableWidget.NoSelection)
-        table.horizontalHeader().setSectionResizeMode(
-            QHeaderView.Stretch)
-        for i, r in enumerate(rows):
-            drift = r["effect"] - r["prowess"]
-            vals = [_humanize(r["name"]),
-                    _humanize(r["specialty"]).title(),
-                    f"{r['prowess']:.0f}", f"{r['effect']:.0f}",
-                    self._asst_form_text(drift)]
-            for j, t in enumerate(vals):
-                item = QTableWidgetItem(t)
-                if j >= 2:
-                    item.setTextAlignment(Qt.AlignCenter)
-                table.setItem(i, j, item)
-            # Effectiveness cell tinted by the same thresholds as ratings.
-            eff_item = table.item(i, 3)
-            if eff_item is not None:
-                eff_item.setForeground(QColor(_rating_color(r["effect"])))
-        table.setMaximumHeight(34 * len(rows) + 36)
-        v.addWidget(table)
-        return card
-
-    def _asst_coach_card(self, r, terms, aco):
-        """One coach: effectiveness story + the actual dev deltas on the
-        user's roster."""
-        card = QFrame()
-        card.setObjectName("tile")
-        v = QVBoxLayout(card)
-        v.setContentsMargins(10, 8, 10, 8)
-        v.setSpacing(4)
-
-        drift = r["effect"] - r["prowess"]
+    def _asst_coach_card(self, r, terms, by_name):
+        """One coach: who he is, how he is doing, who he makes better."""
+        box, bl = tile()
         head = QHBoxLayout()
-        badge = QLabel(f"{r['effect']:.0f}")
-        style_text(badge, _rating_color(r['effect']), 20, 900, extra="min-width: 34px;")
-        head.addWidget(badge)
-        ncol = QVBoxLayout()
-        ncol.setSpacing(0)
-        title = (f"{_humanize(r['name'])}  —  "
-                 f"{_humanize(r['specialty']).title()} assistant")
-        if r["icon"]:
-            title += "  ★ franchise icon"
-        name_lbl = QLabel(title)
-        style_text(name_lbl, "text_strong", 13.5, 700)
-        ncol.addWidget(name_lbl)
-        sub = (f"Prowess {r['prowess']:.0f} · Effectiveness "
-               f"{r['effect']:.0f} · Form {self._asst_form_text(drift)} "
-               f"· {_humanize(r['role'])}")
-        sub_lbl = QLabel(sub)
-        style_text(sub_lbl, "muted2", 12)
-        ncol.addWidget(sub_lbl)
-        head.addLayout(ncol)
-        head.addStretch()
-        v.addLayout(head)
+        head.setSpacing(12)
+        pic = portrait(r["staff"], 76)
+        if pic is not None:
+            face = QLabel()
+            face.setPixmap(pic)
+            face.setCursor(Qt.PointingHandCursor)
+            face.mousePressEvent = left_click(
+                lambda: self._open_staff_detail(r["staff"]))
+            head.addWidget(face, 0, Qt.AlignTop)
+        col = QVBoxLayout()
+        col.setSpacing(3)
+        spec = _humanize(r["specialty"]).lower()
+        col.addWidget(text(_humanize(r["name"]), "text_strong", 16, 700))
+        col.addWidget(text(
+            f"{_humanize(r['role'])}, "
+            + ("a bit of everything" if spec == "general" else spec)
+            + (". A club legend" if r["icon"] else ""), "muted", 12))
+        drift = r["effect"] - r["prowess"]
+        tone = ("good" if r["effect"] >= 75 else "gold"
+                if r["effect"] >= 55 else "danger")
+        col.addWidget(text(
+            f"Coaching at {r['effect']:.0f}"
+            + (f", above his usual {r['prowess']:.0f}" if drift >= 3 else
+               f", below his usual {r['prowess']:.0f}" if drift <= -3 else
+               ", about his usual"), tone, 13, 600))
+        col.addWidget(bar(min(1.0, r["effect"] / 100), tone))
+        head.addLayout(col, 1)
+        bl.addLayout(head)
+        if terms:
+            bl.addWidget(text("Who he makes better", "muted", 12))
+            row = QGridLayout()
+            row.setSpacing(6)
+            for i, (name, pts, _why) in enumerate(
+                    sorted(terms, key=lambda t: -abs(t[1]))[:6]):
+                man = by_name.get(name)
+                if man is not None:
+                    row.addWidget(man_row(
+                        man, f"{pts:+.1f} development",
+                        "good" if pts >= 0 else "danger",
+                        self._open_player, 34), i // 2, i % 2)
+            bl.addLayout(row)
+        else:
+            bl.addWidget(text("Nobody under 27 in his group right now.",
+                              "muted", 12))
+        bl.addStretch()
+        return box
 
-        if not terms:
-            none = QLabel("No development terms on the current roster — "
-                          "assistants move the needle only for U27 players "
-                          "at their position group.")
-            style_text(none, "faint", 12)
-            none.setWordWrap(True)
-            v.addWidget(none)
-            return card
-
-        total = sum(pts for _, pts, _ in terms)
-        dhead = QLabel(
-            f"DEVELOPMENT IMPACT — {len(terms)} player"
-            f"{'s' if len(terms) != 1 else ''}, "
-            f"{total:+.1f} total development points")
-        style_text(dhead, "muted2", 12, 700)
-        v.addWidget(dhead)
-        table = QTableWidget(len(terms), 3)
-        table.setHorizontalHeaderLabels(
-            ["Player", "Development Δ", "Why"])
-        table.verticalHeader().setVisible(False)
-        table.setEditTriggers(QTableWidget.NoEditTriggers)
-        table.setSelectionMode(QTableWidget.NoSelection)
-        table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
-        table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
-        table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
-        for i, (pname, pts, label) in enumerate(
-                sorted(terms, key=lambda t: -abs(t[1]))):
-            name_item = QTableWidgetItem(_humanize(pname))
-            delta_item = QTableWidgetItem(f"{pts:+.1f}")
-            delta_item.setTextAlignment(Qt.AlignCenter)
-            delta_item.setForeground(
-                QColor(TOKENS["good"]) if pts >= 0 else QColor(TOKENS["danger"]))
-            why = label.replace(r["name"], "").strip(" :()-") or label
-            why_item = QTableWidgetItem(_humanize(why or label))
-            why_item.setToolTip(_humanize(label))
-            table.setItem(i, 0, name_item)
-            table.setItem(i, 1, delta_item)
-            table.setItem(i, 2, why_item)
-        table.setMaximumHeight(30 * len(terms) + 36)
-        v.addWidget(table)
-        return card
+    def _open_player(self, player):
+        show = getattr(self.main_window, "show_player", None)
+        if callable(show):
+            show(player)
 
     def _open_hire_staff(self):
         """Jump to the Free Agents screen with the Staff tab selected.

@@ -319,8 +319,8 @@ def build_practice(screen, lay, plan):
     roster = list(getattr(team, "roster", None) or [])
     tired = dr.team_fatigue(team)
     bl.addWidget(text(f"Team fatigue {tired:.0f} out of 100", "text_soft"))
-    bl.addWidget(bar(tired / 100, "danger" if tired > 60 else
-                     "gold" if tired > 35 else "good"))
+    bl.addWidget(bar(tired / 100, "danger" if tired > 50 else
+                     "gold" if tired > 25 else "good"))
     weary = sorted((p for p in roster if isinstance(
         getattr(p, "condition", None), (int, float))),
         key=lambda p: p.condition)

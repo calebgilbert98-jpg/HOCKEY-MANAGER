@@ -1384,6 +1384,75 @@ def _league_min_salary() -> int:
         return 775_000
 
 
+#: Healthy men a club needs to ice four lines, three pairs and a bench.
+GROUP_MIN = {"F": 12, "D": 6, "G": 2}
+
+
+def can_spare(team, player) -> bool:
+    """May he leave without his club running short where he plays?"""
+    if not _lineup_available(player):
+        return True
+    group = _pos_group(player)
+    return sum(1 for p in _unique_players(getattr(team, "roster", None) or [])
+               if _pos_group(p) == group and _lineup_available(p)
+               ) > GROUP_MIN.get(group, 0)
+
+
+def cover_positions(team, league=None) -> list:
+    """Call up a man who plays where the club is short.
+
+    Eighteen healthy skaters are a legal lineup even when only two of them
+    are defencemen, so the cascade below never saw the hole and forwards
+    played defence for weeks. A computer club now recalls a forward or a
+    defender for it. With no open spot the spare end of the other group
+    goes down: one who needs no waivers if there is one, else one man a day
+    goes on the wire. Returns the names called up. Never raises."""
+    came = []
+    try:
+        if _human_managed(team):
+            return came
+        from waiver_logic import is_waiver_eligible
+        from waiver_system import demote_or_waive
+        waived = False
+
+        def healthy(group):
+            return [p for p in _unique_players(team.roster)
+                    if _pos_group(p) == group and _lineup_available(p)
+                    and not is_emergency_filler(p)]
+
+        for group, other in (("D", "F"), ("F", "D")):
+            while len(healthy(group)) < GROUP_MIN[group]:
+                man = next((p for p in recall_candidates(team, 1)
+                            if _pos_group(p) == group), None)
+                if man is None:
+                    break
+                if _slots_free(team) <= 0 or not _recall_fits_cap(team, man):
+                    spare = sorted(healthy(other), key=_overall)
+                    spare = spare[:max(0, len(spare) - GROUP_MIN[other])]
+                    spare.sort(key=lambda p: bool(is_waiver_eligible(p)))
+                    if not spare or _overall(spare[0]) >= 74:
+                        break
+                    if is_waiver_eligible(spare[0]):
+                        if waived:
+                            break
+                        waived = True
+                    if not demote_or_waive(team, spare[0], league=league):
+                        break
+                if _slots_free(team) <= 0 or not _recall_fits_cap(team, man):
+                    break
+                if not _move_to_nhl(team, man, team.ahl_roster):
+                    break
+                try:
+                    from game_classes import open_stint, _team_abbr_safe
+                    open_stint(man, _team_abbr_safe(team.team_name))
+                except Exception:
+                    pass
+                came.append(getattr(man, "full_name", "?"))
+    except Exception:
+        pass
+    return came
+
+
 def ensure_legal_lineup(team, league=None, app=None, rng=None,
                         allow_fa_signings=True):
     """Guarantee a dressable 18+2, whatever the crisis. The cascade, in
@@ -2368,19 +2437,29 @@ def scrub_team_lineup(team, lineup=None, write_back=True,
         def _take(group):
             return _take_from(pool, group) or _take_from(hurt_pool, group)
 
+        # Healthy men first, everywhere; then a hurt man keeps his own
+        # spot; then the hurt fill what is left. One pass over the holes
+        # dealt the hurt out anew on every call.
+        holes = [(row, j, "F" if key == "Forwards" else "D")
+                 for key, units in groups for row in units
+                 for j in range(len(row)) if row[j] is None]
+        for step in ("healthy", "own", "hurt"):
+            for row, j, group in holes:
+                was = orig[id(row)][j]
+                if row[j] is not None:
+                    continue
+                if step == "healthy":
+                    row[j] = _take_from(pool, group)
+                elif step == "hurt":
+                    row[j] = _take_from(hurt_pool, group)
+                elif any(p is was for p in hurt_pool):
+                    hurt_pool[:] = [p for p in hurt_pool if p is not was]
+                    row[j] = was
+                if row[j] is not None:
+                    seen.add(id(row[j]))
+        fixed += sum(1 for row, j, _g in holes
+                     if row[j] is not orig[id(row)][j])
         for key, units in groups:
-            group = "F" if key == "Forwards" else "D"
-            for row in units:
-                for j in range(len(row)):
-                    if row[j] is None:
-                        rep = _take(group)
-                        if rep is not None:
-                            row[j] = rep
-                            seen.add(id(rep))
-                            if rep is not orig[id(row)][j]:
-                                fixed += 1
-                        elif orig[id(row)][j] is not None:
-                            fixed += 1
             lineup[key] = units
         for j in range(2):
             if goalies[j] is None:
@@ -2436,32 +2515,50 @@ def scrub_team_lineup(team, lineup=None, write_back=True,
                 goalies = [_gdressed[1], _gdressed[0]]
                 fixed += 1
             lineup["Goalies"] = goalies
-            # Bounded convergence (each swap raises the dressed sum,
-            # so no cycle); 3 was not always enough for idempotence.
-            for _ in range(20):
-                scratches = [p for p in roster
-                             if id(p) not in seen
-                             and _lineup_available(p)
-                             and _pos_group(p) in ("F", "D")]
-                if not scratches:
+            def _settle():
+                """Everyone at his own position, better men higher."""
+                from auto_lineup import settle_lines
+                rows = [row for key in ("Forwards", "Defense")
+                        for row in (lineup.get(key) or [])]
+                out = sorted((p for p in roster if id(p) not in seen
+                              and _lineup_available(p)
+                              and _pos_group(p) in ("F", "D")),
+                             key=lambda p: -_overall(p))
+                before = {id(p) for row in rows for p in row if p}
+                n = settle_lines(lineup.get("Forwards") or [],
+                                 lineup.get("Defense") or [], out)
+                after = {id(p) for row in rows for p in row if p}
+                seen.difference_update(before - after)
+                seen.update(after)
+                return n
+
+            def _upgrade():
+                """One scratch who clearly beats the worst man dressed in
+                his own group takes that man's place."""
+                for grp, want in (("Forwards", "F"), ("Defense", "D")):
+                    spots = [(row, j) for row in (lineup.get(grp) or [])
+                             for j, p in enumerate(row) if p is not None]
+                    out = [p for p in roster if id(p) not in seen
+                           and _lineup_available(p) and _pos_group(p) == want]
+                    if not spots or not out:
+                        continue
+                    cand = max(out, key=_overall)
+                    row, j = min(spots, key=lambda s: _overall(s[0][s[1]]))
+                    if _overall(cand) >= (_overall(row[j])
+                                          + COACH_UPGRADE_OVR_GAP):
+                        seen.discard(id(row[j]))
+                        row[j] = cand
+                        seen.add(id(cand))
+                        return 1
+                return 0
+
+            # The two steps feed each other on a thin roster, so they run
+            # until neither moves anybody; the cap is a safety net.
+            for _ in range(24):
+                n = _settle() + _upgrade()
+                fixed += n
+                if not n:
                     break
-                scratches.sort(key=lambda p: -_overall(p))
-                cand = scratches[0]
-                grp = "Forwards" if _pos_group(cand) == "F" else "Defense"
-                units = lineup.get(grp) or []
-                worst = None  # (ovr, row, j, player)
-                for row in units:
-                    for j, p in enumerate(row):
-                        if p is not None and (
-                                worst is None
-                                or _overall(p) < worst[0]):
-                            worst = (_overall(p), row, j, p)
-                if worst is None or _overall(cand) < worst[0] + COACH_UPGRADE_OVR_GAP:
-                    break
-                seen.discard(id(worst[3]))
-                worst[1][worst[2]] = cand
-                seen.add(id(cand))
-                fixed += 1
 
         # Special teams: valid = on roster + available, unique in unit.
         # Lane C v102 (G13): repair must never CREATE a PP1+PP2 or

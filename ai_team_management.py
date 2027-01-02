@@ -931,6 +931,11 @@ class AITeamManager:
                             team, getattr(self, "_league_ref", None))
                         if any(done2.values()):
                             actions.append(f"re-ensure {done2}")
+                    _came = _rl.cover_positions(
+                        team, getattr(self, "_league_ref", None))
+                    if _came:
+                        actions.append("position-recall "
+                                       + ", ".join(_came))
                     _rl.scrub_team_lineup(team)
                 except Exception:
                     pass
@@ -3584,9 +3589,12 @@ class AITeamManager:
                 [p for p in roster if _counts_active(p)], key=_ovr)
             _to_cut = _active - 23
             demoted = 0
+            from roster_limits import can_spare
             for _p in _sorted:
                 if demoted >= _to_cut:
                     break
+                if not can_spare(team, _p):
+                    continue  # he is the sixth defenceman
                 try:
                     # Waiver-eligible veterans go on the wire;
                     # exempt players assign straight to the AHL.

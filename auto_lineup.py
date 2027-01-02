@@ -228,6 +228,88 @@ def build_auto_lineup(players):
     return out
 
 
+#: How much better a man on a lower line must be before the coach moves
+#: him up. Under this the lines stay as they are: they know each other.
+MOVE_UP_GAP = 6.0
+
+
+def settle_lines(forwards, defense, scratches):
+    """Put a coach's lines back in order after injuries and call-ups.
+
+    An emergency leaves a defenceman on the wing, and a star back from
+    injury takes the last open spot. Neither may become the plan: everyone
+    plays his own position when somebody can, and a clearly better man
+    plays on the higher line. `forwards` and `defense` are lists of lines,
+    `scratches` healthy skaters not dressed (best first). All three are
+    changed in place; returns how many moves it took, 0 when called again.
+    """
+    def pos(p):
+        return _pos_key(getattr(p, "primary_position", None)
+                        or getattr(p, "position", "")).upper()
+
+    def back(p):
+        return pos(p) in ("LD", "RD", "D")
+
+    def natural(p, want):
+        return pos(p) == want or (want in ("LD", "RD") and pos(p) == "D")
+
+    def worth(p):
+        # An empty spot belongs on the last line, and a hurt man only holds
+        # one nobody healthy can fill.
+        if p is None:
+            return -MOVE_UP_GAP
+        return 0.0 if getattr(p, "is_injured", False) else _player_overall(p)
+
+    groups = ((forwards, False, ("LW", "C", "RW")),
+              (defense, True, ("LD", "RD")))
+    moves = 0
+
+    def wrong(rows, is_back):
+        return [(row, j) for row in rows for j, p in enumerate(row)
+                if p is not None and back(p) != is_back]
+
+    # 1. Defenders off the wing and forwards off the blue line.
+    strays, others = wrong(forwards, False), wrong(defense, True)
+    for (fr, fj), (dr, dj) in zip(strays, others):
+        fr[fj], dr[dj] = dr[dj], fr[fj]
+        moves += 1
+    for rows, is_back, wants in groups:
+        for row, j in wrong(rows, is_back):
+            cover = [p for p in scratches if back(p) == is_back]
+            if not cover:
+                break
+            pick = next((p for p in cover if natural(p, wants[j])), cover[0])
+            scratches.remove(pick)
+            scratches.append(row[j])
+            row[j] = pick
+            moves += 1
+    # 2. Two men in each other's spots swap back.
+    for rows, _is_back, wants in groups:
+        spots = [(row, j) for row in rows for j in range(len(wants))
+                 if j < len(row) and row[j] is not None]
+        for a, (ra, ja) in enumerate(spots):
+            for rb, jb in spots[a + 1:]:
+                if (not natural(ra[ja], wants[ja])
+                        and not natural(rb[jb], wants[jb])
+                        and natural(ra[ja], wants[jb])
+                        and natural(rb[jb], wants[ja])):
+                    ra[ja], rb[jb] = rb[jb], ra[ja]
+                    moves += 1
+    # 3. The better man plays higher. Every swap moves the better one up,
+    # so this always ends.
+    for rows, _is_back, wants in groups:
+        for j in range(len(wants)):
+            col = [row for row in rows if j < len(row)]
+            for hi in range(len(col)):
+                low = max(range(hi, len(col)), default=hi,
+                          key=lambda i: (worth(col[i][j]), -i))
+                if (worth(col[low][j])
+                        >= worth(col[hi][j]) + MOVE_UP_GAP):
+                    col[hi][j], col[low][j] = col[low][j], col[hi][j]
+                    moves += 1
+    return moves
+
+
 def auto_populate_team_lines(team):
     """Fill team.lineup with Auto Best when it is completely empty.
 

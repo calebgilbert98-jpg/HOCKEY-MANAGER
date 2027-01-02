@@ -1032,6 +1032,10 @@ def _concentration(style_key: str, tactics_family: str,
     return max(0.05, min(0.95, c))
 
 
+#: How much better a line must score to take a higher line's ice.
+PASS_A_LINE = 1.08
+
+
 def _blend_shares(line_scores: List[float], concentration: float,
                   ranked: List[float]) -> List[float]:
     """Even shares blended toward rank-ordered shares by concentration.
@@ -1047,7 +1051,15 @@ def _blend_shares(line_scores: List[float], concentration: float,
     if total <= 0:
         return even
     # Rank lines by deployment score; the best line gets ranked[0], etc.
-    order = sorted(range(n), key=lambda i: line_scores[i], reverse=True)
+    # The lines are numbered in the order the coach wants them. A lower one
+    # passes a higher one only by being clearly better: a hair's width used
+    # to hand a fourth line more ice than the first.
+    order = list(range(n))
+    for _ in range(n):
+        for k in range(n - 1):
+            up, down = order[k], order[k + 1]
+            if line_scores[down] > line_scores[up] * PASS_A_LINE:
+                order[k], order[k + 1] = down, up
     target = [0.0] * n
     for rank, i in enumerate(order):
         target[i] = ranked[rank] if rank < len(ranked) else even[i]

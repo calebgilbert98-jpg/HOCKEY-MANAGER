@@ -4,15 +4,15 @@ The whole roster's condition on one surface, worst first. Every
 number is an exact engine read (condition_system); nothing is
 re-derived or invented.
 """
-from PySide6.QtWidgets import (QLabel, QFrame, QVBoxLayout, QHBoxLayout,
-                               QTableWidget, QTableWidgetItem, QHeaderView)
+from PySide6.QtWidgets import (QHBoxLayout, QHeaderView, QTableWidgetItem)
 
-from .base import BaseScreen, make_table, decorate_player_row, pill_label
-from .systems_common import (user_team, league_of, today_of, tone_color,
+from .base import BaseScreen, make_table, decorate_player_row
+from .history_book import bar, man_row
+from .tactics_boards import text, tile
+from .systems_common import (user_team, league_of, today_of,
                              explainer_label, section_title, no_game_label,
                              clear_layout, pos_short, player_name,
                              systems_nav_bar, add_scroll_content)
-from native_ui.theme import style_text
 
 
 class SystemsConditionScreen(BaseScreen):
@@ -45,7 +45,7 @@ class SystemsConditionScreen(BaseScreen):
             import condition_system as cs
         except Exception:
             content.addWidget(explainer_label(
-                "Engine unavailable -- condition data can't be read."))
+                "Nobody has measured the players yet."))
             content.addStretch()
             return
 
@@ -69,46 +69,58 @@ class SystemsConditionScreen(BaseScreen):
         rows.sort(key=lambda r: (self._TIER_RANK.get(r["tier"], 4),
                                  r["cond"]))
 
-        # --- Room at a glance ---
-        content.addWidget(section_title("Room at a glance"))
-        counts = {}
-        for r in rows:
-            counts[r["tier"]] = counts.get(r["tier"], 0) + 1
-        gassed = [r["name"] for r in rows if r["tier"] == "GASSED"][:5]
+        # --- the room, and who needs a night off ---
         rest = None
         try:
             rest = cs.rest_days_after(
                 getattr(league, "schedule", None), team, today_of(self.game))
         except Exception:
             pass
-        gcard = QFrame()
-        gcard.setObjectName("tile")
-        gl = QVBoxLayout(gcard)
-        bits = []
-        for tier in ("FRESH", "GOOD", "WORN", "GASSED"):
-            n = counts.get(tier, 0)
-            if n:
-                bits.append((tier, n, self._TIER_TONES[tier]))
-        crow = QHBoxLayout()
-        _tier_pill = {"FRESH": ("#14532d", "#bbf7d0"),
-                      "GOOD": ("#263449", "#f1f5f9"),
-                      "WORN": ("#713f12", "#fde68a"),
-                      "GASSED": ("#7f1d1d", "#fecaca")}
-        for tier, n, tone in bits:
-            bg, fg = _tier_pill.get(tier, ("#263449", "#c7d0e0"))
-            crow.addWidget(pill_label(f"{tier} × {n}", bg, fg))
-        crow.addStretch()
-        gl.addLayout(crow)
+        top = QHBoxLayout()
+        top.setSpacing(12)
+        fit = [r["cond"] for r in rows
+               if not getattr(r["player"], "is_injured", False)]
+        level = sum(fit) / len(fit) if fit else 0
+        box, bl = tile("The room's legs")
+        tone = ("good" if level >= 85 else "gold" if level >= 65
+                else "danger")
+        bl.addWidget(text(f"{level:.0f} out of 100", tone, 24, 700))
+        bl.addWidget(bar(level / 100, tone))
+        bl.addWidget(text(
+            "Fresh. Nobody needs protecting." if level >= 85 else
+            "Worn in places. Spread the minutes." if level >= 65 else
+            "Running on empty. Rest somebody, or practise light.",
+            "text_soft", 13))
         if rest is not None:
-            rl = QLabel(f"Rest days after next game window: {rest}")
-            rl.setObjectName("tile-sub")
-            gl.addWidget(rl)
-        if gassed:
-            gl_lbl = QLabel("Needs a rest: " + ", ".join(gassed))
-            style_text(gl_lbl, tone_color('red'), 13, 600)
-            gl_lbl.setWordWrap(True)
-            gl.addWidget(gl_lbl)
-        content.addWidget(gcard)
+            bl.addWidget(text(
+                "No day off before the next game" if rest <= 0 else
+                f"{rest} day{'s' if rest != 1 else ''} off before the "
+                "next game", "muted", 12))
+        bl.addStretch()
+        top.addWidget(box, 2)
+        for title, note, men in (
+                ("Could use a night off", "Lowest condition first",
+                 [r for r in rows if not getattr(
+                     r["player"], "is_injured", False) and r["pos"] != "G"]),
+                ("Most at risk", "Chance of getting hurt next to a "
+                 "fresh man's", sorted(
+                     (r for r in rows
+                      if not getattr(r["player"], "is_injured", False)),
+                     key=lambda r: -r["risk"]))):
+            box, bl = tile(title, note)
+            for r in men[:4]:
+                by_risk = title == "Most at risk"
+                worn = r["cond"] < 65 if not by_risk else r["risk"] >= 1.25
+                bl.addWidget(man_row(
+                    r["player"],
+                    f"{r['risk']:.2f} times" if by_risk else
+                    f"Condition {r['cond']:.0f}"
+                    + (f", {r['last_toi']:.0f} min last game"
+                       if r["last_toi"] else ""),
+                    "danger" if worn else "text_soft", self._open, 38))
+            bl.addStretch()
+            top.addWidget(box, 3)
+        content.addLayout(top)
 
         # --- Condition table ---
         content.addWidget(section_title("Player condition"))
@@ -125,6 +137,9 @@ class SystemsConditionScreen(BaseScreen):
             ["PLAYER", "POS", "COND", "TIER", "ENERGY", "RISK", "LAST TOI"],
             [420, 72, 96, 140, 110, 96, 120], sortable=False)
         table.setMinimumWidth(1054)
+        table._keep_stretch = True
+        table.horizontalHeader().setSectionResizeMode(
+            0, QHeaderView.Stretch)
         from PySide6.QtCore import Qt as _Qt
         _tier_pill = {"FRESH": ("#14532d", "#bbf7d0"),
                       "GOOD": ("#263449", "#f1f5f9"),
@@ -167,3 +182,8 @@ class SystemsConditionScreen(BaseScreen):
         table.setMinimumHeight(min(440, 30 + 26 * max(len(rows), 1)))
         content.addWidget(table)
         content.addStretch()
+
+    def _open(self, player):
+        show = getattr(self.main_window, "show_player", None)
+        if callable(show):
+            show(player)
