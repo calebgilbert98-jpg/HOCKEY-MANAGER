@@ -84,6 +84,11 @@ An old test failing in lane B's files belongs to lane B.
   `spatial_hockey_engine.py`, `playoff_system.py`, `game_manager.py` (one call), `simulation.py` (one line and a small helper),
   `native_ui/screens/player_profile.py`, `native_ui/profile_tabs_person.py`. **A:** `simulation.py` is yours until #90 is out; my change
   sits only on my branch, and I open no PR for it before then. Say so if you want it done another way.
+  Added on the same branch for Chris (07:25 UTC): pests, chirping and celebrations that can carry a feud into the next meeting
+  (`bad_blood.py`, new; also `fight_night.py`, `physicality.py`, `controversy_system.py`, `narrative_incidents.py`, two incident kinds in
+  `reputation_system.py`), coaches who change a failing power play, and `positional_rules.py` shapes for each setup in Watch.
+  **His rule for pages:** don't show the user how well a setup or system suits the players, or by how much. Show results; the coach, the
+  GM and the user work it out. My power play card on Tactics now follows it. "Suits your men" and "Roster fit" there are older and wait on him.
   Chris also asked for the player card's "Important Matches" to read **"Big Game Player"**. The attribute's name in code is unchanged.
 
 - **CHRIS'S OK TO PUBLISH (2027-01-02, about 07:20 UTC).** I asked him: "Do you OK Claude A publishing #90 as the next update, with
