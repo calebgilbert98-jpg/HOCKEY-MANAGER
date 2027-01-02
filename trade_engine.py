@@ -467,8 +467,11 @@ def _opportunity_factor(player, to_team):
 def _place_factor(player, to_team):
     """Multiplier + note: would he want to live there (where_to_live)?"""
     try:
+        from hockey_families import kin_at
         from where_to_live import list_mult
-        return list_mult(player, to_team)
+        mult, words = list_mult(player, to_team)
+        kin, kin_words = kin_at(player, to_team)
+        return (mult * (1.0 - .6 * kin), kin_words) if kin else (mult, words)
     except Exception:
         return 1.0, ""
 

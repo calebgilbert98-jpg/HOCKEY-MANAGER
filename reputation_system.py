@@ -4479,6 +4479,8 @@ def _where_they_settle(a: Any, b: Any, bond: Dict[str, Any],
              + (9 if unit and unit == unit_of.get(id(b)) else 0))
     if b.id in (getattr(a, "family_ids", None) or ()):
         return max(level, 75.0)     # brothers
+    from pair_chemistry import two_egos
+    level -= two_egos(a, b)         # whose team is it?
     return level if level > 0 else level * 0.6
 
 
@@ -5098,6 +5100,8 @@ def apply_international_tournament(rivalries: list, players: List[Any],
                     elif r.get("solidified") and r["intensity"] < 60:
                         # Even entrenched hate thaws a little.
                         r["intensity"] = 60
+        from pair_chemistry import national_team
+        national_team(players)
         if result == "gold":
             for p in players:
                 try:

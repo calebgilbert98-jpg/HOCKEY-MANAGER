@@ -241,6 +241,11 @@ def unit_factor(ctx, attackers, defenders, off_team, def_team,
             # not marked down for playing in a weaker league.
             value *= UNIT_PAR["ev"] / unit_efficiency(
                 defenders, "ev", sim=ctx, team=def_team)
+        if not pp:          # the power play counts its own (power_play)
+            from pair_chemistry import unit_mult
+            value *= unit_mult(attackers)
+            if side == "ev" and defenders:
+                value /= unit_mult(defenders)
         if pp:
             # Holding the zone, and what the box takes away.
             value *= (pp_zone_sustenance(attackers, sim=ctx, team=off_team)

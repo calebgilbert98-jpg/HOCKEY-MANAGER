@@ -1471,6 +1471,19 @@ def remember_injury(sim: Any, hitter: Any, victim: Any, games: int,
     if games >= 8:
         record_major_injury(rivalries, victim, hitter,
                             season_ending=games >= 20)
+    # Nobody does that to his brother.
+    from hockey_families import are_family
+    for club in (sim.home_team, sim.away_team):
+        for man in club.roster:
+            if man is not hitter and are_family(man, victim) \
+                    and not are_family(man, hitter):
+                from reputation_system import add_rivalry
+                add_rivalry(rivalries, man, hitter, "player_player",
+                            min(60, 30 + games), "major_injury",
+                            f"{hitter.full_name} hurt {man.full_name}'s "
+                            f"{man.kin[str(victim.id)]['is']}."
+                            if str(victim.id) in (getattr(
+                                man, "kin", None) or {}) else "")
 
 
 def load_paybacks(sim: Any) -> None:

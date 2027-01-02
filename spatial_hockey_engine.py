@@ -298,6 +298,16 @@ class SpatialHockeySim:
             series_game=series_game if is_playoff else 0,
             rng=self.rng_streams["fights"], live=self.record_stats)
         self._pp_edges = None
+        # Home ice: the crowd full sim has, and the last change Watch's
+        # coaches don't use (Chris, 2027-01-02: home clubs won 45%).
+        home_mult, away_mult = 1.02, .985
+        if self.fight_night.crowd:
+            from arena_atmosphere import crowd_effects
+            home_mult, away_mult = crowd_effects(
+                self.fight_night.crowd["energy"],
+                self.fight_night.crowd["mood"])
+        self._home_ice = {"home": home_mult * self.LAST_CHANGE,
+                          "away": away_mult / self.LAST_CHANGE}
         # Parity engine: same shared pregame decision as bulk/
         # GameSim/AdvGS (spatial was missing it); applied on shot
         # conversion, recorded once in _flush_season_stats.
@@ -1946,6 +1956,9 @@ class SpatialHockeySim:
                            origin_side=c.side)
         self._flight["shooter"] = c; self._flight["ctx"] = ctx
 
+    #: What the last change is worth on a home chance.
+    LAST_CHANGE = 1.02
+
     def _pp_edge(self, side):
         """Tonight's power play: the men, the setup and the night, and the
         setup against the kill, which Watch used to leave out."""
@@ -1987,6 +2000,7 @@ class SpatialHockeySim:
             if ctx.get("one_timer"): excess.append(self.CTX_ONE_TIMER-1.0)
             if ctx.get("rebound"): excess.append(self.CTX_REBOUND-1.0)
             if ctx.get("rush"): excess.append(self.CTX_RUSH-1.0)
+            xg *= self._home_ice[shooter.side]
             if pp:
                 excess.append(self.CTX_PP-1.0)
                 xg *= self._pp_edge(shooter.side)

@@ -149,6 +149,8 @@ _ENGINE_ALLOWLIST = [
     "bad_blood",
     "where_to_live",
     "second_career",
+    "hockey_families",
+    "pair_chemistry",
     "manager_career",
     "manager_hub_window",
     "market_value",

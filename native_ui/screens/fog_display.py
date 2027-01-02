@@ -340,7 +340,12 @@ def chemistry(players, situation="ev", team=None):
         import line_chemistry as _lc
         rep = _lc.unit_efficiency(unit, situation=situation, team=team,
                                   detail=True)
-        return int(round(rep.fit01 * 100)), rep.hook, rep.why
+        # How their styles fit, and how these men know each other.
+        import pair_chemistry as _pc
+        score = rep.fit01 * 100 + 30 * (_pc.unit_spark(unit) - _pc.USUAL)
+        score = int(round(max(0, min(100, score))))
+        hook = next(h for floor, _w, h in CHEM_BANDS if score >= floor)
+        return score, hook, _pc.words(unit) or rep.why
     except Exception:
         _logger.exception("chemistry: unit_efficiency failed")
         return None, "unavailable", "Chemistry read unavailable."

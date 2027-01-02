@@ -11431,6 +11431,8 @@ NHL League Office""",
                         _t, _ts.get('power_play_goals', 0),
                         _ts.get('power_play_opportunities', 0))
                     power_play.coach_decides(_t)
+                    import pair_chemistry
+                    pair_chemistry.remember(_t)
                     for _k in ('power_play_goals',
                                'power_play_opportunities',
                                'penalty_kill_opportunities',
@@ -13702,6 +13704,7 @@ NHL League Office""",
                 reentries=reentries)
         league.draft_prospects_year = year
         league.draft_reentries = []
+        self._family_news(league)
 
     def _deal_due_draft_class(self, rollover=False):
         """Finish a completed war-room draft, then deal the next class.
@@ -13819,6 +13822,7 @@ NHL League Office""",
                                       None) or [])
             print(f"Generated {len(self.league.draft_prospects)} draft prospects")
             self.league.draft_prospects_year = year
+            self._family_news(self.league)
             # Re-entries were folded into the class above; clear so they are
             # never double-added in a later draft.
             self.league.draft_reentries = []
@@ -14688,6 +14692,12 @@ NHL League Office""",
             deliver_season_review(self)
         except Exception:
             _log.debug("suppressed exception", exc_info=True)
+
+    def _family_news(self, league):
+        """Somebody's little brother or boy is in the new draft class."""
+        import hockey_families
+        for _kid, words in hockey_families.into_the_class(league):
+            self.add_news(f"In this year's draft class: {words}.")
 
     def _second_career_mail(self):
         """One of your own has retired and wants to stay in the game."""

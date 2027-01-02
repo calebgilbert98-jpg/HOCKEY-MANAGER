@@ -384,7 +384,6 @@ def _people_pull(player, team) -> Tuple[float, List[str]]:
                 continue
             if pid in fam:
                 score += 0.20
-                reasons.append(f"his family ({nm}) is there")
                 continue
             v = rels.get(pid, 0)
             if v >= 60:
@@ -581,6 +580,12 @@ def contract_appeal(player, team, aav: int, years: int, *,
     appeal = sum(w[k] * parts.get(k, 0.5) for k in w)
     # Where he would live, for as much of the decision as it is to him.
     appeal = (1.0 - place_care) * appeal + place_care * place
+    from hockey_families import kin_at
+    kin, kin_words = kin_at(player, team)
+    if kin:                     # whatever his ambition
+        appeal += .09 * kin
+        if kin_words not in reasons:
+            reasons.insert(0, kin_words)
     if place_reason:
         if place_care >= .12:       # one of the big reasons for him
             reasons.insert(0, place_reason)

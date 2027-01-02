@@ -122,6 +122,8 @@ def snapshot_player(player: Any, team_name: str, year: int) -> Dict[str, Any]:
                                          False)),
         "ballot_years": 0,
         "inducted": False,
+        "nationality": getattr(player, "nationality", "") or "",
+        "birthplace": getattr(player, "birthplace", "") or "",
         # beta13 laneB: carry the season-history ledger into the
         # archive -- retiring deleted the player's stints from every
         # pool scan (deleted class in the GP classification audit).
