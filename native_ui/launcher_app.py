@@ -446,16 +446,22 @@ class LauncherWindow(QWidget):
         if entry.get("date"):
             head.addWidget(_label(entry["date"], 12, FAINT, 700))
         lay.addLayout(head)
-        body = " ".join((entry.get("body") or "").split())
+        raw = entry.get("body") or ""
+        body = " ".join(raw.split())
+        # Notes written for players are already a list, one a line.
         # Changelog bodies are semicolon dev-speak; bullets scan
         # like player-facing patch notes without inventing prose.
-        parts = [p.strip(" .") for p in body.split(";") if p.strip()]
+        written = [line[2:].strip() for line in raw.splitlines()
+                   if line.startswith("- ")]
+        parts = written or [
+            p.strip(" .") for p in body.split(";") if p.strip()]
         if len(parts) > 1:
-            shown = parts[:5 if featured else 3]
+            shown = parts[:12 if written and featured
+                          else 5 if featured else 3]
             text = "\n".join(f"•  {p[0].upper() + p[1:]}"
                              for p in shown)
             if len(parts) > len(shown):
-                text += f"\n•  …and {len(parts) - len(shown)} more fixes"
+                text += f"\n•  …and {len(parts) - len(shown)} more"
         else:
             text = body
             limit = 520 if featured else 300
