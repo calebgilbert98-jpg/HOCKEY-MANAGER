@@ -5408,6 +5408,8 @@ INCIDENT_WEIGHTS = {
     "fight": 4,               # W5: fights are stored now -- common, but the
                               # feud remembers each one (decayed like the rest)
     "statement_goal": 6,      # W5: answering a dirty play on the scoresheet
+    "celebration": 5,         # he rubbed it in, and they had a reason to mind
+    "taunt": 11,              # the man they hate, in their faces (bad_blood)
     "unanswered_receipt": 8,  # W5: a retaliation debt never paid -- the
                              # rivalry remembers into the next meeting
 }
@@ -5547,6 +5549,8 @@ INCIDENT_LABELS = {
     "brawl": "Brawl",
     "fight": "Fight",
     "statement_goal": "Statement goal",
+    "celebration": "Rubbed it in",
+    "taunt": "Taunted their bench",
     "unanswered_receipt": "Unanswered receipt",
 }
 

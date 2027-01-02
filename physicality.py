@@ -421,7 +421,8 @@ def _wants_him(sim: Any, player: Any) -> float:
         return 0.0
     try:
         from attribute_composites import _personal_feud
-        return _personal_feud(player, sim)
+        from bad_blood import rattled
+        return max(_personal_feud(player, sim), .6 * rattled(sim, player))
     except Exception:
         return 0.0
 
@@ -486,8 +487,11 @@ def pick_willing_combatant(skaters: List[Any], foe: Any = None,
                 w *= 0.5 + _attr(p, "strength", 60.0) / 100.0
                 if foe is not None and sim is not None:
                     from composite_events import feud_between
+                    from bad_blood import rattled
                     if feud_between(sim, foe, p):
                         w *= 6.0
+                    # He wants the man who got under his skin.
+                    w *= 1.0 + 4.0 * rattled(sim, foe, by=p)
                 return max(0.01, w)
             except Exception:
                 return 0.05
@@ -1538,6 +1542,11 @@ def settle_receipts(sim: Any) -> None:
     the rematch it is closed whether anybody answered or not."""
     if getattr(sim, "preseason", False):
         return
+    try:
+        import bad_blood
+        bad_blood.settle(sim)
+    except Exception:
+        pass
     try:
         unpaid = 0
         for debt in _receipts(sim):

@@ -297,6 +297,7 @@ class SpatialHockeySim:
             home_team, away_team, kw.get("rivalries"), is_playoff,
             series_game=series_game if is_playoff else 0,
             rng=self.rng_streams["fights"], live=self.record_stats)
+        self._pp_edges = None
         # Parity engine: same shared pregame decision as bulk/
         # GameSim/AdvGS (spatial was missing it); applied on shot
         # conversion, recorded once in _flush_season_stats.
@@ -1945,6 +1946,22 @@ class SpatialHockeySim:
                            origin_side=c.side)
         self._flight["shooter"] = c; self._flight["ctx"] = ctx
 
+    def _pp_edge(self, side):
+        """Tonight's power play: the men, the setup and the night, and the
+        setup against the kill, which Watch used to leave out."""
+        if self._pp_edges is None:
+            import power_play
+            import tactics
+            edges = power_play.tonight(self.home_team, self.away_team)
+            try:
+                plan = tactics.matchup_modifiers(self.home_team,
+                                                 self.away_team)
+            except Exception:       # a stand-in club without systems
+                plan = {}
+            self._pp_edges = {s: edges[s] * float(plan.get(f"{s}_pp", 1.0))
+                              for s in ("home", "away")}
+        return self._pp_edges[side]
+
     def _shot_probability(self, shooter, ctx, dist, angle, screen_all,
                           screen_att, pressure_ft, goalie, pp,
                           deflected=False):
@@ -1970,7 +1987,9 @@ class SpatialHockeySim:
             if ctx.get("one_timer"): excess.append(self.CTX_ONE_TIMER-1.0)
             if ctx.get("rebound"): excess.append(self.CTX_REBOUND-1.0)
             if ctx.get("rush"): excess.append(self.CTX_RUSH-1.0)
-            if pp: excess.append(self.CTX_PP-1.0)
+            if pp:
+                excess.append(self.CTX_PP-1.0)
+                xg *= self._pp_edge(shooter.side)
             if excess:
                 excess.sort(reverse=True)
                 xg *= 1.0 + excess[0] + self.CTX_DAMP*sum(excess[1:])
@@ -2355,6 +2374,10 @@ class SpatialHockeySim:
                    x=shooter.x+100.0, y=shooter.y+42.5,
                    goalie=goalie.player if goalie else None,
                    assists=[a.player for a in assists])
+        night, told = self._context(), len(self.fight_night.story)
+        night.scored(shooter.player, self._team(side),
+                     [a.player for a in self.on_ice(opp)])
+        self.game_log.extend(text for _, text in night.story[told:])
         # Tied it with the goalie pulled: restore.
         if self.home_score == self.away_score and self.coach[side]["goalie_pull"]:
             self.pull_goalie(side, False)

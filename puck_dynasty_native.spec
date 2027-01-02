@@ -145,6 +145,8 @@ _ENGINE_ALLOWLIST = [
     "league_rule_sheets",
     "league_structure_validator",
     "line_chemistry",
+    "power_play",
+    "bad_blood",
     "manager_career",
     "manager_hub_window",
     "market_value",
