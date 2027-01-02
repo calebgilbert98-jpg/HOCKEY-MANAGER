@@ -14213,6 +14213,27 @@ NHL League Office""",
                 continue
         return None
 
+    def _review_chances(self):
+        """Weekly: judge every NHL player's latest stretch of games."""
+        import development_authority as _da
+        league = getattr(self.game_manager, "league", None)
+        if league is None:
+            return
+        for player, team, event in _da.review_league(
+                league, str(self.current_date)):
+            if event["kind"] != "seized":
+                continue
+            line = _da.moment_line(event)
+            mine = team is self.user_team
+            if event["to"] > event["from"]:
+                line += f" He's now a {event['to']:.0f} overall." if mine else ""
+            if event["noticed"]:
+                line += " Scouts have raised his potential."
+            # Every club's big risers make the news; your own always do.
+            if mine or event["noticed"]:
+                self.add_news(f"\U0001f4c8 {player.full_name}, "
+                              f"{team.team_name}. {line}")
+
     def _career_weekly_update(self):
         """Happiness/concerns, training morale & injury risk, assistant advice."""
         from game_classes import EmailMessage
@@ -14240,6 +14261,9 @@ NHL League Office""",
                         continue
         except Exception:
             _log.debug("suppressed exception", exc_info=True)
+        # Players who seize the chance they are given get better for it, and
+        # their ceiling moves (development_authority.review_league).
+        self._review_chances()
         # Fan sentiment (Wave C D34): slow weekly drift toward the
         # results baseline keeps the persistent fanbase mood honest
         # between the discrete presser/win nudges.
