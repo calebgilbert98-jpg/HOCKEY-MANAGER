@@ -566,6 +566,16 @@ def _live_total(player: Any, attr: str) -> float:
     return max(total, _num(getattr(player, attr, 0)))
 
 
+def _dealt(player: Any, attr: str) -> float:
+    """What he had already done when this career began."""
+    keys = {"career_goals": "g", "career_points": "ga",
+            "career_wins": "w"}[attr]
+    return sum(_num(row.get(k))
+               for row in getattr(player, "season_history", None) or []
+               if isinstance(row, dict) and row.get("prior_seeded")
+               for k in keys)
+
+
 def scan_landmarks(hist: Dict[str, Any], league: Any,
                    league_history: Any = None) -> List[Dict[str, Any]]:
     """Detect firsts from current league state. Idempotent.
@@ -593,7 +603,8 @@ def scan_landmarks(hist: Dict[str, Any], league: Any,
         best = None
         for p, team_name in players:
             value = _live_total(p, attr)
-            if value >= target:
+            if value >= target and not (
+                    attr.startswith("career_") and _dealt(p, attr) >= target):
                 if best is None or value > best[0]:
                     best = (value, p, team_name)
         if best:

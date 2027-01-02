@@ -71,6 +71,8 @@ Then 404: history_book, the club records and who is chasing them.
 Then 405: scout_cards, the scouting staff as people.
 Then 407: tactics_boards and system_board, systems drawn on the ice.
 Then 408: playoff_tree, the NHL bracket as one picture.
+Then 409: career_past, the seasons men played before the career began.
+Then 410: career_sheet, a career as bars and a table on the player page.
 
 Packaging beta25/26 attempted local-only and halted on
 execution-risk (VERSION mismatch + tree mutating under concurrent
@@ -102,7 +104,7 @@ class TestBundleClosure(unittest.TestCase):
             closure, allow,
             f"missing={sorted(closure - allow)[:10]} "
             f"extra={sorted(allow - closure)[:10]}")
-        self.assertEqual(len(closure), 408)  # see header census
+        self.assertEqual(len(closure), 410)  # see header census
 
     def test_quarantined_stay_out_and_excluded(self):
         _mods, closure, importers = _census()

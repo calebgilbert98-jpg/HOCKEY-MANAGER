@@ -708,7 +708,10 @@ class TradeBlockScreen(BaseScreen):
             lambda _t: self._refresh_mine())
         filt_row.addWidget(self._sort_box)
         filt_row.addStretch()
-        lay.addLayout(filt_row)
+        filt_row.setContentsMargins(0, 0, 0, 0)
+        self._filter_bar = QWidget()
+        self._filter_bar.setLayout(filt_row)
+        lay.addWidget(self._filter_bar)
 
         self._block_count = QLabel("")
         lay.addWidget(self._block_count)
@@ -820,8 +823,8 @@ class TradeBlockScreen(BaseScreen):
         total_block = len(_user_block(self.game))
         if total_block == 0:
             self._block_count.setText(
-                "Your trade block is empty — click Add Players to "
-                "shop someone, then Shop to All Clubs for offers.")
+                "Nobody is on your block. Add Players puts a man on it; "
+                "then Shop to All Clubs asks the league about him.")
         elif n == 0:
             self._block_count.setText(
                 f"{total_block} player(s) on your block, none match "
@@ -841,18 +844,9 @@ class TradeBlockScreen(BaseScreen):
             add_people_item(self._block_list, item, p,
                             badge=_fmt_money(sal),
                             team=_user_team(self.game))
-        # Empty block: cap the list so context panels take the space
-        # instead of a 70% void under one hint row.
-        self._block_list.setMaximumHeight(
-            90 if not self._mine_players else 16777215)
-        if not self._mine_players:
-            hint = QListWidgetItem(
-                "No players listed. Next: Add Players (below) puts a "
-                "roster player here; selecting him enables Shop to All "
-                "Clubs and Suggest Value.")
-            hint.setFlags(hint.flags() & ~Qt.ItemIsSelectable
-                          & ~Qt.ItemIsEnabled)
-            self._block_list.addItem(hint)
+        # Nobody listed: the panels below take the room, not an empty box.
+        self._block_list.setVisible(bool(self._mine_players))
+        self._filter_bar.setVisible(total_block > 0)
         self._selected = None
         self._update_shop_state()
         self._refresh_context()

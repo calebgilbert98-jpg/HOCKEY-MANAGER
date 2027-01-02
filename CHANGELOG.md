@@ -54,6 +54,12 @@ America/Halifax time.
 - Press conferences: you can call one a week instead of one a day, and a good one lifts the room at most every five days. One a day used to keep the players, the fans and the board near 100.
 - Lines: every card shows the same five attributes for its position, in the same order, at every window size. At ordinary sizes the attributes didn't show at all, and in a small window the card text overlapped. "Not dressed" no longer cuts off the overall.
 - Watch: the second game you watch in a session starts fresh. It used to open on the first game's score and feed, with Pause and Sim to End dead.
+- Veterans have a career behind them. Everyone's record used to start the year before yours did, so nobody was near a milestone, 25-year-olds led the rookies and no retiring great had a case for the Hall. Each man now has every NHL season he played, club by club, in new careers and in the ones you have. The player page's History tab draws it as bars and a table.
+- Playoffs: the bracket is one picture, West on the left and East on the right with the Cup in the middle. Your series is marked, with your best men and theirs under it.
+- Goalies get their shutouts. In fully simulated games nobody was ever credited with one.
+- A good goalie of 25 or older no longer becomes a free agent as if he had hardly played. His games were never counted.
+- Systems still matter, but tempo, the rush and the forecheck carry less of the scoring, so good players show more. The gap in shots between clubs is smaller.
+- Stats: the last column of each table is no longer cut off, and Milestones shows who reaches a mark first. Player Database fills the page. Replay lists the goals before you press Play.
 
 ## [0.26.120] - 2027-01-01
 - Watch shows each club's system. A trap club sends one man after the puck and lines three up across centre ice; both clubs shoot less. It works best with players who read the game and defend well, and it opens up when it is behind in the third.

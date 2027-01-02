@@ -787,21 +787,30 @@ class ReplayScreen(BaseScreen):
             "replay reads the stored event log of the real final."
             "</div>")
 
+    def _before_play_html(self, anim):
+        """Before Play: the goals and fights to look out for."""
+        soft = TOKENS["text_soft"]
+        big = [e for e in self._events if _is_highlight(e)]
+        if not (anim and big):
+            return (f'<div style="color:{soft};padding:24px" '
+                    'align="center">Press Play to start the replay.</div>')
+        return (f'<div style="color:{soft};padding:4px 0 8px 0">'
+                "Press Play to watch it all, or Next Big Moment to jump "
+                "from one of these to the next.</div>"
+                + "".join(self._row_html(e, _is_big(e), False)
+                          for e in big[:40]))
+
     def _update_info_strip(self, g, r):
         ev = self._events
         goals = sum(1 for e in ev
                     if "GOAL" in str(e.get("type", "")).upper())
-        shots = sum(1 for e in ev
-                    if "SHOT" in str(e.get("type", "")).upper()
-                    or "SAVE" in str(e.get("type", "")).upper())
         pens = sum(1 for e in ev
                    if "PENALTY" in str(e.get("type", "")).upper())
         self._info_strip.setText(
             f"<b>{g['away_name']} {g['away_score']} @ "
             f"{g['home_name']} {g['home_score']}</b> · "
-            f"{_date_str(g.get('date'))} · {len(ev)} logged events · "
-            f"{goals} goal events · {shots} shot/save events · "
-            f"{pens} penalty events<br>"
+            f"{_date_str(g.get('date'))} · {goals} goals · "
+            f"{pens} penalties<br>"
             "Press Play, scrub, or step with ←/→. Next Big Moment "
             "jumps goal to goal; Box Score has the full lines.")
 
@@ -1591,10 +1600,7 @@ class ReplayScreen(BaseScreen):
                 total = len(a["events"]) if a else 0
                 if self._feed_placeholder != total or \
                         self._feed_anim_rows:
-                    self._feed.setHtml(
-                        f'<div style="color:{TOKENS["faint"]};padding:24px" align="center">'
-                        "Press Play to start the replay"
-                        f"{f' — {total} events' if total else ''}.</div>")
+                    self._feed.setHtml(self._before_play_html(a))
                 self._feed_placeholder = total
                 self._feed_anim_rows = []
             else:

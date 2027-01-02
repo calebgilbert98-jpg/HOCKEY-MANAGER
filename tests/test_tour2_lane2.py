@@ -215,7 +215,7 @@ def test_trade_block_context_panels(app):
     assert "Forward 0" in scr._ctx_labels["expiring"].text()
     assert "Roster: 23/23" in scr._ctx_labels["cap"].text()
     assert "Forwards: 14/14" in scr._ctx_labels["depth"].text()
-    assert scr._block_list.maximumHeight() <= 90  # empty: no void list
+    assert scr._block_list.isHidden()  # empty: no void list
 
 
 # 6. Playoffs -----------------------------------------------------------

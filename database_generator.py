@@ -459,6 +459,73 @@ def _interp_pts(pts, x):
     return pts[-1][1]
 
 
+def season_line(rng, ovr, pos, age, share=1.0):
+    """One NHL season by a man of this rating, position and age, or None if
+    he hardly played. ``share`` is how much of a full schedule was played."""
+    # Games: role by overall, partial seasons for the young/old.
+    if pos == "G":
+        gp_mu = _interp_pts([(62, 10), (70, 24), (75, 36),
+                             (80, 50), (85, 58), (90, 63)], ovr)
+    else:
+        gp_mu = _interp_pts([(62, 18), (68, 38), (72, 55),
+                             (76, 68), (80, 76), (85, 80)], ovr)
+    if age <= 21:
+        # 20yo .45, 21yo .70; teenagers only come here from career_past
+        gp_mu *= (0.45 + 0.25 * (age - 19) if age > 19 else
+                  0.9 if ovr >= 78 else 0.35)
+        if ovr < 72:
+            gp_mu *= 0.5
+    elif age >= 34:
+        gp_mu *= max(0.55, 1.0 - 0.06 * (age - 33))
+    gp = int(round(max(0, min(68 if pos == "G" else 82, rng.gauss(gp_mu, 6)))))
+    gp = int(round(gp * share))
+    if gp < 3:
+        return None
+    from game_classes import PlayerStats
+    st = PlayerStats()
+    st.games_played = gp
+    if pos == "G":
+        sv_pct = min(0.935, max(0.875, _interp_pts(
+            [(68, 0.888), (75, 0.898), (80, 0.905),
+             (85, 0.912), (90, 0.920)], ovr)
+            + rng.gauss(0, 0.004)))
+        sa = int(round(gp * rng.uniform(27, 33)))
+        ga = int(round(sa * (1.0 - sv_pct)))
+        sv = max(0, sa - ga)
+        win_rate = min(0.62, max(0.25, 0.30 + (sv_pct - 0.888) * 9
+                                 + rng.gauss(0, 0.05)))
+        wins = int(round(gp * win_rate))
+        otl = int(round((gp - wins) * rng.uniform(0.12, 0.25)))
+        st.wins, st.ot_losses = wins, otl
+        st.losses = max(0, gp - wins - otl)
+        st.shots_against, st.saves, st.goals_against = sa, sv, ga
+        st.shutouts = int(round(gp * max(
+            0.0, (sv_pct - 0.895) * 3.2) * rng.uniform(0.4, 1.4)))
+        st.minutes_played = round(gp * rng.uniform(57, 60), 1)
+        st.save_percentage = round(sv / sa, 3) if sa else 0.0
+        st.goals_against_avg = round(
+            ga * 60.0 / st.minutes_played, 2) if st.minutes_played else 0.0
+    else:
+        is_d = pos in ("LD", "RD", "D")
+        ppg = _interp_pts(
+            [(62, 0.08), (68, 0.16), (72, 0.24), (76, 0.36),
+             (80, 0.50), (85, 0.70), (90, 0.88)] if is_d else
+            [(62, 0.12), (68, 0.24), (72, 0.36), (76, 0.52),
+             (80, 0.72), (85, 0.98), (88, 1.14), (90, 1.28),
+             (94, 1.48)], ovr)
+        pts = int(round(gp * ppg * rng.uniform(0.82, 1.18)))
+        g_share = rng.uniform(0.20, 0.32) if is_d else rng.uniform(0.36, 0.48)
+        st.goals = int(round(pts * g_share))
+        st.assists = max(0, pts - st.goals)
+        st.shots = int(round(st.goals * rng.uniform(6.5, 10.5)
+                             + gp * rng.uniform(0.4, 1.2)))
+        st.penalties_in_minutes = int(round(
+            gp * rng.uniform(0.15, 0.55 if is_d else 0.4)))
+        st.plus_minus = int(round(rng.gauss(
+            (ovr - 74) * 0.9, 9)))
+    return st
+
+
 def seed_prior_season_stats(player, team_name="", season=2025):
     """Seed last season's NHL line for a generated player.
 
@@ -485,64 +552,10 @@ def seed_prior_season_stats(player, team_name="", season=2025):
                       "value", "")
         rng = random.Random(
             f"prior-season|{getattr(player, 'id', '')}|{age}")
-        # Games: role by overall, partial seasons for the young/old.
-        if pos == "G":
-            gp_mu = _interp_pts([(62, 10), (70, 24), (75, 36),
-                                 (80, 50), (85, 58), (90, 63)], ovr)
-        else:
-            gp_mu = _interp_pts([(62, 18), (68, 38), (72, 55),
-                                 (76, 68), (80, 76), (85, 80)], ovr)
-        if age <= 21:
-            gp_mu *= 0.45 + 0.25 * (age - 19)   # 20yo .45, 21yo .70
-            if ovr < 72:
-                gp_mu *= 0.5
-        elif age >= 34:
-            gp_mu *= max(0.55, 1.0 - 0.06 * (age - 33))
-        gp = int(round(max(0, min(68 if pos == "G" else 82, rng.gauss(gp_mu, 6)))))
-        if gp < 3:
+        st = season_line(rng, ovr, pos, age)
+        if st is None:
             return False
-        from game_classes import PlayerStats, _team_abbr_safe
-        st = PlayerStats()
-        st.games_played = gp
-        if pos == "G":
-            sv_pct = min(0.935, max(0.875, _interp_pts(
-                [(68, 0.888), (75, 0.898), (80, 0.905),
-                 (85, 0.912), (90, 0.920)], ovr)
-                + rng.gauss(0, 0.004)))
-            sa = int(round(gp * rng.uniform(27, 33)))
-            ga = int(round(sa * (1.0 - sv_pct)))
-            sv = max(0, sa - ga)
-            win_rate = min(0.62, max(0.25, 0.30 + (sv_pct - 0.888) * 9
-                                     + rng.gauss(0, 0.05)))
-            wins = int(round(gp * win_rate))
-            otl = int(round((gp - wins) * rng.uniform(0.12, 0.25)))
-            st.wins, st.ot_losses = wins, otl
-            st.losses = max(0, gp - wins - otl)
-            st.shots_against, st.saves, st.goals_against = sa, sv, ga
-            st.shutouts = int(round(gp * max(
-                0.0, (sv_pct - 0.895) * 3.2) * rng.uniform(0.4, 1.4)))
-            st.minutes_played = round(gp * rng.uniform(57, 60), 1)
-            st.save_percentage = round(sv / sa, 3) if sa else 0.0
-            st.goals_against_avg = round(
-                ga * 60.0 / st.minutes_played, 2) if st.minutes_played else 0.0
-        else:
-            is_d = pos in ("LD", "RD", "D")
-            ppg = _interp_pts(
-                [(62, 0.08), (68, 0.16), (72, 0.24), (76, 0.36),
-                 (80, 0.50), (85, 0.70), (90, 0.88)] if is_d else
-                [(62, 0.12), (68, 0.24), (72, 0.36), (76, 0.52),
-                 (80, 0.72), (85, 0.98), (88, 1.14), (90, 1.28),
-                 (94, 1.48)], ovr)
-            pts = int(round(gp * ppg * rng.uniform(0.82, 1.18)))
-            g_share = rng.uniform(0.20, 0.32) if is_d else rng.uniform(0.36, 0.48)
-            st.goals = int(round(pts * g_share))
-            st.assists = max(0, pts - st.goals)
-            st.shots = int(round(st.goals * rng.uniform(6.5, 10.5)
-                                 + gp * rng.uniform(0.4, 1.2)))
-            st.penalties_in_minutes = int(round(
-                gp * rng.uniform(0.15, 0.55 if is_d else 0.4)))
-            st.plus_minus = int(round(rng.gauss(
-                (ovr - 74) * 0.9, 9)))
+        from game_classes import _team_abbr_safe
         player.prior_season_stats = st
         player.season_history = [{
             "season": int(season),
@@ -557,7 +570,8 @@ def seed_prior_season_stats(player, team_name="", season=2025):
         # Career counters include at least the seeded season.
         try:
             player.nhl_games_played = max(
-                int(getattr(player, "nhl_games_played", 0) or 0), gp)
+                int(getattr(player, "nhl_games_played", 0) or 0),
+                st.games_played)
             player.career_goals = max(
                 int(getattr(player, "career_goals", 0) or 0), st.goals)
             player.career_assists = max(
@@ -833,6 +847,8 @@ class DatabaseGenerator:
                         seed_prior_season_stats(_p, _t.team_name)
             for _p in (getattr(main_league, "free_agents", None) or []):
                 seed_prior_season_stats(_p, "Free Agent")
+            from career_past import seed_league
+            seed_league(main_league)
         except Exception as _e_prior:
             debug_print(f"prior-season seeding FAILED: {_e_prior}")
 

@@ -949,7 +949,9 @@ class PlayerProfileScreen(PlayTabs, PersonTabs, BaseScreen):
         dp = str(safe_call(lambda: getattr(p, "draft_position", ""),
                        "", context='player_profile/_tab_overview') or "").strip()
         if dy or dp:
-            rows.append(("Drafted", f"{dy or '?'} {dp}".strip()))
+            rows.append(("Drafted", "Never drafted"
+                         if dp.lower() == "undrafted" else
+                         f"{dy or '?'} {dp}".strip()))
         if not rows:
             rows.append(("Contract", "No contract on file"))
         panel = QFrame()

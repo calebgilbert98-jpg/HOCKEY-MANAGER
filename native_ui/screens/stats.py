@@ -274,7 +274,8 @@ def _pill_row(values, current, on_change):
     group = QButtonGroup(box)
     group.setExclusive(True)
     for v in values:
-        b = QPushButton(v)
+        v, word = v if isinstance(v, tuple) else (v, v)
+        b = QPushButton(word)
         b.setCheckable(True)
         b.setChecked(v == current)
         b.setObjectName("chip-btn")
@@ -313,6 +314,13 @@ AWARDS = ["hart", "ted_lindsay", "art_ross", "rocket", "norris", "selke",
           "byng", "calder", "vezina", "jennings", "adams"]
 
 
+_AWARD_SHORT = {
+    "hart": "Hart", "ted_lindsay": "Ted Lindsay", "art_ross": "Art Ross",
+    "rocket": "Rocket Richard", "norris": "Norris", "vezina": "Vezina",
+    "calder": "Calder", "selke": "Selke", "byng": "Lady Byng",
+    "adams": "Jack Adams", "jennings": "Jennings"}
+
+
 def fit_table_weights(table, weights):
     """Fill the table viewport exactly, split by `weights`.
 
@@ -338,8 +346,11 @@ def fit_table_weights(table, weights):
             if vp < 200 or t.columnCount() != len(ws):
                 return
             total = sum(ws) or 1.0
-            widths = [max(36, int(vp * w / total)) for w in ws]
-            widths[-1] += vp - sum(widths)
+            least = max(36, t.horizontalHeader().minimumSectionSize())
+            widths = [max(least, int(vp * w / total)) for w in ws]
+            # Columns held at the least width take it from the widest,
+            # so the last one is never cut off at the right edge.
+            widths[widths.index(max(widths))] += vp - sum(widths)
             for c, w in enumerate(widths):
                 t.setColumnWidth(c, w)
         except RuntimeError:
@@ -1248,7 +1259,7 @@ class StatsScreen(BaseScreen):
         name = next((n for n, _, k in defs if k == award), award)
         desc = next((d for _, d, k in defs if k == award), "")
 
-        pills = _pill_row(keys, award,
+        pills = _pill_row([(k, _AWARD_SHORT.get(k, k)) for k in keys], award,
                           lambda v: (setattr(self, "award", v),
                                      self._render_nhl()))
         pg.layout().addWidget(pills)
@@ -1393,8 +1404,9 @@ class StatsScreen(BaseScreen):
                         continue
                     target = upcoming[0]
                     needed = target - current
-                    if needed <= within:
+                    if needed <= within or needed <= target // 4:
                         watch.append({
+                            "near": needed <= within,
                             "player": p,
                             "name": safe_call(lambda: getattr(p, "full_name", "?"), "?", context="stats/get_full_name"),
                             "team": tname, "pos": pos,
@@ -1403,7 +1415,9 @@ class StatsScreen(BaseScreen):
                             "season": int(getattr(p, season_attr, 0) or 0)})
             except Exception:
                 continue
-        watch.sort(key=lambda w: (w["needed"], -w["current"]))
+        watch.sort(key=lambda w: (not w["near"],
+                                  w["needed"] / max(1, w["current"])))
+        near = sum(1 for w in watch if w["near"])
         t = self._make_table([])
         t.setColumnCount(5)
         t.setHorizontalHeaderLabels(["Player", "Milestone", "Current",
@@ -1435,9 +1449,11 @@ class StatsScreen(BaseScreen):
             "Milestone Watch",
             (f"{closest['name']} is {closest['needed']} away from "
              f"{closest['milestone']} — the closest mark in the league."
-             if closest else
-             "Nobody is closing in on a career mark right now."),
-            [("Closing in", len(watch)),
+             if near else
+             "No mark is due this week. These men get there first."
+             if rows else
+             "No career has come near a mark yet."),
+            [("Closing in", near),
              ("Closest", f"{closest['needed']} to go" if closest else "—"),
              ("Shown", len(rows))], self._accent()))
         if rows:
@@ -1457,9 +1473,10 @@ class StatsScreen(BaseScreen):
                                 else "info")}
                  for r in rows[:6]],
                 self._accent()))
-        lay.addWidget(self._card(
-            "Milestone Watch · players closing in on career marks",
-            self._table_min(t, len(rows))))
+        if rows:
+            lay.addWidget(self._card(
+                "Milestone Watch · players closing in on career marks",
+                self._table_min(t, len(rows))))
         lay.addStretch()
 
     # -- tab 2: AHL ------------------------------------------------------------

@@ -212,9 +212,10 @@ def is_group6_ufa(player) -> bool:
     (skaters) / <28 NHL GP (goalies) -> UFA, not RFA."""
     if _age(player) < 25 or _service_years(player) < 3:
         return False
-    if _is_goalie(player):
-        return int(getattr(player, "career_games_goalie", 0) or 0) < 28
-    return int(getattr(player, "career_games", 0) or 0) < 80
+    # One ledger for both: nothing ever counted a goalie's games apart.
+    from league_history import career_totals
+    return career_totals(player)["games_played"] < (
+        28 if _is_goalie(player) else 80)
 
 
 def is_ufa_eligible(player) -> bool:

@@ -962,12 +962,11 @@ class ScoutDbTable(PlayerTable):
         super().__init__(parent)
         self.meta = {}   # player id -> (status, team_name)
         self.team = None  # perceiving club, set by the screen
-        from PySide6.QtWidgets import QHeaderView
-        hdr = self.horizontalHeader()
-        for c, (_k, _l, w) in enumerate(self.COLUMNS):
-            hdr.setSectionResizeMode(c, QHeaderView.Interactive)
-            self.setColumnWidth(c, w)
-        hdr.setStretchLastSection(False)
+        # Filled to the edges by share, or the page-wide fitter squeezes
+        # every column until its figures are dots.
+        from .stats import fit_table_weights
+        self.horizontalHeader().setMinimumSectionSize(40)
+        fit_table_weights(self, [w for _k, _l, w in self.COLUMNS])
 
     def _set_row(self, row, p):
         from PySide6.QtGui import QFont
@@ -983,7 +982,8 @@ class ScoutDbTable(PlayerTable):
             "pot": pot_text,
             "status": self._STATUS.get(status, _humanize(status) or "—"),
             "team": _humanize(tname) or "—",
-            "cap_hit": self._cap_str(p),
+            # A draft pick has no deal, so no cap hit.
+            "cap_hit": "—" if status == "draft" else self._cap_str(p),
         }
         keys = {"age": int(getattr(p, "age", 0) or 0), "ovr": belief,
                 "pot": pot_sort, "cap_hit": self._cap_value(p)}

@@ -652,6 +652,14 @@ def verify_and_repair(league: Any, game_manager: Any = None,
         r.warn("repair_check_failed", "membership", str(exc))
         survivors = {}
     teams = list(getattr(league, "teams", None) or [])
+    if not dry_run:
+        # Careers made before the world had a past: everyone's began the
+        # year before yours did.
+        try:
+            from career_past import seed_league
+            seed_league(league)
+        except Exception as exc:  # pragma: no cover
+            r.warn("repair_check_failed", "career past", str(exc))
     on_team_ids = set()
     for team in teams:
         for _attr, lst in _all_team_lists(team):

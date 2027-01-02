@@ -57,6 +57,7 @@ def years_with_club(player) -> int:
             return len(played)
         if s.get("prior_seeded"):
             seeded = True
+            break       # the years before the career are the dealt ones
         else:
             played.add(s.get("season"))
     if not seeded:

@@ -2,7 +2,7 @@
 """The player page's Personality, Dynamics and History tabs; mixed into PlayerProfileScreen."""
 import logging
 
-from PySide6.QtWidgets import QLabel
+from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 from native_ui.profile_common import _history_season_label, _is_goalie, _to100
 from native_ui.safe import safe_call
@@ -423,6 +423,7 @@ class PersonTabs:
         all_stints = []
         for s in seasons:
             all_stints.extend(by_season.get(s, []))
+        all_stints.extend(live)
         tgp = sum(int(s.get("gp", 0) or 0) for s in all_stints)
         tg = sum(int(s.get("g", 0) or 0) for s in all_stints)
         ta = sum(int(s.get("a", 0) or 0) for s in all_stints)
@@ -432,13 +433,13 @@ class PersonTabs:
             if isinstance(pl, dict) and int(pl.get("gp", 0) or 0) > 0]
         pgp = sum(int(pl.get("gp", 0) or 0) for pl in phist)
         self._hero_row(lay, [
-            (str(tgp), "Career games (recorded seasons)",
+            (str(tgp), "Career games",
              TOKENS["text_strong"]),
             ((str(tg + ta) if not goalie else
               str(sum(int(s.get("w", 0) or 0) for s in all_stints))),
              "Career points" if not goalie else "Career wins",
              TOKENS["good"]),
-            (str(len(seasons)), "Seasons on record",
+            (str(len(seasons) + bool(live)), "Seasons",
              TOKENS["accent_light"]),
             (str(pgp), "Playoff games", TOKENS["warn2"]),
         ])
@@ -457,44 +458,26 @@ class PersonTabs:
             a = int(st.get("a", 0) or 0)
             return f"{t}: {gp} GP  {g} G  {a} A  {g + a} PTS"
 
-        def season_tot(stints):
-            if len(stints) <= 1 or goalie:
-                return None
-            tg_ = sum(int(s.get("g", 0) or 0) for s in stints)
-            ta_ = sum(int(s.get("a", 0) or 0) for s in stints)
-            tgp_ = sum(int(s.get("gp", 0) or 0) for s in stints)
-            return f"TOT  {tgp_} GP  {tg_} G  {ta_} A  {tg_ + ta_} PTS"
-
-        # Season-by-season panel
-        seas, sv_ = self._panel("Season History")
-        if seasons or live:
-            if live:
-                lab = QLabel("Current season")
-                style_text(lab, "accent_light", 13, 800,
-                           extra="background: transparent;")
-                sv_.addWidget(lab)
-                for st in live:
-                    sv_.addWidget(self._kv("", stint_line(st)))
-                tot = season_tot(live)
-                if tot:
-                    sv_.addWidget(self._note(tot))
-            for s in seasons:
-                stints = by_season.get(s, [])
-                lab = QLabel(_history_season_label(s))
-                style_text(lab, "text_soft", 13, 800,
-                           extra="background: transparent; margin-top: 6px;")
-                sv_.addWidget(lab)
-                for st in stints:
-                    sv_.addWidget(self._kv("", stint_line(st)))
-                tot = season_tot(stints)
-                if tot:
-                    sv_.addWidget(self._note(tot))
+        seas, sv_ = self._panel("Season history")
+        if all_stints:
+            from game_classes import _team_abbr_safe
+            from native_ui.widgets.career_sheet import CareerSheet
+            gm = self._resolve_gm()
+            full = {_team_abbr_safe(t.team_name): t.team_name
+                    for t in reversed(getattr(getattr(
+                        gm, "league", None), "teams", None) or [])}
+            full.setdefault("ARI", "Arizona Coyotes")
+            sheet = [{**row, "season": None} for row in live] + [
+                row for s in seasons for row in by_season[s]]
+            sv_.addWidget(CareerSheet(
+                sheet, goalie,
+                lambda y: "This year" if y is None else
+                _history_season_label(y),
+                lambda code: full.get(code, code or "")))
         else:
             self._empty_state(
-                sv_, "No completed seasons on record — he hasn't "
-                     "finished an NHL season in this save yet.",
-                "seasons seal here at year end; the current season "
-                "appears once he dresses.")
+                sv_, "He has not played a season yet.",
+                "his first one shows up here once he dresses.")
         farm = [f for f in (safe_call(
             lambda: getattr(p, "farm_history", None), [],
             context='player_profile/_tab_history') or [])
@@ -511,8 +494,7 @@ class PersonTabs:
                 if f.get("g") is not None and f.get("a") is not None:
                     line += f"  {f['g']} G  {f['a']} A"
                 sv_.addWidget(self._kv("", line))
-        self._finish_panel(sv_, "Stints split by club when he moves "
-                                "mid-season; TOT is the full year.")
+        self._finish_panel(sv_)
         # Career panel
         car, cv = self._panel("Career")
         if all_stints:
@@ -523,14 +505,14 @@ class PersonTabs:
                 tsa = sum(int(s.get("sa", 0) or 0) for s in all_stints)
                 tso = sum(int(s.get("so", 0) or 0) for s in all_stints)
                 self._kv_rows(cv, [
-                    ("Recorded career",
+                    ("Totals",
                      f"{tgp} GP  {tw}-{tl}  "
                      f"{(tsv / tsa if tsa else 0.0):.3f} SV%  {tso} SO"),
                     ("Win rate", f"{tw / tgp:.1%}" if tgp else "—")])
             else:
                 tpim = sum(int(s.get("pim", 0) or 0) for s in all_stints)
                 self._kv_rows(cv, [
-                    ("Recorded career",
+                    ("Totals",
                      f"{tgp} GP  {tg} G  {ta} A  {tg + ta} PTS  {tpim} PIM"),
                     ("Points / game",
                      f"{(tg + ta) / tgp:.2f}" if tgp else "—"),
@@ -538,7 +520,7 @@ class PersonTabs:
             best = max(all_stints, key=lambda s: int(s.get("g", 0) or 0)
                        + int(s.get("a", 0) or 0)) if not goalie else None
             if best is not None:
-                self._kv_rows(cv, [("Best recorded stint",
+                self._kv_rows(cv, [("Best season",
                                     stint_line(best))])
         else:
             self._empty_state(
@@ -552,17 +534,28 @@ class PersonTabs:
         dp = str(safe_call(lambda: getattr(p, "draft_position", "") or "",
                            "", context='player_profile/_tab_history')).strip()
         if dy or dp:
-            rows.append(("Drafted", f"{dy or '?'} {dp}".strip()))
+            rows.append(("Drafted", "Never drafted"
+                         if dp.lower() == "undrafted" else
+                         f"{dy or '?'} {dp}".strip()))
         debut = str(safe_call(lambda: getattr(p, "pro_debut", "") or "",
                               "", context='player_profile/_tab_history'))
+        if seasons:     # the record knows better than the dealt date
+            debut = _history_season_label(seasons[-1])
         if debut:
-            rows.append(("Pro debut", debut))
+            rows.append(("First season", debut))
         tenure = str(safe_call(lambda: getattr(p, "team_tenure", "") or "",
                                "", context='player_profile/_tab_history'))
+        if all_stints:
+            from league_history import clubs_of, years_with_club
+            n = years_with_club(p)
+            tenure = f"{n} year{'' if n == 1 else 's'}" if n else \
+                "First season"
         if tenure:
             rows.append(("With this club", tenure))
-        teams_n = safe_call(lambda: int(getattr(p, "teams_count", 0) or 0),
-                            0, context='player_profile/_tab_history')
+        teams_n = (len(clubs_of(p)) if all_stints else
+                   int(getattr(p, "teams_count", 0) or 0))
+        if all_stints:
+            teams_n = len(clubs_of(p))
         if teams_n:
             rows.append(("Clubs played for", str(teams_n)))
         hat = safe_call(lambda: int(getattr(p, "hat_tricks_career", 0)
@@ -576,8 +569,7 @@ class PersonTabs:
         if longest:
             rows.append(("Longest point streak", f"{longest} games"))
         self._kv_rows(cv, rows)
-        self._finish_panel(cv, "Recorded seasons only — pre-save "
-                               "career years aren't invented here.")
+        self._finish_panel(cv)
         # Playoffs & moments panel
         cur = safe_call(lambda: getattr(p, "playoff_stats", None),
                         context='player_profile/_tab_history')
@@ -655,15 +647,37 @@ class PersonTabs:
                     pv.addWidget(self._kv("•", str(m)))
         self._finish_panel(pv, "Moments are the nights people remember; "
                                "the trophy case is forever.")
-        self._cols(lay, [(seas, 1), (car, 1), (play, 1)])
+        side = QWidget()
+        sl = QVBoxLayout(side)
+        sl.setContentsMargins(0, 0, 0, 0)
+        sl.setSpacing(12)
+        sl.addWidget(car)
+        sl.addWidget(play, 1)
+        self._cols(lay, [(seas, 5), (side, 3)])
         self._read_strip(
             lay, "Career read",
-            (f"{tgp} recorded games and {tg + ta} points across "
-             f"{len(seasons)} season(s), {pgp} playoff games. "
-             if not goalie and tgp else
-             f"{tgp} recorded games across {len(seasons)} "
-             f"season(s), {pgp} playoff games. " if tgp else
-             "No sealed seasons yet — his story in this save is "
-             "still being written. ")
-            + "History here is only what the save recorded; "
-              "nothing is backfilled or invented.")
+            self._career_read(p, tgp, tg + ta, len(seasons) + bool(live),
+                              pgp, all_stints, goalie))
+
+    @staticmethod
+    def _career_read(p, games, points, years, playoff, rows, goalie):
+        """One plain sentence on where he is in his career."""
+        name = getattr(p, "last_name", "") or "He"
+        if not games:
+            return f"{name} has his whole career in front of him."
+        said = (f"{games:,} games in {years} season"
+                f"{'' if years == 1 else 's'}")
+        if goalie:
+            wins = sum(int(r.get("w", 0) or 0) for r in rows)
+            said += f", {wins} wins"
+            next_up = next((m for m in (100, 200, 300, 400, 500)
+                            if m > wins), None)
+            left, word = (next_up or 0) - wins, "wins"
+        else:
+            said += f", {points:,} points"
+            next_up = next((m for m in (100, 250, 500, 750, 1000, 1500)
+                            if m > points), None)
+            left, word = (next_up or 0) - points, "points"
+        if next_up:
+            said += f". {left} more for {next_up:,} {word}"
+        return said + (f". {playoff} playoff games." if playoff else ".")
