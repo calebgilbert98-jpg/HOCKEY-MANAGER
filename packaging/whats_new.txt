@@ -1,3 +1,13 @@
+What's new in Puck Dynasty 0.26.118
+==================================
+0.26.118 (2027-01-01)
+- Five more leagues to manage in: Sweden, Finland, Switzerland, Germany and Czechia. Tick them when you start a career.
+- Those leagues, the KHL and the ECHL have their own playoffs and champion, and your pages show your own league.
+- Clubs there sign players every summer, so squads stay full. Players good enough for the NHL hold out for it, and imports are limited.
+- Days go by faster, with the same results. Save files are about a fifth larger.
+- Not there yet outside the NHL: real wages, club finances, and promotion and relegation.
+- Still a playtest build, not beta.
+
 What's new in Puck Dynasty 0.26.117
 ==================================
 0.26.117 (2027-01-01)

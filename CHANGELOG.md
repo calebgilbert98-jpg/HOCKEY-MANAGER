@@ -4,6 +4,8 @@ All notable changes to Puck Dynasty are documented here. Dates are in
 America/Halifax time.
 
 ## [Unreleased]
+
+## [0.26.118] - 2027-01-01
 - New leagues to manage in: Sweden's SHL, Finland's Liiga, Switzerland's NL, Germany's DEL and the Czech Extraliga. Tick them under "Leagues you can manage in" when you start a career.
 - Clubs in those leagues, the KHL and the ECHL can't sign free agents who are good enough for the NHL. Outside the ECHL they also can't carry more imports than their league's clubs do.
 - World Leagues shows the real table, players, results and playoffs of a league you can manage in. It used to run a second copy with a different table and champion.
