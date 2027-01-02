@@ -69,6 +69,7 @@ Then 401: wrapped_so_far, Season Wrapped before the season is over.
 Then 403: league_dots and rolling_goals, the pictures on Team Analytics.
 Then 404: history_book, the club records and who is chasing them.
 Then 405: scout_cards, the scouting staff as people.
+Then 407: tactics_boards and system_board, systems drawn on the ice.
 
 Packaging beta25/26 attempted local-only and halted on
 execution-risk (VERSION mismatch + tree mutating under concurrent
@@ -100,7 +101,7 @@ class TestBundleClosure(unittest.TestCase):
             closure, allow,
             f"missing={sorted(closure - allow)[:10]} "
             f"extra={sorted(allow - closure)[:10]}")
-        self.assertEqual(len(closure), 405)  # see header census
+        self.assertEqual(len(closure), 407)  # see header census
 
     def test_quarantined_stay_out_and_excluded(self):
         _mods, closure, importers = _census()

@@ -20,20 +20,19 @@ Game methods used (all real, same as the web bridge called):
 """
 
 from native_ui.safe import safe_call
-from datetime import date
 
 from PySide6.QtWidgets import (
     QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QComboBox, QLineEdit,
-    QGroupBox, QTabWidget, QTableWidget, QTableWidgetItem, QProgressBar,
+    QFrame, QGridLayout, QGroupBox, QTabWidget, QTableWidget, QProgressBar,
     QMessageBox, QScrollArea, QWidget, QHeaderView, QSplitter,
 )
 from PySide6.QtCore import Qt
 
-from .base import BaseScreen, clear_layout, team_accent
-from .spice import (apply_table_spice, gauge_colour, heatmap_panel,
-                    kpi_card_grid, sparkline_panel, style_gauge)
+from .base import BaseScreen, clear_layout
+from .history_book import bar, man_row
+from .spice import apply_table_spice, gauge_colour, style_gauge
 from native_ui.dialogs import modal
-from native_ui.theme import TOKENS, style_text
+from native_ui.theme import style_text
 
 
 # ---------------------------------------------------------------------------
@@ -145,7 +144,7 @@ def _contract_status(p, years_left):
         from rfa_system import is_ufa_eligible
         return "UFA" if is_ufa_eligible(p) else "RFA"
     if years_left <= 2:
-        return "Expiring"
+        return "Next summer"
     return "Long-term"
 
 
@@ -213,7 +212,6 @@ def _cap_breakdown(team, current_date=None):
 
 
 def _cap_status(bd):
-    total = safe_call(lambda: int(bd.get("total", 0) or 0), 0, context="finances/get_total")
     space = safe_call(lambda: int(bd.get("space", 0) or 0), 0, context="finances/get_space")
     cap = safe_call(lambda: int(bd.get("cap", 1) or 1), 1, context="finances/get_cap")
     # Summer window: over the hard cap but under cap+10% is legal
@@ -313,6 +311,14 @@ def _buyout_window_ok(game):
         return False, f"Could not check the buyout window ({e})."
 
 
+def _years_words(years):
+    return "ends this summer" if years <= 1 else f"{years} years left"
+
+
+def _season_words(year):
+    return f"{year}-{(year + 1) % 100:02d}"
+
+
 # ---------------------------------------------------------------------------
 # table helpers
 # ---------------------------------------------------------------------------
@@ -323,19 +329,16 @@ def _make_table(columns, rows, stretch_last=True):
     tbl.setHorizontalHeaderLabels(columns)
     from .base import fill_people_table
     fill_people_table(tbl, rows)
-    tbl.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+    head = tbl.horizontalHeader()
+    head.setSectionResizeMode(QHeaderView.Stretch)
+    if columns[0] == "Player":          # a name needs more than a number
+        tbl._keep_stretch = True
+        for c in range(1, len(columns)):
+            head.setSectionResizeMode(c, QHeaderView.ResizeToContents)
+    tbl.verticalHeader().hide()
     tbl.setSelectionBehavior(QTableWidget.SelectRows)
     tbl.setEditTriggers(QTableWidget.NoEditTriggers)
     apply_table_spice(tbl)
-    return tbl
-
-
-def _kv_rows(pairs):
-    """Small key-value table. Values may be pre-formatted strings."""
-    tbl = _make_table(["Item", "Value"], [(k, v) for k, v in pairs])
-    # Use row height from the table instead of hardcoded 24px
-    row_h = tbl.rowHeight(0) if tbl.rowCount() > 0 else 24
-    tbl.setMaximumHeight(row_h * (len(pairs) + 1) + 8)
     return tbl
 
 
@@ -350,163 +353,89 @@ class FinancesScreen(BaseScreen):
     def _build_body(self):
         self._team = None
 
-        # hero: cap status numbers + gauge
-        hero = QGroupBox("Salary Cap")
-        hl = QVBoxLayout(hero)
-        self._status_lbl = QLabel("")
-        self._status_lbl.setObjectName("section-header")
-        hl.addWidget(self._status_lbl)
+        # One strip on top of every tab: the cap in a line.
+        strip, sl = self._tile()
         nums = QHBoxLayout()
+        nums.setSpacing(28)
+        self._status_lbl = QLabel("")
+        nums.addWidget(self._status_lbl, 1)
         self._hero_vals = {}
-        for name, key in (("Payroll", "payroll"),
-                          ("Cap Space", "space"),
-                          ("Salary Cap", "cap")):
+        for name, key in (("Payroll", "payroll"), ("Cap room", "space"),
+                          ("Salary cap", "cap"),
+                          ("Left of the board's money", "board")):
             box = QVBoxLayout()
+            box.setSpacing(0)
+            v = QLabel("")
+            style_text(v, "text_strong", 18, 700)
             t = QLabel(name)
-            style_text(t, "faint", 11)
-            v = QLabel("--")
-            style_text(v, None, 20, 700)
-            box.addWidget(t)
+            style_text(t, "muted", 11)
             box.addWidget(v)
-            nums.addLayout(box, 1)
+            box.addWidget(t)
+            nums.addLayout(box)
             self._hero_vals[key] = v
-        hl.addLayout(nums)
+        sl.addLayout(nums)
         self._gauge = QProgressBar()
         self._gauge.setRange(0, 100)
-        hl.addWidget(self._gauge)
-        self._gauge_lbl = QLabel("")
-        style_text(self._gauge_lbl, "faint", 11)
-        hl.addWidget(self._gauge_lbl)
-        hero.setMaximumHeight(150)
-        self._layout.addWidget(hero)
+        self._gauge.setTextVisible(False)
+        sl.addWidget(self._gauge)
+        self._layout.addWidget(strip)
 
-        # cap breakdown + owner budget side by side
-        mid = QHBoxLayout()
-        self._breakdown_box = QGroupBox("Cap Breakdown")
-        self._breakdown_l = QVBoxLayout(self._breakdown_box)
-        mid.addWidget(self._breakdown_box, 1)
-        self._budget_box = QGroupBox("Board Budget")
-        self._budget_l = QVBoxLayout(self._budget_box)
-        mid.addWidget(self._budget_box, 1)
-        self._breakdown_box.setMaximumHeight(252)
-        self._budget_box.setMaximumHeight(252)
-        self._layout.addLayout(mid)
-
-        # tabs
         self._tabs = QTabWidget()
-        self._build_club_finances_tab()
-        self._build_roster_tab()
-        self._build_projections_tab()
-        self._build_reports_tab()
-        self._build_management_tab()
+        self._cap_lay = self._scroll_tab("The cap")
         self._build_contracts_tab()
-        self._build_cap_tab()
-        # Buyout calculator is its own tab (Item 4 film review: as a
-        # fixed section under the tabs it squeezed every tab --
-        # Club Finances pricing was below the fold at 1500x950).
+        self._years_lay = self._scroll_tab("Years ahead")
+        # Item 4: revenue engine, board budgets, pricing decisions.
+        from native_ui.screens.club_finances_tab import ClubFinancesTab
+        self._club_fin_tab = ClubFinancesTab(self.game)
+        self._tabs.addTab(self._club_fin_tab, "Club money")
         self._build_buyout_section()
+        self._fills = [self._load_cap, self._load_contracts,
+                       self._load_years,
+                       lambda: self._club_fin_tab.refresh(self._team),
+                       self._load_buyouts]
+        self._stale = set()
+        self._tabs.currentChanged.connect(self._fill_tab)
         self._layout.addWidget(self._tabs, 1)
 
     # -- tabs ------------------------------------------------------------
 
-    def _build_club_finances_tab(self):
-        # Item 4: revenue engine, board budgets, pricing decisions.
-        from native_ui.screens.club_finances_tab import ClubFinancesTab
-        self._club_fin_tab = ClubFinancesTab(self.game)
-        self._tabs.addTab(self._club_fin_tab, "Club Finances")
+    @staticmethod
+    def _tile(title="", note=""):
+        box = QFrame()
+        box.setObjectName("tile")
+        lay = QVBoxLayout(box)
+        lay.setContentsMargins(14, 10, 14, 12)
+        lay.setSpacing(6)
+        for text, tone, px, weight in ((title, "text_strong", 15, 700),
+                                       (note, "muted", 12, 400)):
+            if text:
+                lab = QLabel(text)
+                lab.setWordWrap(True)
+                style_text(lab, tone, px, weight)
+                lay.addWidget(lab)
+        return box, lay
 
-    def _build_roster_tab(self):
-        self._hits_table = _make_table(
-            ["#", "Player", "Pos", "Age", "OVR", "Cap Hit", "% of Cap"], [])
-        self._hits_table.itemDoubleClicked.connect(self._open_profile)
-        page = QWidget()
-        l = QVBoxLayout(page)
-        l.addWidget(self._hits_table)
-        self._hits_players = []
-        self._tabs.addTab(page, "Top Cap Hits")
+    def _scroll_tab(self, title):
+        area = QScrollArea()
+        area.setWidgetResizable(True)
+        area.setFrameShape(QFrame.NoFrame)
+        host = QWidget()
+        lay = QVBoxLayout(host)
+        lay.setContentsMargins(0, 4, 6, 4)
+        lay.setSpacing(12)
+        area.setWidget(host)
+        self._tabs.addTab(area, title)
+        return lay
 
-    def _build_projections_tab(self):
-        page = QWidget()
-        l = QVBoxLayout(page)
-        ctrls = QHBoxLayout()
-        ctrls.addWidget(QLabel("Target season"))
-        self._proj_year = QComboBox()
-        self._proj_year.currentIndexChanged.connect(self._load_projections)
-        ctrls.addWidget(self._proj_year)
-        ctrls.addStretch()
-        l.addLayout(ctrls)
-        stats = QHBoxLayout()
-        self._proj_committed = QLabel("--")
-        self._proj_cap = QLabel("--")
-        self._proj_space = QLabel("--")
-        for name, w in (("Committed payroll", self._proj_committed),
-                        ("Projected cap", self._proj_cap),
-                        ("Projected space", self._proj_space)):
-            box = QVBoxLayout()
-            t = QLabel(name)
-            style_text(t, "faint", 11)
-            style_text(w, None, 18, 700)
-            box.addWidget(t)
-            box.addWidget(w)
-            stats.addLayout(box, 1)
-        l.addLayout(stats)
-        self._proj_note = QLabel("")
-        style_text(self._proj_note, "faint", 11)
-        l.addWidget(self._proj_note)
-        self._proj_spark_host = QWidget()
-        self._proj_spark_lay = QVBoxLayout(self._proj_spark_host)
-        self._proj_spark_lay.setContentsMargins(0, 0, 0, 0)
-        l.addWidget(self._proj_spark_host)
-        self._proj_table = _make_table(
-            ["Player", "Pos", "Age", "Status", "Current", "Est. Ask"], [])
-        l.addWidget(self._proj_table, 1)
-        self._proj_expiring = []
-        self._tabs.addTab(page, "Projections")
+    def _open_man(self, p):
+        show = getattr(self.main_window, "show_player", None)
+        if callable(show):
+            show(p)
 
-    def _build_reports_tab(self):
-        page = QWidget()
-        l = QVBoxLayout(page)
-        ctrls = QHBoxLayout()
-        ctrls.addWidget(QLabel("Report"))
-        self._report_combo = QComboBox()
-        self._report_combo.addItem("Salary Breakdown", "salary_breakdown")
-        self._report_combo.addItem("Contract Timeline", "contract_timeline")
-        self._report_combo.addItem("Position Analysis", "position_analysis")
-        self._report_combo.addItem("Age Demographics", "age_demographics")
-        self._report_combo.addItem("Performance vs Salary", "performance_salary")
-        self._report_combo.currentIndexChanged.connect(self._load_report)
-        ctrls.addWidget(self._report_combo)
-        ctrls.addStretch()
-        l.addLayout(ctrls)
-        self._report_scroll = QScrollArea()
-        self._report_scroll.setWidgetResizable(True)
-        self._report_body = QWidget()
-        self._report_l = QVBoxLayout(self._report_body)
-        self._report_scroll.setWidget(self._report_body)
-        l.addWidget(self._report_scroll, 1)
-        self._tabs.addTab(page, "Reports")
-
-    def _build_management_tab(self):
-        page = QWidget()
-        l = QVBoxLayout(page)
-        self._mgmt_box = QVBoxLayout()
-        l.addLayout(self._mgmt_box)
-        acts = QHBoxLayout()
-        self._auto_btn = QPushButton("Auto-Negotiate All Expiring Extensions")
-        self._auto_btn.setObjectName("primary-btn")
-        self._auto_btn.setCursor(Qt.PointingHandCursor)
-        self._auto_btn.clicked.connect(self._auto_negotiate)
-        self._contracts_btn = QPushButton("Review Contracts")
-        self._contracts_btn.clicked.connect(lambda: self.navigate_to("contracts"))
-        self._fa_btn = QPushButton("Browse Free Agents")
-        self._fa_btn.clicked.connect(
-            lambda: self.navigate_to("free_agents"))
-        for b in (self._auto_btn, self._contracts_btn, self._fa_btn):
-            acts.addWidget(b)
-        acts.addStretch()
-        l.addLayout(acts)
-        l.addStretch()
-        self._tabs.addTab(page, "Management")
+    def _roster(self):
+        return safe_call(lambda: list(getattr(self._team, "roster", None)
+                                      or []),
+                         [], context="finances/load_roster") or []
 
     def _build_contracts_tab(self):
         page = QWidget()
@@ -536,20 +465,12 @@ class FinancesScreen(BaseScreen):
         ctrls.addStretch()
         l.addLayout(ctrls)
         self._ctr_table = _make_table(
-            ["Player", "Pos", "Age", "Status", "AAV", "Yrs Left", "Est. Ask",
-             "NTC", "NMC"], [])
+            ["Player", "Pos", "Age", "OVR", "Status", "Cap Hit", "% of Cap",
+             "Yrs Left", "Would Ask", "Clause"], [])
         self._ctr_table.itemDoubleClicked.connect(self._open_profile)
         l.addWidget(self._ctr_table, 1)
         self._ctr_players = []
         self._tabs.addTab(page, "Contracts")
-
-    def _build_cap_tab(self):
-        page = QWidget()
-        l = QVBoxLayout(page)
-        self._cap_pos_l = QVBoxLayout()
-        l.addLayout(self._cap_pos_l)
-        l.addStretch()
-        self._tabs.addTab(page, "Cap Position")
 
     def _build_buyout_section(self):
         box = QGroupBox("Buyout Calculator")
@@ -594,7 +515,7 @@ class FinancesScreen(BaseScreen):
         dl.addStretch()
         split.addWidget(detail)
         split.setSizes([560, 340])
-        l.addWidget(split)
+        l.addWidget(split, 1)
 
         self._buyout_active_lbl = QLabel("")
         style_text(self._buyout_active_lbl, "faint", 11)
@@ -611,217 +532,244 @@ class FinancesScreen(BaseScreen):
         if self._team is None:
             self._status_lbl.setText("No team loaded.")
             return
-        season = _season_year(self.game)
-        yrs = [str(season + i) for i in range(6)]
-        cur = self._proj_year.currentText()
-        self._proj_year.blockSignals(True)
-        self._proj_year.clear()
-        self._proj_year.addItems(yrs)
-        if cur in yrs:
-            self._proj_year.setCurrentText(cur)
-        self._proj_year.blockSignals(False)
+        self._load_strip()
+        self._stale = set(range(len(self._fills)))
+        self._fill_tab(self._tabs.currentIndex())
 
-        self._load_hero()
-        safe_call(lambda: self._club_fin_tab.refresh(self._team),
-                  context="finances/club_finances_tab")
-        self._load_hits()
-        self._load_projections()
-        self._load_report()
-        self._load_management()
-        self._load_contracts()
-        self._load_cap_position()
-        self._load_buyouts()
+    def _fill_tab(self, idx):
+        if idx in self._stale and self._team is not None:
+            self._stale.discard(idx)
+            safe_call(self._fills[idx], context=f"finances/tab_{idx}")
 
-    def _load_hero(self):
+    def _board_money(self):
+        """(budget, committed): the board's player cash and what of it
+        is promised. What is left is what signings may add."""
         team = self._team
-        bd = _cap_breakdown(team, safe_call(lambda: getattr(_resolve_gm(self.game), 'current_date', None), context='finances/date'))
-        total = safe_call(lambda: int(bd.get("total", 0) or 0), 0, context="finances/get_total")
-        space = safe_call(lambda: int(bd.get("space", 0) or 0), 0, context="finances/get_space")
-        cap = safe_call(lambda: int(bd.get("cap", 104_000_000) or 104_000_000),
-                    104_000_000, context="finances/get_cap")
-        floor = safe_call(lambda: int(bd.get("floor", 78_000_000) or 78_000_000),
-                      78_000_000, context="finances/get_floor")
-        dead = safe_call(lambda: int(bd.get("dead_cap", 0) or 0), 0, context="finances/get_dead_cap")
-        status = _cap_status(bd)
-        status_txt = {
-            "over": "Over the cap", "summer": "Summer overage (legal to Oct 1)", "under_floor": "Under the cap floor",
-            "tight": "Tight against the cap", "comfortable": "Comfortable",
-        }.get(status, status.upper())
+        return (safe_call(lambda: int(getattr(team, "player_budget", 0)
+                                      or 0), 0,
+                          context="finances/get_player_budget"),
+                safe_call(lambda: int(team.organizational_cash()), 0,
+                          context="finances/get_committed_cash"))
+
+    def _load_strip(self):
+        team = self._team
+        today = getattr(_resolve_gm(self.game), "current_date", None)
+        bd = self._bd = _cap_breakdown(team, today)
+        total, space, cap, floor = (int(bd.get(k) or 0) for k in (
+            "total", "space", "cap", "floor"))
         from managed_leagues import has_cap
-        capped = has_cap(team)
+        capped = self._capped = has_cap(team)
+        words, tone = {
+            "over": ("Over the cap", "danger"),
+            "summer": ("Over the cap, which is allowed until October 1",
+                       "warn2"),
+            "under_floor": (
+                f"Under the floor of {_fmt_money(floor)}", "danger"),
+            "tight": ("Tight against the cap", "warn2"),
+        }.get(_cap_status(bd), ("Room to work with", "good"))
         if not capped:
-            status_txt = "No salary cap in this league"
-        self._status_lbl.setText(status_txt)
-        style_text(self._status_lbl,
-                   {"over": "danger", "under_floor": "danger",
-                    "tight": "warn2", "summer": "warn2",
-                    "comfortable": "good"}.get(status, "text_strong"),
-                   15, 900)
-        style_text(self._hero_vals["space"],
-                   "danger" if space < 0 else "good", 20, 900)
-        style_gauge(self._gauge, gauge_colour(
-            total / cap if cap else 0))
-        self._hero_vals["payroll"].setText(_fmt_money(total))
-        self._hero_vals["space"].setText(_fmt_money(space))
-        self._hero_vals["cap"].setText(_fmt_money(cap))
-        if not capped:
-            for key in ("space", "cap"):
-                self._hero_vals[key].setText("None")
-        pct = int(100 * total / cap) if cap else 0
-        self._gauge.setValue(min(100, max(0, pct)))
-        self._gauge_lbl.setText(
-            f"{pct}% of cap used · floor {_fmt_money(floor)}" if capped
-            else "Spend what the board allows")
+            words, tone = "No salary cap in this league", "text_strong"
+        budget, committed = self._board_money()
+        left = budget - committed
+        if left < 0:
+            words, tone = ("The board's player money is spent: no signings "
+                           "that add to it", "danger")
+        self._status_lbl.setText(words)
+        self._status_lbl.setWordWrap(True)
+        style_text(self._status_lbl, tone, 16, 700)
+        for key, text, colour in (
+                ("payroll", _fmt_money(total), "text_strong"),
+                ("space", _fmt_money(space) if capped else "None",
+                 "danger" if capped and space < 0 else "good"),
+                ("cap", _fmt_money(cap) if capped else "None",
+                 "text_strong"),
+                ("board", _fmt_money(left),
+                 "danger" if left < 0 else "good")):
+            self._hero_vals[key].setText(text)
+            style_text(self._hero_vals[key], colour, 18, 700)
+        share = total / cap if cap else 0
+        style_gauge(self._gauge, gauge_colour(share))
+        self._gauge.setVisible(capped)
+        self._gauge.setValue(min(100, max(0, int(100 * share))))
 
-        # cap breakdown
-        self._clear_layout(self._breakdown_l)
-        rows = [
-            ("Roster payroll", bd.get("roster")),
-            ("Buried salary", bd.get("buried")),
-            ("Buyout dead cap", bd.get("buyouts")),
-            ("Retained salary", bd.get("retained")),
-            ("Total dead cap", dead),
-            ("Total cap charge", bd.get("total")),
-            ("Cap space", bd.get("space")),
-        ]
-        if not capped:                      # bars against the payroll
-            rows, cap = rows[:-1], max(total, 1)
-        _kinds = ["info", "warn", "bad", "violet", "bad", "gold", "good"]
-        self._breakdown_l.addWidget(heatmap_panel(
-            "Cap charge by line",
-            [{"label": k, "value": max(0, int(v or 0)), "max": cap,
-              "right": _fmt_money(v), "pill_kind": _kinds[i],
-              "pill": (f"{int(v or 0) / cap:.0%}" if cap else "")}
-             for i, (k, v) in enumerate(rows)],
-            team_accent(self.game),
-            team_name=getattr(team, "team_name", "") or ""))
-        if bd.get("retention_slots"):
-            rs = QLabel(f"Retention slots: {bd.get('retention_slots')}")
-            style_text(rs, "faint", 11)
-            self._breakdown_l.addWidget(rs)
+    # -- the cap: where the money goes, and who is worth it ---------------
 
-        # board player budget (Item 4): committed organizational cash
-        # against the board envelope; room is what signings may add.
-        self._clear_layout(self._budget_l)
-        budget = safe_call(lambda: int(getattr(team, "player_budget", 0) or 0), 0, context="finances/get_player_budget")
-        spent = safe_call(lambda: int(getattr(team, "bonus_spent", 0) or 0), 0, context="finances/get_bonus_spent")
-        committed = safe_call(lambda: int(team.organizational_cash()), 0,
-                              context="finances/get_committed_cash")
-        remaining = budget - committed
-        left = QLabel(_fmt_money(remaining))
-        style_text(left, "danger" if remaining < 0 else "good", 20, 900)
-        self._budget_l.addWidget(QLabel("Board Room (player cash)"))
-        self._budget_l.addWidget(left)
-        gauge = QProgressBar()
-        gauge.setRange(0, 100)
-        gauge.setValue(
-            min(100, int(100 * committed / budget)) if budget else 0)
-        style_gauge(gauge, gauge_colour(
-            committed / budget if budget else 0))
-        self._budget_l.addWidget(gauge)
-        meta = QLabel(
-            f"Committed {_fmt_money(committed)} · Board budget "
-            f"{_fmt_money(budget)} · Bonuses {_fmt_money(spent)}")
-        style_text(meta, "faint", 11)
-        meta.setWordWrap(True)
-        self._budget_l.addWidget(meta)
-        self._budget_l.addStretch()
+    def _deals(self):
+        """Every man on the roster with his hit, and what he would ask
+        for today."""
+        out = []
+        for p in self._roster():
+            hit = _player_cap_hit(p)
+            if hit > 0:
+                out.append((p, hit, _estimate_ask(p)))
+        return out
 
-    def _load_hits(self):
-        team = self._team
-        roster = safe_call(lambda: list(getattr(team, "roster", None) or []),
-                       [], context="finances/load_roster") or []
-        bd = _cap_breakdown(team)
-        cap = safe_call(lambda: int(bd.get("cap", 104_000_000) or 104_000_000),
-                    104_000_000, context="finances/get_cap")
-        hits = []
-        for p in roster:
-            try:
-                hits.append({
-                    "player": p, "name": _player_name(p),
-                    "position": _pos_str(p),
-                    "age": safe_call(lambda: int(getattr(p, "age", 0) or 0), 0, context="finances/get_age"),
-                    "overall": _player_ovr(p),
-                    "salary": _player_cap_hit(p),
-                    "injured": safe_call(
-                        lambda: bool(getattr(p, "is_injured", False)), False, context="finances/get_is_injured"),
-                })
-            except Exception:
-                continue
-        hits.sort(key=lambda h: h["salary"], reverse=True)
-        self._hits_players = hits
-        rows = []
-        for i, h in enumerate(hits[:15], 1):
-            pct = f"{100 * h['salary'] / cap:.1f}%" if cap else "--"
-            rows.append([i, h["player"], h["position"], h["age"], h["overall"],
-                         _fmt_money(h["salary"]), pct])
-        self._set_table(self._hits_table, rows)
+    def _men_tile(self, title, note, rows):
+        """rows: (player, line, tone)."""
+        box, lay = self._tile(title, note)
+        for p, line, tone in rows:
+            lay.addWidget(man_row(p, line, tone, self._open_man, 44))
+        if not rows:
+            lab = QLabel("Nobody.")
+            style_text(lab, "muted", 12)
+            lay.addWidget(lab)
+        lay.addStretch()
+        return box
 
-    def _load_projections(self):
-        team = self._team
+    def _bars(self, lay, rows):
+        """rows: (label, amount, words, tone) as bars against the most."""
+        most = max([abs(r[1]) for r in rows] + [1])
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(7)
+        grid.setColumnStretch(1, 1)
+        for i, (label, amount, words, tone) in enumerate(rows):
+            a, b = QLabel(label), QLabel(words)
+            style_text(a, "text_soft", 13)
+            style_text(b, "text_strong", 13, 600)
+            b.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            grid.addWidget(a, i, 0)
+            grid.addWidget(bar(amount / most, tone), i, 1)
+            grid.addWidget(b, i, 2)
+        lay.addLayout(grid)
+
+    def _load_cap(self):
+        clear_layout(self._cap_lay)
+        deals, bd = self._deals(), self._bd
+        total = max(1, int(bd.get("total") or 0))
+
+        def line(p, hit, ask):
+            return f"{_pos_str(p)}, paid {_fmt_money(hit)}, would ask " \
+                   f"{_fmt_money(ask)}"
+
+        men = QHBoxLayout()
+        men.setSpacing(12)
+        big = sorted(deals, key=lambda d: -d[1])[:5]
+        good = sorted((d for d in deals if d[2] > d[1]),
+                      key=lambda d: d[1] - d[2])[:5]
+        poor = sorted((d for d in deals if d[1] > d[2] * 1.05),
+                      key=lambda d: d[2] - d[1])[:5]
+        men.addWidget(self._men_tile(
+            "Your biggest deals",
+            f"{sum(d[1] for d in big) / total:.0%} of the payroll",
+            [(p, f"{_pos_str(p)}, {_fmt_money(hit)}, "
+              f"{_years_words(_contract_years_left(p))}", "text_soft")
+             for p, hit, _a in big]), 1)
+        men.addWidget(self._men_tile(
+            "Good business", "Paid less than they would ask today",
+            [(d[0], line(*d), "good") for d in good]), 1)
+        men.addWidget(self._men_tile(
+            "Overpaid", "Paid more than they would ask today",
+            [(d[0], line(*d), "danger") for d in poor]), 1)
+        self._cap_lay.addLayout(men)
+
+        row = QHBoxLayout()
+        row.setSpacing(12)
+        box, lay = self._tile("Where it goes")
+        groups = _position_breakdown(self._team)
+        self._bars(lay, [
+            (f"{name} ({d['count']})", d["total"],
+             f"{_fmt_money(d['total'])}, {d['total'] / total:.0%}", "accent")
+            for name, d in reversed(list(groups.items()))])
+        ages = {"Under 25": 0, "25 to 29": 0, "30 and over": 0}
+        for p, hit, _a in deals:
+            age = int(getattr(p, "age", 27) or 27)
+            ages["Under 25" if age < 25 else "25 to 29" if age < 30
+                 else "30 and over"] += hit
+        sub = QLabel("By age")
+        style_text(sub, "muted", 12)
+        lay.addWidget(sub)
+        self._bars(lay, [(k, v, f"{_fmt_money(v)}, {v / total:.0%}", "gold")
+                         for k, v in ages.items()])
+        lay.addStretch()
+        row.addWidget(box, 1)
+
+        box, lay = self._tile("Besides the roster")
+        farm = list(getattr(self._team, "ahl_roster", None) or [])
+        budget, committed = self._board_money()
+        for label, words in (
+                ("Buried in the minors, still counting",
+                 _fmt_money(bd.get("buried"))),
+                ("Bought-out players", _fmt_money(bd.get("buyouts"))),
+                ("Kept salary on traded players",
+                 f"{_fmt_money(bd.get('retained'))}, "
+                 f"{bd.get('retention_slots') or '0/3'} slots used"),
+                (f"Farm club, {len(farm)} men",
+                 _fmt_money(sum(_contract_salary(p) for p in farm))),
+                ("The board's player money", _fmt_money(budget)),
+                ("Promised of it, bonuses and all", _fmt_money(committed))):
+            line_row = QHBoxLayout()
+            a, b = QLabel(label), QLabel(words)
+            style_text(a, "text_soft", 13)
+            style_text(b, "text_strong", 13, 600)
+            line_row.addWidget(a)
+            line_row.addStretch()
+            line_row.addWidget(b)
+            lay.addLayout(line_row)
+        lay.addStretch()
+        row.addWidget(box, 1)
+        self._cap_lay.addLayout(row)
+        self._cap_lay.addStretch()
+
+    # -- years ahead: whose deal ends when --------------------------------
+
+    def _load_years(self):
+        clear_layout(self._years_lay)
         season = _season_year(self.game)
-        try:
-            year = int(self._proj_year.currentText() or season)
-        except (TypeError, ValueError):
-            year = season
-        years_ahead = max(0, year - season)
-        roster = safe_call(lambda: list(getattr(team, "roster", None) or []),
-                       [], context="finances/load_roster") or []
-        committed = 0
-        expiring = []
-        for p in roster:
-            try:
-                yl = _contract_years_left(p)
-                salary = _player_cap_hit(p)
-                if yl > years_ahead:
-                    committed += salary
-                else:
-                    expiring.append({
-                        "player": p, "name": _player_name(p),
-                        "position": _pos_str(p),
-                        "age": safe_call(lambda: int(getattr(p, "age", 0) or 0),
-                                     0, context="finances/get_age"),
-                        "salary": salary, "years_left": yl,
-                        "status": _contract_status(p, yl),
-                        "estimated_ask": _estimate_ask(p),
-                    })
-            except Exception:
-                continue
-        expiring.sort(key=lambda e: -e["salary"])
-        self._proj_expiring = expiring
-        cap = safe_call(lambda: int(getattr(team, "salary_cap", 104_000_000)
-                                or 104_000_000), 104_000_000, context="finances/get_salary_cap")
-        self._proj_committed.setText(_fmt_money(committed))
-        self._proj_cap.setText(_fmt_money(cap))
-        self._proj_space.setText(_fmt_money(cap - committed))
-        self._proj_note.setText(
-            f"{len(expiring)} expiring contract(s) before the {year} season. "
-            "Space is against today\'s cap; the cap itself may rise.")
-        rows = [[e["player"], e["position"], e["age"], e["status"],
-                 _fmt_money(e["salary"]), _fmt_money(e["estimated_ask"])]
-                for e in expiring]
-        self._set_table(self._proj_table, rows)
-        # Sparkline: committed payroll by season from real contract
-        # years-left (not a forecast invention).
-        try:
-            clear_layout(self._proj_spark_lay)
-            series, labels = [], []
-            for ahead in range(6):
-                series.append(sum(
-                    _player_cap_hit(p) for p in roster
-                    if _contract_years_left(p) > ahead))
-                labels.append(str(season + ahead))
-            spark = sparkline_panel(
-                "Committed payroll by season (signed contracts)",
-                series, labels=labels, fmt=_fmt_money,
-                accent=team_accent(self.game),
-                team_name=getattr(team, "team_name", "") or "",
-                note="Falls as deals expire; extensions not included.",
-                less_is_better=True)
-            if spark is not None:
-                self._proj_spark_lay.addWidget(spark)
-        except Exception:
-            pass
+        cap = int(self._bd.get("cap") or 0)
+        deals = [(p, hit, max(1, _contract_years_left(p)))
+                 for p in self._roster()
+                 for hit in (_player_cap_hit(p),) if hit > 0]
+        box, lay = self._tile(
+            "What is already promised",
+            "Signed deals only, for each coming season")
+        self._bars(lay, [
+            (_season_words(season + ahead), kept,
+             _fmt_money(kept) + (f", {_fmt_money(cap - kept)} free"
+                                 if self._capped else ""),
+             "gold" if not ahead else "accent")
+            for ahead in range(6)
+            for kept in (sum(h for _p, h, y in deals if y > ahead),)])
+        self._years_lay.addWidget(box)
+
+        ends = QGridLayout()
+        ends.setSpacing(12)
+        for c in range(3):
+            ends.setColumnStretch(c, 1)
+        shown = 0
+        for years in sorted({y for _p, _h, y in deals}):
+            men = sorted((d for d in deals if d[2] == years),
+                         key=lambda d: -d[1])
+            when = season + years
+            box, lay = self._tile(
+                "This summer" if years == 1 else f"Summer {when}",
+                f"{len(men)} deal{'s' if len(men) != 1 else ''} "
+                f"worth {_fmt_money(sum(d[1] for d in men))} "
+                f"end{'s' if len(men) == 1 else ''}")
+            for p, hit, _y in men[:6]:
+                line, tone = f"{_pos_str(p)}, {_fmt_money(hit)}", "text_soft"
+                if years == 1:
+                    ask = _estimate_ask(p)
+                    line += (f", {_contract_status(p, 1)}, would ask "
+                             f"{_fmt_money(ask)}")
+                    tone = "danger" if ask > hit * 1.1 else "good"
+                lay.addWidget(man_row(p, line, tone, self._open_man, 40))
+            if len(men) > 6:
+                more = QLabel("And " + ", ".join(
+                    _player_name(d[0]) for d in men[6:]))
+                more.setWordWrap(True)
+                style_text(more, "muted", 12)
+                lay.addWidget(more)
+            if years == 1:
+                go = QPushButton("Offer them all new deals")
+                go.setToolTip("Sends each man his asking price")
+                go.clicked.connect(self._auto_negotiate)
+                lay.addWidget(go)
+            lay.addStretch()
+            ends.addWidget(box, shown // 3, shown % 3)
+            shown += 1
+        self._years_lay.addLayout(ends)
+        self._years_lay.addStretch()
 
     def _load_contracts(self):
         team = self._team
@@ -876,345 +824,16 @@ class FinancesScreen(BaseScreen):
         else:
             rows.sort(key=lambda r: -r["salary"])
         self._ctr_players = rows
-        tbl_rows = [[r["player"], r["position"], r["age"], r["status"],
-                     _fmt_money(r["salary"]), r["years_left"],
-                     _fmt_money(r["estimated_ask"]),
-                     "✓" if r["ntc"] else "", "✓" if r["nmc"] else ""]
+        cap = int(self._bd.get("cap") or 0) if self._capped else 0
+        tbl_rows = [[r["player"], r["position"], r["age"],
+                     _player_ovr(r["player"]), r["status"],
+                     _fmt_money(r["salary"]),
+                     f"{r['salary'] / cap:.1%}" if cap else "",
+                     r["years_left"], _fmt_money(r["estimated_ask"]),
+                     "No move" if r["nmc"] else "No trade" if r["ntc"]
+                     else ""]
                     for r in rows]
         self._set_table(self._ctr_table, tbl_rows)
-
-    def _load_cap_position(self):
-        team = self._team
-        self._clear_layout(self._cap_pos_l)
-        posd = _position_breakdown(team)
-        payroll = _cap_charge(team)
-        cap = safe_call(lambda: int(getattr(team, "salary_cap", 104_000_000)
-                                or 104_000_000), 104_000_000, context="finances/get_salary_cap")
-        floor = _floor_for(team)
-        self._cap_pos_l.addWidget(kpi_card_grid([
-            ("Salary cap", _fmt_money(cap), "league ceiling", "info"),
-            ("Cap floor", _fmt_money(floor), "minimum spend",
-             "bad" if payroll < floor else "neutral"),
-            ("Payroll", _fmt_money(payroll),
-             f"{payroll / cap:.0%} of cap" if cap else "",
-             "warn" if cap and payroll / cap > 0.88 else "good"),
-            ("Cap space", _fmt_money(cap - payroll), "room to add",
-             "bad" if cap - payroll < 0 else "good"),
-        ], accent=team_accent(self.game), columns=4))
-        _pos_kind = {"Forwards": "info", "Defense": "warn", "Defence": "warn",
-                     "Goalies": "violet", "F": "info", "D": "warn",
-                     "G": "violet"}
-        self._cap_pos_l.addWidget(heatmap_panel(
-            "Spending by position group",
-            [{"label": k, "sub": f"{d['count']} players",
-              "pos": {"Forwards": "C", "Defense": "D", "Defence": "D",
-                      "Goalies": "G"}.get(k, k if len(k) == 1 else ""),
-              "value": d["total"],
-              "max": max((x["total"] for x in posd.values()),
-                         default=1) or 1,
-              "right": f"{_fmt_money(d['total'])} · avg "
-                       f"{_fmt_money(d['avg'])}",
-              "pill": (f"{d['total'] / payroll:.0%} of payroll"
-                       if payroll else ""),
-              "pill_kind": _pos_kind.get(k, "neutral")}
-             for k, d in posd.items()],
-            team_accent(self.game),
-            team_name=getattr(team, "team_name", "") or ""))
-        ahl = safe_call(lambda: list(getattr(team, "ahl_roster", None) or []),
-                    [], context="finances/load_ahl_roster") or []
-        ahl_payroll = sum(_contract_salary(p) for p in ahl)
-        from salary_cap_system import (burial_exemption,
-                                       minor_league_cap_charge)
-        bury_cap = burial_exemption(_season_year(self.game))
-        buried = sum(minor_league_cap_charge(p) for p in ahl)
-        hdr2 = QLabel("AHL payroll")
-        style_text(hdr2, None, None, 700, extra="margin-top: 8px;")
-        self._cap_pos_l.addWidget(hdr2)
-        self._cap_pos_l.addWidget(_kv_rows([
-            ("AHL players", str(len(ahl))),
-            ("AHL payroll", _fmt_money(ahl_payroll)),
-            ("Bury threshold", _fmt_money(bury_cap)),
-            ("Buried salary counting vs cap", _fmt_money(buried)),
-        ]))
-
-    # -- reports ---------------------------------------------------------
-
-    REPORTS = [
-        ("salary_breakdown", "Salary Breakdown"),
-        ("contract_timeline", "Contract Timeline"),
-        ("position_analysis", "Position Analysis"),
-        ("age_demographics", "Age Demographics"),
-        ("performance_salary", "Performance vs Salary"),
-    ]
-
-    def _report_data(self, key):
-        team = self._team
-        season = _season_year(self.game)
-        cap = safe_call(lambda: int(getattr(team, "salary_cap", 104_000_000)
-                                or 104_000_000), 104_000_000, context="finances/get_salary_cap")
-        if key == "salary_breakdown":
-            return self._report_salary_breakdown(team, cap)
-        if key == "contract_timeline":
-            return self._report_contract_timeline(team, season)
-        if key == "position_analysis":
-            return self._report_position_analysis(team)
-        if key == "age_demographics":
-            return self._report_age_demographics(team)
-        return self._report_performance_salary(team)
-
-    def _report_salary_breakdown(self, team, cap):
-        roster = safe_call(lambda: list(getattr(team, "roster", None) or []),
-                       [], context="finances/load_roster") or []
-        payroll = sum(_contract_salary(p) for p in roster)
-        rows = []
-        for p in sorted(roster, key=_contract_salary, reverse=True)[:10]:
-            s = _contract_salary(p)
-            rows.append([p, _pos_str(p), _fmt_money(s),
-                         f"{100 * s / payroll:.1f}%" if payroll else "--"])
-        posd = _position_breakdown(team)
-        pos_rows = [[k, d["count"], _fmt_money(d["total"]),
-                     _fmt_money(d["avg"])] for k, d in posd.items()]
-        return {"title": "Salary Breakdown", "widgets": [
-            ("Summary", _kv_rows([
-                ("Payroll", _fmt_money(payroll)),
-                ("Salary cap", _fmt_money(cap)),
-                ("Cap space", _fmt_money(cap - payroll)),
-                ("Utilization",
-                 f"{100 * payroll / cap:.1f}%" if cap else "--"),
-            ])),
-            ("Top 10 salaries", _make_table(
-                ["Player", "Pos", "Salary", "% of Payroll"], rows)),
-            ("By position group", _make_table(
-                ["Group", "Count", "Total", "Average"], pos_rows)),
-        ]}
-
-    def _report_contract_timeline(self, team, season):
-        roster = safe_call(lambda: list(getattr(team, "roster", None) or []),
-                       [], context="finances/load_roster") or []
-        groups = {}
-        for p in roster:
-            try:
-                yl = _contract_years_left(p)
-                yr = season + yl
-                age = safe_call(lambda: int(getattr(p, "age", 22) or 22), 22, context="finances/get_age")
-                groups.setdefault(yr, []).append({
-                    "player": p, "name": _player_name(p),
-                    "salary": _contract_salary(p),
-                    "age_at_expiry": age + yl,
-                    "status": "RFA" if age + yl < 25 else "UFA",
-                })
-            except Exception:
-                continue
-        widgets = []
-        for yr in sorted(groups):
-            ps = sorted(groups[yr], key=lambda r: -r["salary"])
-            total = sum(r["salary"] for r in ps)
-            rows = [[r["player"], _fmt_money(r["salary"]), r["age_at_expiry"],
-                     r["status"]] for r in ps]
-            widgets.append(
-                (f"{yr} — {len(ps)} contract(s), {_fmt_money(total)}",
-                 _make_table(["Player", "Salary", "Age at Expiry", "Status"],
-                             rows)))
-        return {"title": "Contract Timeline", "widgets": widgets}
-
-    def _report_position_analysis(self, team):
-        roster = safe_call(lambda: list(getattr(team, "roster", None) or []),
-                       [], context="finances/load_roster") or []
-        try:
-            from game_classes import PlayerPosition as _PP
-        except Exception:
-            _PP = None
-        groups = {"Goalies": [], "Defense": [], "Centers": [], "Wingers": []}
-        for p in roster:
-            try:
-                pp = getattr(p, "primary_position", None)
-                if _PP is not None and pp == _PP.GOALIE:
-                    groups["Goalies"].append(p)
-                elif _PP is not None and pp in (
-                        _PP.LEFT_DEFENSE, _PP.RIGHT_DEFENSE,
-                        getattr(_PP, "DEFENSE", None)):
-                    groups["Defense"].append(p)
-                elif _PP is not None and pp == _PP.CENTER:
-                    groups["Centers"].append(p)
-                else:
-                    groups["Wingers"].append(p)
-            except Exception:
-                continue
-        widgets = []
-        for name, ps in groups.items():
-            if not ps:
-                continue
-            total = sum(_contract_salary(p) for p in ps)
-            try:
-                avg_ovr = sum(float(p.overall_rating()) for p in ps) / len(ps)
-            except Exception:
-                avg_ovr = 0
-            avg_age = sum(safe_call(lambda: int(getattr(p, "age", 22) or 22), 22, context="finances/get_age")
-                          for p in ps) / len(ps)
-            rows = [[p, _fmt_money(_contract_salary(p)),
-                     safe_call(lambda: int(getattr(p, "age", 0) or 0), 0, context="finances/get_age")]
-                    for p in sorted(ps, key=_contract_salary, reverse=True)]
-            widgets.append(
-                (f"{name} — {len(ps)} players, {_fmt_money(total)} total, "
-                 f"{avg_ovr:.1f} avg OVR, {avg_age:.1f} avg age",
-                 _make_table(["Player", "Salary", "Age"], rows)))
-        return {"title": "Position Analysis", "widgets": widgets}
-
-    def _report_age_demographics(self, team):
-        roster = safe_call(lambda: list(getattr(team, "roster", None) or []),
-                       [], context="finances/load_roster") or []
-        bands = [("Under 25", 0, 24), ("25-29", 25, 29),
-                 ("30-34", 30, 34), ("35+", 35, 99)]
-        widgets = []
-        for name, lo, hi in bands:
-            ps = [p for p in roster
-                  if lo <= safe_call(lambda: int(getattr(p, "age", 27) or 27), 27, context="finances/get_age")
-                  <= hi]
-            total = sum(_contract_salary(p) for p in ps)
-            rows = [[p,
-                     safe_call(lambda: int(getattr(p, "age", 0) or 0), 0, context="finances/get_age"),
-                     _fmt_money(_contract_salary(p))]
-                    for p in sorted(ps, key=_contract_salary, reverse=True)]
-            avg = _fmt_money(total // len(ps)) if ps else "--"
-            widgets.append(
-                (f"{name} — {len(ps)} players, {_fmt_money(total)} total, "
-                 f"avg {avg}",
-                 _make_table(["Player", "Age", "Salary"], rows)))
-        return {"title": "Age Demographics", "widgets": widgets}
-
-    def _report_performance_salary(self, team):
-        roster = safe_call(lambda: list(getattr(team, "roster", None) or []),
-                       [], context="finances/load_roster") or []
-        rows = []
-        for p in roster:
-            try:
-                pos = _pos_str(p)
-                s = _contract_salary(p)
-                if pos.upper() in ("G", "GOALIE"):
-                    gp = safe_call(lambda: int(getattr(p, "games_played", 0)
-                                           or 0), 0, context="finances/get_games_played")
-                    sv = safe_call(lambda: float(getattr(p, "save_percentage", 0)
-                                            or 0), 0.0, context="finances/get_save_percentage")
-                    metric, label = sv, "SV%"
-                    _ = gp
-                else:
-                    pts = safe_call(lambda: int(getattr(p, "points", 0) or 0), 0, context="finances/get_points")
-                    metric, label = pts, "PTS"
-                per = s / metric if metric else None
-                rows.append([p, pos, _fmt_money(s),
-                             f"{metric:g}" if metric else "--",
-                             label,
-                             _fmt_money(int(per)) if per else "--",
-                             per if per else float("inf")])
-            except Exception:
-                continue
-        rows.sort(key=lambda r: r[-1])
-        tbl_rows = [r[:-1] for r in rows]
-        return {"title": "Performance vs Salary", "widgets": [
-            ("Dollars per point / per SV% point (lower is better)",
-             _make_table(["Player", "Pos", "Salary", "Metric", "Type",
-                          "$ per"], tbl_rows)),
-        ]}
-
-    def _load_report(self):
-        self._clear_layout(self._report_l)
-        if self._team is None:
-            self._report_l.addWidget(QLabel("No team loaded."))
-            return
-        key = self._report_combo.currentData()
-        try:
-            data = self._report_data(key)
-        except Exception as e:
-            self._report_l.addWidget(QLabel(f"Report failed: {e}"))
-            return
-        title = QLabel(data["title"])
-        title.setObjectName("section-header")
-        self._report_l.addWidget(title)
-        for label, widget in data["widgets"]:
-            hdr = QLabel(label)
-            style_text(hdr, None, None, 700, extra="margin-top: 8px;")
-            self._report_l.addWidget(hdr)
-            self._report_l.addWidget(widget)
-        self._report_l.addStretch()
-
-    # -- management ------------------------------------------------------
-
-    def _load_management(self):
-        self._clear_layout(self._mgmt_box)
-        team = self._team
-        if team is None:
-            self._mgmt_box.addWidget(QLabel("No team loaded."))
-            return
-        roster = safe_call(lambda: list(getattr(team, "roster", None) or []),
-                       [], context="finances/load_roster") or []
-        payroll = _cap_charge(team)
-        cap = safe_call(lambda: int(getattr(team, "salary_cap", 104_000_000)
-                                or 104_000_000), 104_000_000, context="finances/get_salary_cap")
-        space = cap - payroll
-        pct = (payroll / cap * 100) if cap else 0
-        recs = []
-        if pct > 95:
-            recs.append(("urgent",
-                "You are very close to the salary cap. Consider trading "
-                "high-salary players or demoting players to create space."))
-        elif pct > 90:
-            recs.append(("warning",
-                "Limited cap space available. Be cautious with any new "
-                "signings."))
-        elif pct < 70:
-            recs.append(("info",
-                "You have significant cap space available. Consider "
-                "upgrading your roster through free agency or trades."))
-        expiring = [p for p in roster if _contract_years_left(p) <= 1]
-        if len(expiring) > 8:
-            recs.append(("warning",
-                f"You have {len(expiring)} players with expiring contracts. "
-                "Start extension negotiations early to avoid losing key "
-                "players."))
-        old_exp = [p for p in roster
-                   if safe_call(lambda: int(getattr(p, "age", 22) or 22), 22, context="finances/get_age") > 33
-                   and _contract_salary(p) > 4_000_000]
-        if old_exp:
-            names = ", ".join(_player_name(p) for p in old_exp[:3])
-            recs.append(("info",
-                f"Consider the future value of older, expensive players: "
-                f"{names}{'...' if len(old_exp) > 3 else ''}"))
-        posd = _position_breakdown(team)
-        if payroll:
-            g_pct = 100 * posd["Goalies"]["total"] / payroll
-            d_pct = 100 * posd["Defense"]["total"] / payroll
-            f_pct = 100 * posd["Forwards"]["total"] / payroll
-            if g_pct > 15:
-                recs.append(("info",
-                    "Your goalie spending is high relative to other "
-                    "positions. Consider if this allocation is optimal."))
-            if d_pct > 35:
-                recs.append(("info",
-                    "High spending on defense. Ensure this matches your "
-                    "team strategy."))
-            if f_pct < 50:
-                recs.append(("info",
-                    "Consider if your forward spending is sufficient for "
-                    "offensive production."))
-        if not recs:
-            recs.append(("ok",
-                "Your financial situation looks stable. Continue monitoring "
-                "contract expirations and cap space."))
-        colors = {"urgent": TOKENS["danger"], "warning": TOKENS["warn2"], "info": "#2471a3",
-                  "ok": TOKENS["good"]}
-        summary = QLabel(f"Payroll {_fmt_money(payroll)} / cap "
-                         f"{_fmt_money(cap)} ({pct:.1f}% used)")
-        style_text(summary, None, None, 700)
-        self._mgmt_box.addWidget(summary)
-        for lvl, txt in recs:
-            icon = {"urgent": "🚨", "warning": "⚠️", "info": "ℹ️",
-                    "ok": "✅"}.get(lvl, "•")
-            lbl = QLabel(f"{icon}  {txt}")
-            lbl.setWordWrap(True)
-            style_text(lbl, colors.get(lvl, '#000'), 13, None, extra="padding: 4px 0;")
-            self._mgmt_box.addWidget(lbl)
-        self._auto_btn.setEnabled(bool(expiring))
-        self._fa_btn.setEnabled(space > 1_000_000)
 
     def _auto_negotiate(self):
         from .contracts import auto_negotiate
@@ -1230,7 +849,7 @@ class FinancesScreen(BaseScreen):
             self._buyout_window_lbl.setText("")
         else:
             self._buyout_window_lbl.setText(
-                f"⚠️ Buyout window closed: {win_msg or 'not open'}")
+                f"Buyouts are closed: {win_msg or 'not open'}")
         roster = safe_call(lambda: list(getattr(team, "roster", None) or []),
                        [], context="finances/load_roster") or []
         cands = []
@@ -1366,9 +985,7 @@ class FinancesScreen(BaseScreen):
 
     def _open_profile(self, item):
         tbl = self.sender()
-        if tbl is self._hits_table:
-            players = [h["player"] for h in self._hits_players]
-        elif tbl is self._ctr_table:
+        if tbl is self._ctr_table:
             players = [r["player"] for r in self._ctr_players]
         else:
             return

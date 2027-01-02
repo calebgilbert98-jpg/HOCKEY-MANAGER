@@ -28,6 +28,8 @@ America/Halifax time.
 - Deadline shows who could be had, who is buying and selling with their cap room, and who got what in every deal.
 - Fixed: the trade block's Other Teams tab was always empty. It lists every man the other clubs would move, why, and how many clubs are asking. Interest shows which clubs want which of your men, and turning a club away now sticks.
 - Season Flow: your next game, one row of jumps, and the year's big dates, which you can click to play through to.
+- Tactics: every system is drawn on the ice. Identity shows who on your roster each style suits and who would struggle, Coach puts his hockey next to yours, and Practice shows what a week gives and who pays for it. "Suits your men" no longer reads 100% for everything.
+- Finances: the cap is one strip on top, not half of every tab. New: your best and worst deals against what each man would ask today, and every coming summer with the men whose deals end. Player names in the contract and buyout lists are no longer cut off.
 - Standings: Divisions fits the page, with each race drawn as points.
 - Removed the "Maximum news items" setting, which hid all but ten stories.
 - Season Summary opens on your own season: portraits of your leaders, every game as a picture, and every man's numbers. Awards shows who leads each trophy race today. Leaders go ten deep.

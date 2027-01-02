@@ -75,10 +75,11 @@ class HumanizeTest(unittest.TestCase):
 
 class TacticsFitFamiliarityTest(unittest.TestCase):
     def test_roster_fit_capped_at_100(self):
-        # Engine ranges: player fit 0.6..1.2, team fit 0.92..1.08.
+        # The engine's player fit runs 0.6..1.2: shown end to end, so two
+        # systems over 1.0 no longer both read 100.
         self.assertEqual(tactics_screen._fit_pct(1.2), 100)
-        self.assertEqual(tactics_screen._fit_pct(1.08), 100)
-        self.assertEqual(tactics_screen._fit_pct(0.92), 92)
+        self.assertEqual(tactics_screen._fit_pct(1.3), 100)
+        self.assertEqual(tactics_screen._fit_pct(0.9), 50)
         self.assertEqual(tactics_screen._fit_pct(0.0), 0)
 
     def test_preseason_familiarity_derived_not_85(self):

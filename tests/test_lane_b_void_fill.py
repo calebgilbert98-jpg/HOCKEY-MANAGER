@@ -229,7 +229,8 @@ def test_scout_synthesis_tiles_and_next_step(app):
 
 def test_tactics_sparse_tabs_filled(app):
     from native_ui.screens.tactics import TacticsScreen
-    from PySide6.QtWidgets import QGroupBox, QTableWidget
+    from PySide6.QtWidgets import QTableWidget
+    from native_ui.widgets.system_board import SystemBoard
     game, _team, _roster, _rival = _game()
     scr = TacticsScreen(game, _mw())
     scr.resize(1920, 1080)
@@ -248,7 +249,7 @@ def test_tactics_sparse_tabs_filled(app):
     assert "Familiarity" in seen["why"]
     analyst = scr._tab_widgets["analyst"][1]
     assert analyst.findChildren(QTableWidget)
-    assert scr._tab_widgets["identity"][1].findChildren(QGroupBox)
+    assert scr._tab_widgets["identity"][1].findChildren(SystemBoard)
     scr.hide()
 
 
