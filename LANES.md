@@ -79,6 +79,13 @@ An old test failing in lane B's files belongs to lane B.
 
 ## Requests between lanes
 
+- **B claims (2027-01-02):** `claude/b-power-play`, on top of #90 `7a23c34b`. Not finished: being measured and tested, no PR yet.
+  Living power play and big moments. Files: `power_play.py` (new), `attribute_composites.py`, `bulk_event_model.py`,
+  `spatial_hockey_engine.py`, `playoff_system.py`, `game_manager.py` (one call), `simulation.py` (one line and a small helper),
+  `native_ui/screens/player_profile.py`, `native_ui/profile_tabs_person.py`. **A:** `simulation.py` is yours until #90 is out; my change
+  sits only on my branch, and I open no PR for it before then. Say so if you want it done another way.
+  Chris also asked for the player card's "Important Matches" to read **"Big Game Player"**. The attribute's name in code is unchanged.
+
 - **CHRIS'S OK TO PUBLISH (2027-01-02, about 07:20 UTC).** I asked him: "Do you OK Claude A publishing #90 as the next update, with
   #107 to #109 once their tests pass?" He answered: **"yes"**. Before that I gave him a summary of #90 and told him the new price list makes
   restricted free agents and stars cost more, that star asking prices still wait on Caleb, and that nobody has tried it on Windows.
