@@ -2,8 +2,8 @@
 
 Run in CI before ISCC (binary BMPs are generated, never committed):
     python packaging/make_wizard_images.py
-Writes packaging/wizard_image.bmp (164x314 left banner: Dynasty
-Navy gradient, logo, name, version, tagline) and
+Writes packaging/wizard_image.bmp (164x314 left banner: the
+official logo and name on black, version, tagline) and
 packaging/wizard_small.bmp (55x55 header badge), which
 installer.iss picks up via #if FileExists. Also regenerates
 packaging/whats_new.txt (the installer's What's New page) from
@@ -15,11 +15,7 @@ import os
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LOGO = os.path.join(ROOT, "PUCK DYNASTY LOGO.png")
-NAVY_TOP = (13, 24, 48)
-NAVY_BOTTOM = (29, 63, 125)  # #1d3f7d approved hub navy
-ROYAL = (61, 123, 255)       # #3d7bff accent rule
-HEADER_TEXT = (185, 212, 250)  # #b9d4fa
+BLACK, WHITE, GOLD = (0, 0, 0), (232, 232, 232), (255, 199, 0)
 
 _FONT_CANDIDATES = [
     "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
@@ -46,38 +42,34 @@ def _version():
         return ""
 
 
+def _art(name, width):
+    art = Image.open(os.path.join(ROOT, "assets", "brand", name))
+    return art.resize((width, round(art.height * width / art.width)),
+                      Image.LANCZOS)
+
+
 def _banner():
-    logo = Image.open(LOGO).convert("RGBA")
-    img = Image.new("RGB", (164, 314), NAVY_TOP)
+    img = Image.new("RGB", (164, 314), BLACK)
+    logo, name = _art("pd_logo.png", 124), _art("pd_wordmark.png", 144)
+    img.paste(logo, (18, 40), logo)
+    img.paste(name, (10, 176), name)
     draw = ImageDraw.Draw(img)
-    for y in range(314):
-        t = y / 313
-        draw.line([(0, y), (164, y)], fill=tuple(
-            int(NAVY_TOP[i] + (NAVY_BOTTOM[i] - NAVY_TOP[i]) * t)
-            for i in range(3)))
-    badge = logo.resize((132, 132), Image.LANCZOS)
-    img.paste(badge, (16, 18), badge)
-    draw = ImageDraw.Draw(img)
-    draw.rectangle([0, 162, 164, 165], fill=ROYAL)
-    for text, size, y, fill in [
-            ("PUCK", 28, 178, (255, 255, 255)),
-            ("DYNASTY", 25, 212, (255, 255, 255)),
-            (f"Version {_version()}" if _version() else "", 14, 252,
-             HEADER_TEXT),
-            ("Build a dynasty.", 12, 282, HEADER_TEXT)]:
+    draw.rectangle([30, 200, 134, 201], fill=GOLD)
+    for text, size, y in [
+            (f"Version {_version()}" if _version() else "", 14, 222),
+            ("Build a dynasty.", 12, 282)]:
         if not text:
             continue
         font = _font(size)
         w = draw.textlength(text, font=font)
-        draw.text(((164 - w) / 2, y), text, font=font, fill=fill)
+        draw.text(((164 - w) / 2, y), text, font=font, fill=WHITE)
     img.save(os.path.join(ROOT, "packaging", "wizard_image.bmp"))
 
 
 def _small():
-    logo = Image.open(LOGO).convert("RGBA")
-    img = Image.new("RGB", (55, 55), NAVY_TOP)
-    badge = logo.resize((55, 55), Image.LANCZOS)
-    img.paste(badge, (0, 0), badge)
+    img = Image.new("RGB", (55, 55), BLACK)
+    logo = _art("pd_logo.png", 47)
+    img.paste(logo, (4, 8), logo)
     img.save(os.path.join(ROOT, "packaging", "wizard_small.bmp"))
 
 

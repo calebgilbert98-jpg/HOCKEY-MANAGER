@@ -31,6 +31,7 @@ class _NoWheelCombo(QComboBox):
     def wheelEvent(self, event):
         event.ignore()
 
+from native_ui.brand import LOGO, BrandMark
 from native_ui.dialogs import modal
 from native_ui.user_errors import clean_engine_message, log_and_friendly
 from native_ui.theme import TOKENS, style_text
@@ -699,18 +700,11 @@ class SetupScreen(BaseScreen):
         # Hero
         hero = QVBoxLayout()
         hero.setSpacing(2)
-        crest = QLabel("🏒")
-        style_text(crest, None, 22)
-        crest.setAlignment(Qt.AlignCenter)
-        hero.addWidget(crest)
+        hero.addWidget(BrandMark(LOGO, 64), 0, Qt.AlignCenter)
         kicker = QLabel("Franchise mode · offline")
         style_text(kicker, "accent", 12, 700, extra="letter-spacing: 3px;")
         kicker.setAlignment(Qt.AlignCenter)
         hero.addWidget(kicker)
-        title = QLabel("Puck Dynasty")
-        style_text(title, "text_strong", 30, 900)
-        title.setAlignment(Qt.AlignCenter)
-        hero.addWidget(title)
         tag = QLabel("Build your <b>dynasty</b>. Choose your path to the Cup.")
         style_text(tag, "muted_blue", 14)
         tag.setAlignment(Qt.AlignCenter)
@@ -761,7 +755,7 @@ class SetupScreen(BaseScreen):
         # a second, ungated way in. Swap hint + disable it there.
         self._tabs.currentChanged.connect(self._on_setup_tab_changed)
 
-        foot = QLabel("Puck Dynasty runs <b>fully offline</b> — "
+        foot = QLabel("Everything runs <b>fully offline</b> — "
                       "your franchise lives on this machine.")
         style_text(foot, "faint", 12)
         foot.setAlignment(Qt.AlignCenter)

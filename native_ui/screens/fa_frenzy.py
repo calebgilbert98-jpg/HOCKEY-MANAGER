@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, QTimer
 
 from .base import BaseScreen, clear_layout
+from native_ui.brand import NAME, BrandMark
 from native_ui.theme import TOKENS, style_text
 
 
@@ -57,9 +58,13 @@ class FaFrenzyScreen(BaseScreen):
         # Header: title tagline + quick nav buttons (web: frenzy-head).
         head = QHBoxLayout()
         title_box = QVBoxLayout()
-        kicker = QLabel("Puck dynasty · event day")
+        kicker = QLabel("Event day")
         style_text(kicker, "muted", 11, None, extra="letter-spacing: 2px;")
-        title_box.addWidget(kicker)
+        brand_row = QHBoxLayout()
+        brand_row.setSpacing(8)
+        brand_row.addWidget(BrandMark(NAME, 13))
+        brand_row.addWidget(kicker, 1)
+        title_box.addLayout(brand_row)
         self._tagline = QLabel("Free agent frenzy")
         style_text(self._tagline, "text", 13)
         self._tagline.setWordWrap(True)
