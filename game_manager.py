@@ -8906,6 +8906,15 @@ NHL League Office""",
         except Exception:
             _log.debug("suppressed exception", exc_info=True)
 
+    @staticmethod
+    def _stored_event_log(sim_engine):
+        """A game's events as Replay and the box score read them."""
+        log = getattr(sim_engine, 'event_log', None) or []
+        if any(isinstance(e, dict) and e.get('spatial') for e in log[:5]):
+            from bulk_event_model import watched_event_log
+            return watched_event_log(log)
+        return log
+
     def _process_single_game_result(self, game_date, home_team, away_team, winner, loser, scores, events, notable_events, sim_engine,
                                           stats_from_events=True, preseason=False):
             """Process a single game result - used for user team games.
@@ -9257,7 +9266,7 @@ NHL League Office""",
             'events': events,
             'notable_events': notable_events,
             'player_ratings': player_ratings,
-            'event_log': getattr(sim_engine, 'event_log', []),  # Add event log for game viewer
+            'event_log': self._stored_event_log(sim_engine),  # Add event log for game viewer
             'game_stats': game_stats,  # Per-player game stats (g/a/shots/...), normalized
             # Per-team game stats: AdvGS has none of its own, so use the
             # aggregates built from the flattened per-player stats above.

@@ -927,6 +927,15 @@ _TEMPLATES.update({
         "On-the-fly change by {T}.",
         "{T} shuffle the unit mid-shift.",
     ],
+    "fight_won": [
+        "{P} and {V} drop the gloves, and {W} takes it!",
+        "Fight! {P} goes with {V}. {W} gets the better of it.",
+        "{V} answers {P} and the gloves are off. {W} wins it.",
+    ],
+    "fight_even": [
+        "{P} and {V} drop the gloves, and nobody wins it.",
+        "Fight! {P} goes with {V}, and it ends even.",
+    ],
     "gloves_off": [
         "Gloves are off -- {P} drops them for {T}!",
         "A fight breaks out involving {P}!",
@@ -1484,6 +1493,9 @@ def commentary_for(ev: Dict[str, Any],
     if cls["family"] == "pass" and "completed" in ev \
             and ev.get("completed") is None:
         pool = _INFLIGHT_TEMPLATES.get(cls["subtype"], pool)
+    if cls["subtype"] == "gloves_off" and ev.get("opponent") is not None:
+        pool = _TEMPLATES["fight_won" if ev.get("winner") is not None
+                          else "fight_even"]
     identity = "|".join(str(x) for x in (
         cls["family"], cls["subtype"], ev.get("t"), ev.get("period"),
         _pid(ev.get("passer")) or _name(ev.get("passer"), ""),

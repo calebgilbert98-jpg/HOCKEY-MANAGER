@@ -1386,6 +1386,32 @@ def replay_event_log(events):
     return out
 
 
+#: Watch's moment-to-moment events. Replay tells the game's story, and the
+#: try at a shot is told again as its save, goal, miss or block.
+_WATCH_ONLY = frozenset({
+    "skate", "pass", "line_change", "battle", "clear", "chip_out",
+    "regroup", "dump_in", "turnover", "shot", "zone_entry",
+    "goalie_freeze", "goalie_pulled", "goalie_back", "goalie_change",
+    "penalty_expired", "power_play_start", "puck_over_glass"})
+
+
+def watched_event_log(events):
+    """A watched game's events in the same stored shape as every other
+    game's, so Replay and the box score can read them."""
+    kept = [e for e in events or [] if isinstance(e, dict)
+            and e.get("type") not in _WATCH_ONLY]
+    out = replay_event_log(kept)
+    for e, row in zip(kept, out):
+        details = row["details"]
+        if e.get("infraction"):
+            details["infraction"] = str(e["infraction"])
+        if row["type"] in ("GOAL", "SAVE"):
+            xg = float(e.get("quality") or 0.0)
+            details["shot_quality"] = ("high" if xg >= 0.14 else
+                                       "medium" if xg >= 0.07 else "low")
+    return out
+
+
 def replay_game_stats(result):
     """Bulk result sides -> boxscore game_stats {pid: row}."""
     out = {}

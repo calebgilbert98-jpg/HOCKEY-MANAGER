@@ -1,3 +1,12 @@
+What's new in Puck Dynasty 0.26.119
+==================================
+0.26.119 (2027-01-01)
+- Fights and payback now work the same way in every kind of game. Dirty hits are remembered, and the next meeting can get ugly.
+- Watched games score like the rest of the league: about three goals and 30 shots a team. Defenders block shots again.
+- Watch and Replay name both fighters and who won.
+- Replay works for games you watched, with names, times and every goal.
+- Still a playtest build, not beta.
+
 What's new in Puck Dynasty 0.26.118
 ==================================
 0.26.118 (2027-01-01)

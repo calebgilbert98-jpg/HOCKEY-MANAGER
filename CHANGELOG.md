@@ -5,6 +5,15 @@ America/Halifax time.
 
 ## [Unreleased]
 
+## [0.26.119] - 2027-01-01
+- Fights happen in quick sims, full sims and watched games by the same rules. Physicality, tired legs, morale and bad blood decide who wins, the winner's bench gets a lift, and both men take five minutes.
+- Payback works. A dirty hit is remembered, and if nobody answers that night it waits for the next meeting between the two clubs. Hurting the man in payback starts a feud between the clubs.
+- A serious injury from a hit starts a personal feud in quick games too.
+- Watched games score like the rest of the league: about 2.9 goals and 30 shots a team, down from about 4 and 43. Defenders in the lane block shots again.
+- Watch and Replay name both fighters and the winner.
+- Replay can read games you watched. It listed thousands of raw "skate" and "pass" lines with no names or times.
+- A miss at an empty net no longer counts as a shot on goal, and a watched shootout no longer warns that its stats don't match.
+
 ## [0.26.118] - 2027-01-01
 - New leagues to manage in: Sweden's SHL, Finland's Liiga, Switzerland's NL, Germany's DEL and the Czech Extraliga. Tick them under "Leagues you can manage in" when you start a career.
 - Clubs in those leagues, the KHL and the ECHL can't sign free agents who are good enough for the NHL. Outside the ECHL they also can't carry more imports than their league's clubs do.

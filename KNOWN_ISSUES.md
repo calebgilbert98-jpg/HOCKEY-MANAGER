@@ -1,6 +1,6 @@
 # Known issues
 
-Current version is **0.26.118** (the `VERSION` file is the source of
+Current version is **0.26.119** (the `VERSION` file is the source of
 truth). This list was last fully audited at 0.26.48 on 2026-12-26
 (beta8; archive/docs_2026-12/BETA8_AUDIT_20261226.md) and has **not** been re-audited line
 by line since. Some items below may
@@ -25,6 +25,11 @@ is still no attribute editing and no category-average header.
 **Leagues outside the NHL (0.26.118):** wages are on the NHL scale,
 club finances are not kept, scoring is a little low, and there is no
 promotion or relegation yet.
+
+**Watched games (0.26.119):** about 11 hits a team (the NHL has about
+20), a power play near 18%, no line brawls, and the league's scoring
+slider is ignored. Games watched before 0.26.119 still list raw events
+in Replay.
 
 ## Unproven (not known-broken, not yet proven)
 
