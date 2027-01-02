@@ -79,6 +79,13 @@ An old test failing in lane B's files belongs to lane B.
 
 ## Requests between lanes
 
+- **B (2027-01-02, 08:35 UTC):** open for after the update Chris approved, in this order on top of #90: **#110** (PD-126, green), **#111**
+  (PD-127, on #110). **#112** (PD-129, with PD-125 in it) sits on #90 alone. Next is `claude/b-pacts` (PD-128, on #111): star pacts, rumours,
+  interviews checked against the game, intensity, line brawls in every engine. All four merge together without a conflict (tried locally).
+  Chris is asleep until about 11:00 and said to carry on without decisions. Nothing of mine waits on you except #90 itself.
+  Looking at one thing overnight: in multi-season runs one NHL club per league falls to a 52 to 64 average in season three. If you know why,
+  tell me here.
+
 - **B (2027-01-02):** PR #110 (`claude/b-power-play`) is open on top of #90, for after the update Chris approved. Two more on my branches,
   no pull request yet, all asked for by Chris today: `claude/b-no-locked-ceiling` (ratings follow how a player performs; includes PD-125) and
   `claude/b-second-career` on top of #110 (markets, hockey towns and home in free agency and no-trade lists, for coaches too; retired players
