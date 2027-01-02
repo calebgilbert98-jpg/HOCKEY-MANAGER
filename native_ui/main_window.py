@@ -7757,6 +7757,11 @@ class MainWindow(QMainWindow):
                 self.hub.refresh(self.game)
         except Exception as e:
             print(f"[native] refresh after continue failed: {e}")
+        if getattr(self, "_inbox_ui_stale", False):
+            self._inbox_ui_stale = False
+            scroll = self._screens.get("inbox")
+            if scroll is not None and scroll is not self.stack.currentWidget():
+                self._refresh_inbox_screen()
         # Queued Daily Results first (single modal, progress already
         # closed by run_threaded before _on_done): the user dismisses
         # results, THEN Wrapped/auto-continue may proceed. Auto-chain
@@ -8020,6 +8025,9 @@ class MainWindow(QMainWindow):
                 self.hub.refresh(self.game)
         except Exception:
             _log.debug("suppressed in _refresh_inbox_ui", exc_info=True)
+        self._refresh_inbox_screen()
+
+    def _refresh_inbox_screen(self):
         try:
             scroll = self._screens.get("inbox")
             inner = scroll.widget() if scroll and hasattr(scroll, "widget") \
@@ -8105,16 +8113,34 @@ class MainWindow(QMainWindow):
 
     # -- view refresh --
     def _notify_update_views(self, *args, **kwargs):
+        if getattr(self, "_continue_worker_in_flight", False):
+            return      # _refresh_after_continue redraws it all once
         try:
             self.refresh()
         except Exception as e:
             print(f"[native] update_views failed: {e}")
 
     def _notify_news_updated(self, *args, **kwargs):
-        self._refresh_inbox_ui()
+        self._refresh_inbox_soon()
 
     def _notify_inbox_notification_updated(self, *args, **kwargs):
-        self._refresh_inbox_ui()
+        self._refresh_inbox_soon()
+
+    def _refresh_inbox_soon(self):
+        """One redraw for a burst of news. Each item used to rebuild Home
+        while the day being played waited for it. During Continue nothing
+        is drawn here: _refresh_after_continue does it once at the end."""
+        if getattr(self, "_continue_worker_in_flight", False):
+            self._inbox_ui_stale = True
+            return
+        if getattr(self, "_inbox_refresh_queued", False):
+            return
+        self._inbox_refresh_queued = True
+
+        def _now():
+            self._inbox_refresh_queued = False
+            self._refresh_inbox_ui()
+        QTimer.singleShot(100, self, _now)
 
     def _notify_scouting_reports_updated(self, *args, **kwargs):
         try:
