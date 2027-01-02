@@ -16,15 +16,12 @@ money.  Both curves now read only perceiver belief:
   belief, else public consensus; ``true_potential_grade`` never read),
   priced through grade_ladder so all twelve rungs are monotonic.
 
-Curve shapes/anchors unchanged from the pre-audit curves (no tuning).
 With no perceiver (team=None) the eye is generic market belief, not truth.
 """
 import logging
 
 _logger = logging.getLogger(__name__)
 
-_MARKET_POTENTIAL_ANCHORS = {"A": 1.5, "B": 1.3, "C": 1.1,
-                             "D": 1.0, "F": 0.9}
 _TRADE_POTENTIAL_ANCHORS = {"A": 1.5, "B": 1.3, "C": 1.1,
                             "D": 0.9, "F": 0.7}
 
@@ -61,31 +58,38 @@ def _pos_name(player):
     return getattr(pos, "value", str(pos))
 
 
-def estimate_market_value(player, team=None, perceiver_key=None):
-    """Standard market-value curve, belief-priced (audit2 #4)."""
-    ovr = _belief_overall(player, team)
-    base_value = max(750000, (ovr - 60) * 250000)
-    age = getattr(player, "age", 27)
-    age_modifier = 1.0
-    if 23 <= age <= 29:
-        age_modifier = 1.2
-    elif age >= 30:
-        age_modifier = max(0.5, 1.0 - ((age - 30) * 0.05))
-    pos_name = _pos_name(player)
-    position_modifier = 1.15 if pos_name == "C" else (
-        1.1 if pos_name in ("LD", "RD") else 1.0)
-    potential_modifier = 1.0
+# What a club pays today for what a young man may become, on top of the ask.
+_MARKET_POTENTIAL_ANCHORS = {"A": 1.10, "B": 1.05, "C": 1.0, "D": 0.97, "F": 0.95}
+
+
+def estimate_market_value(player, team=None, perceiver_key=None, cap=None):
+    """What he is worth a year: the same curve his agent asks from.
+
+    Two curves used to run side by side. This one rose $250k a point with
+    a bonus for every goal, so a 64 was "worth" $2.8M when such men sign for
+    $0.9M and a 90 $11M when they sign for $16M. Restricted free agents,
+    arbitration, offer sheets and a player's view of an offer all read it
+    while every contract talk read salary_cap_system.base_ask_dollars.
+
+    ``team`` is whose eyes (None = the market's); ``cap`` lets the price
+    rise with the salary cap."""
+    from salary_cap_system import (MARKET_SHRINK, _performance_adj,
+                                   _ASK_BAND_CAP, base_ask_dollars,
+                                   league_minimum_salary,
+                                   market_pricing_overall)
+    if team is None:
+        ovr = market_pricing_overall(player)
+    else:
+        ovr = round(75.0 + MARKET_SHRINK * (
+            _belief_overall(player, team) - 75.0) + _performance_adj(player))
+    age = int(getattr(player, "age", 27) or 27)
+    price = base_ask_dollars(ovr, age, True, _pos_name(player))
     if age <= 25:
-        potential_modifier = _potential_modifier(
-            player, team, perceiver_key, _MARKET_POTENTIAL_ANCHORS)
-    try:
-        performance_bonus = (player.stats.goals * 50000
-                             + player.stats.assists * 30000)
-    except Exception:
-        performance_bonus = 0
-    return max(750000, int(base_value * age_modifier
-                           * position_modifier * potential_modifier)
-               + performance_bonus)
+        price *= _potential_modifier(player, team, perceiver_key,
+                                     _MARKET_POTENTIAL_ANCHORS)
+    if cap:
+        price *= int(cap) / _ASK_BAND_CAP
+    return max(int(league_minimum_salary()), int(price))
 
 
 def calculate_player_value(player, team=None, perceiver_key=None,

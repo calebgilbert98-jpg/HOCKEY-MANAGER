@@ -45,3 +45,19 @@ def test_every_face_is_whole_and_staff_look_their_age():
         assert int("".join(c for c in name if c.isdigit())) in _OLDER
     man = NS(id="7", stats=NS())
     assert portrait_file(man) == portrait_file(man)
+
+
+def test_an_eighteen_year_old_has_no_veterans_face():
+    import os
+    from types import SimpleNamespace as NS
+    from native_ui.screens.base import _OLDER, portrait_file
+
+    def number(age, i):
+        name = os.path.basename(portrait_file(NS(id=str(i), age=age)))
+        return int("".join(c for c in name if c.isdigit()))
+    assert not {number(18, i) for i in range(80)} & _OLDER
+    assert {number(33, i) for i in range(80)} & _OLDER
+    # Everyone who had a young face keeps it.
+    for i in range(80):
+        if number(33, i) not in _OLDER:
+            assert number(18, i) == number(33, i)

@@ -492,44 +492,11 @@ def _belief_ovr(player, team=None) -> float:
         return 70.0
 
 
-def _market_value(player, team=None) -> int:
-    """Market AAV from the perceiver's belief only (pass-2 lane C).
-
-    Same curve shape as the old windows estimator, but priced off
-    scout-belief overall + the perceiver's potential-grade belief
-    (full 12-rung ladder) instead of sealed true overall + global
-    bare-letter grade. team=None = league-book belief."""
-    ovr = _belief_ovr(player, team)
-    base_value = max(750_000, (ovr - 60) * 250_000)
-    age = _age(player)
-    if 23 <= age <= 29:
-        age_modifier = 1.2
-    elif age >= 30:
-        age_modifier = max(0.5, 1.0 - ((age - 30) * 0.05))
-    else:
-        age_modifier = 1.0
-    pos = getattr(player, "primary_position", None)
-    pos_name = getattr(pos, "value", str(pos))
-    position_modifier = 1.15 if pos_name == "C" else (
-        1.1 if pos_name in ("LD", "RD") else 1.0)
-    potential_modifier = 1.0
-    if age <= 25:
-        try:
-            from scouting_profiles import perceived_potential_grade
-            from grade_ladder import grade_value
-            potential_modifier = grade_value(
-                perceived_potential_grade(player, team=team),
-                {"A": 1.5, "B": 1.3, "C": 1.1, "D": 1.0, "F": 0.9}, 1.0)
-        except Exception:
-            potential_modifier = 1.0
-    try:
-        performance_bonus = (player.stats.goals * 50_000
-                             + player.stats.assists * 30_000)
-    except Exception:
-        performance_bonus = 0
-    return max(750_000, int(base_value * age_modifier
-                            * position_modifier * potential_modifier)
-               + int(performance_bonus or 0))
+def _market_value(player, team=None, league=None) -> int:
+    """What he is worth a year, in `team`'s eyes (None = the market's)."""
+    from market_value import estimate_market_value
+    return estimate_market_value(player, team=team,
+                                 cap=_cap_of(league) or None)
 
 
 def _sign_player(team, player, aav: int, years: int,
@@ -723,7 +690,8 @@ def _ai_rfa_deal(player, qo_amount: int, rng, league=None) -> Tuple[int, int]:
     Market-based outcomes carry the scarcity read (same market the user
     negotiates in); the bare QO outcome is a fixed CBA floor and is not
     scarcity-adjusted."""
-    market = int(_market_value(player) * _scarcity_mult(league, player))
+    market = int(_market_value(player, league=league)
+                 * _scarcity_mult(league, player))
     age = _age(player)
     try:
         ovr = float(player.overall_rating())
@@ -1089,7 +1057,7 @@ def process_rfa_offseason(league, app=None, rng=None) -> Dict[str, Any]:
             # (a) AFFORDABILITY: strict. Market value + situational premium
             # or nothing -- no automatic prove-it deals. If you couldn't
             # afford him all year and still can't, he's gone.
-            market = int(_market_value(player)
+            market = int(_market_value(player, league=league)
                          * _scarcity_mult(league, player)
                          * (1.0 + _premium))
             budget = _spending_budget(team, core=True)
@@ -1144,7 +1112,7 @@ def process_rfa_offseason(league, app=None, rng=None) -> Dict[str, Any]:
                 continue
             if _is_user_team(offering_team):
                 continue  # the user signs offer sheets via the UI, not here
-            market = _market_value(player)
+            market = _market_value(player, league=league)
             # Scarcity rides along: poaching a scarce position costs the
             # same premium the open market would demand.
             aav = int(market * (1.05 + r.random() * 0.25)
@@ -1543,10 +1511,10 @@ def own_pick_available(team, year: int, round_no: int):
     return _own_pick(team, year, int(round_no))
 
 
-def market_value_estimate(player) -> int:
+def market_value_estimate(player, league=None) -> int:
     """Public wrapper: the engine's market read for an RFA (UI display)."""
     try:
-        return int(_market_value(player) or 0)
+        return int(_market_value(player, league=league) or 0)
     except Exception:
         return 0
 
@@ -2319,7 +2287,7 @@ def resolve_arbitration(league, team, player, filed_by: str = "player",
     awards, ever.
     """
     r = rng or random  # career stream (rng_state.py)
-    market = _market_value(player)
+    market = _market_value(player, league=league)
     # Filings: player asks above market, team offers below -- the real shape.
     ask = int(market * (1.10 + r.random() * 0.15))
     offer = int(market * (0.80 + r.random() * 0.10))
@@ -2444,7 +2412,7 @@ def resolve_user_rfa(app, league, team, player, rng=None) -> Dict[str, Any]:
         for offering_team in getattr(league, "teams", []) or []:
             if offering_team is team or _is_user_team(offering_team):
                 continue
-            market = _market_value(player)
+            market = _market_value(player, league=league)
             aav = int(market * (1.05 + r.random() * 0.25)
                       * _scarcity_mult(league, player))
             score = ai_offer_sheet_target_score(offering_team, player, aav)

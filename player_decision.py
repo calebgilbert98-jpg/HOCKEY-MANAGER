@@ -247,12 +247,12 @@ def _ovr(player) -> float:
         return 75.0
 
 
-def _market_value(player) -> int:
+def _market_value(player, cap=None) -> int:
     try:
         # fix2 lane B: was importlib("windows").ContractNegotiationView
         # (Tk module dragged into native bundle for a pure curve).
         from market_value import estimate_market_value
-        v = estimate_market_value(player)
+        v = estimate_market_value(player, cap=cap)
         if v:
             return int(v)
     except Exception as _mv_e:
@@ -471,7 +471,9 @@ def contract_appeal(player, team, aav: int, years: int, *,
     age = int(getattr(player, "age", 27) or 27)
     loyalty = float(_stat(player, "loyalty", 50))
     happiness = float(_stat(player, "happiness", 70))
-    market = int(_market_value(player) * max(0.5, market_mult))
+    market = int(_market_value(
+        player, int(getattr(team, "salary_cap", 0) or 0) or None)
+        * max(0.5, market_mult))
 
     reasons: List[str] = []
     parts: Dict[str, float] = {}

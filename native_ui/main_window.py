@@ -7021,6 +7021,8 @@ class MainWindow(QMainWindow):
         if name == "hub":
             return getattr(self._user_team(), "team_name", "") or "Home"
         title = self._breadcrumb_for(name)[1]
+        if name == "fa_frenzy":
+            return "Free agent frenzy"
         if name == "looks":
             return "Themes"
         if name == "systems_circumstance":

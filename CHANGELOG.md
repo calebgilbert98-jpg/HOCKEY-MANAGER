@@ -37,6 +37,12 @@ America/Halifax time.
 - Staff: faces on every tab. Staff Report shows your best people, where you are thin and whose contract is ending; Assistants shows who each one makes better.
 - Deployment and Condition show the men: every line with its share of the ice, who could use a night off and who is most at risk.
 - Tactics: every system is drawn on the ice. Identity shows who on your roster each style suits and who would struggle, Coach puts his hockey next to yours, and Practice shows what a week gives and who pays for it. "Suits your men" no longer reads 100% for everything.
+- One price for a player. Restricted free agents, arbitration, offer sheets and a player's own view of an offer used a second price list that rated depth players at about three times their pay. They now all use the price his agent asks.
+- Waivers: no more merry-go-round. Clubs claimed dozens of players a day, then waived them again. A claim now has to be a real upgrade or fill a hole, the clubs that never claim no longer float to the top of the order, and nobody sends down the last men at a position.
+- Offer sheets and Free agent frenzy show who is coming between summers: the biggest names with faces, what each would cost you, and your own men who could leave.
+- Our Draft Board (was Synthesis): full names, who said what in plain words, the players your scouts disagree on, and how often each scout has been right.
+- Manager: the board's trust in you, where the season is heading against what they ask, your best men and the next opponent's in pictures.
+- Faces: players under 30 no longer get a veteran's face.
 - Finances: the cap is one strip on top, not half of every tab. New: your best and worst deals against what each man would ask today, and every coming summer with the men whose deals end. Player names in the contract and buyout lists are no longer cut off.
 - Standings: Divisions fits the page, with each race drawn as points.
 - Removed the "Maximum news items" setting, which hid all but ten stories.

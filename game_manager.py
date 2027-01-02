@@ -3206,7 +3206,8 @@ NHL League Office""",
         # priority order (NHL rule -- priority spent).
         try:
             import waiver_logic as _wl
-            _wl.note_waiver_claim(self.league, claiming_team)
+            _wl.note_waiver_claim(self.league, claiming_team,
+                                  self.current_date)
         except Exception:
             _log.debug("suppressed exception", exc_info=True)
 
@@ -11574,6 +11575,11 @@ NHL League Office""",
                 return False  # fail closed: unpriceable claim
 
         claimed_players = []
+        try:
+            _just_claimed = set(_wl.recent_claimers(self.league,
+                                                    self.current_date))
+        except Exception:
+            _just_claimed = set()
         for player in self.waiver_list:
             if player in claimed_players:
                 continue
@@ -11711,7 +11717,13 @@ NHL League Office""",
                         _worst is not None
                         and _rl_w.perceived_overall(player, team)
                         >= _rl_w._overall(_worst) + 3
-                        and _headroom(team) + _relief >= _sal)
+                        and _headroom(team) + _relief >= _sal
+                        # No second man bumped within the month, unless
+                        # this one is in another class.
+                        and (team.team_name not in _just_claimed
+                             or _rl_w.perceived_overall(player, team)
+                             >= _rl_w._overall(_worst) + 8
+                             or _rl_w.active_roster_count(team) < 23))
                     # A merit claim into a full roster must have a
                     # demotable body to send back down (the post-claim
                     # loop excludes injured/IR/NMC); without one the
@@ -11801,6 +11813,7 @@ NHL League Office""",
                     player, claiming_team):
                 _headroom_cache.clear()
                 _merit_cache.clear()
+                _just_claimed.add(claiming_team.team_name)
                 # Merit claim into a full roster: demote/waive the worst
                 # (never the claimed player) back to 23 active.
                 try:

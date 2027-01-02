@@ -22,12 +22,15 @@ Game methods used (all real, same as the web bridge called):
 """
 
 from PySide6.QtWidgets import (
-    QFrame, QGroupBox, QHBoxLayout, QLabel, QPushButton, QScrollArea,
+    QGridLayout, QGroupBox, QHBoxLayout, QLabel, QPushButton, QScrollArea,
     QSplitter, QVBoxLayout, QWidget,
 )
 from PySide6.QtCore import Qt, QTimer
 
-from .base import BaseScreen, clear_layout
+from .base import (
+    BaseScreen, clear_layout, left_click, player_pos, portrait, shown_ovr,
+)
+from .tactics_boards import text, tile
 from native_ui.theme import TOKENS, style_text
 
 
@@ -45,10 +48,27 @@ def _fmt_money(v):
     return f"${v:,}"
 
 
+def _runs_out(p):
+    """His contract ends on June 30."""
+    return int(getattr(getattr(p, "contract", None), "years_remaining", 0)
+               or 0) == 1
+
+
+def _restricted(p):
+    """Young enough that his club may match any offer."""
+    from rfa_system import is_ufa_eligible
+    return not is_ufa_eligible(p)
+
+
+def _pay(p):
+    from salary_cap_system import player_aav
+    return int(player_aav(p) or 0)
+
+
 class FaFrenzyScreen(BaseScreen):
     """Free Agent Frenzy hub."""
 
-    title = "FA Frenzy"
+    title = "Free agent frenzy"
 
     # ------------------------------------------------------------------
     # build
@@ -78,18 +98,15 @@ class FaFrenzyScreen(BaseScreen):
         head.addWidget(self._btn_trades)
         self._layout.addLayout(head)
 
-        # Empty state (only meaningful on free-agency day).
-        self._empty = QLabel(
-            "No free agent frenzy today.\n"
-            "The market opens on July 1 — check the calendar.")
-        self._empty.setAlignment(Qt.AlignCenter)
-        self._empty.setWordWrap(True)
-        style_text(self._empty, "muted", 16)
-        self._empty.setVisible(False)
-        self._layout.addWidget(self._empty)
-        self._empty_host = QWidget()
-        self._empty_lay = QVBoxLayout(self._empty_host)
+        # The rest of the year: who is coming, and what you could spend.
+        self._empty_host = QScrollArea()
+        self._empty_host.setWidgetResizable(True)
+        self._empty_host.setFrameShape(QScrollArea.NoFrame)
+        inner = QWidget()
+        self._empty_lay = QVBoxLayout(inner)
         self._empty_lay.setContentsMargins(0, 0, 0, 0)
+        self._empty_lay.setSpacing(12)
+        self._empty_host.setWidget(inner)
         self._layout.addWidget(self._empty_host, 1)
 
         # Three-column hub (web: frenzy-cols).
@@ -97,14 +114,14 @@ class FaFrenzyScreen(BaseScreen):
         self._layout.addWidget(self._cols, 1)
 
         # LEFT: signing wire.
-        self._wire_box = self._make_panel("📡 Signing wire")
+        self._wire_box = self._make_panel("Signing wire")
         self._wire_list = QVBoxLayout()
         self._wire_list.setAlignment(Qt.AlignTop)
         _fill_panel(self._wire_box, self._wire_list)
         self._cols.addWidget(self._wire_box)
 
         # CENTER: top-UFA cards with Offer buttons.
-        self._ufas_box = self._make_panel("⭐ Top available free agents")
+        self._ufas_box = self._make_panel("Top available free agents")
         self._ufas_list = QVBoxLayout()
         self._ufas_list.setAlignment(Qt.AlignTop)
         _fill_panel(self._ufas_box, self._ufas_list)
@@ -115,12 +132,12 @@ class FaFrenzyScreen(BaseScreen):
         right_l = QVBoxLayout(right)
         right_l.setContentsMargins(0, 0, 0, 0)
         right_l.setSpacing(12)
-        self._deals_box = self._make_panel("🤝 Done deals")
+        self._deals_box = self._make_panel("Done deals")
         self._deals_list = QVBoxLayout()
         self._deals_list.setAlignment(Qt.AlignTop)
         _fill_panel(self._deals_box, self._deals_list)
         right_l.addWidget(self._deals_box, 1)
-        self._cap_box = self._make_panel("💰 Your cap picture")
+        self._cap_box = self._make_panel("Your cap picture")
         self._cap_list = QVBoxLayout()
         self._cap_list.setAlignment(Qt.AlignTop)
         _fill_panel(self._cap_box, self._cap_list)
@@ -184,15 +201,11 @@ class FaFrenzyScreen(BaseScreen):
     def refresh(self):
         data = self._frenzy()
         active = bool(data and data.get("cards"))
-        self._empty.setVisible(not active)
         self._cols.setVisible(active)
         self._empty_host.setVisible(not active)
         if not active:
-            from .base import clear_layout as _cl, empty_state_panels
-            _cl(self._empty_lay)
-            self._empty_lay.addWidget(empty_state_panels(
-                self.game, "Cap picture and core while the market sleeps:"))
-        self._tagline.setText("Free agent frenzy")
+            self._render_waiting()
+        self._tagline.setText("The biggest day of the summer.")
         if active:
             self._tagline.setText("The market is open. Every contender is "
                                   "on the phone. Don't get left behind.")
@@ -208,10 +221,101 @@ class FaFrenzyScreen(BaseScreen):
     # ------------------------------------------------------------------
     # render sections
     # ------------------------------------------------------------------
+    def _render_waiting(self):
+        """Until July 1: the countdown, the men whose deals run out, and
+        the money you would have for them."""
+        from datetime import date
+
+        from .base import soul_hero, team_accent, user_team
+        from .history_book import man_row
+        lay = self._empty_lay
+        clear_layout(lay)
+        gm = getattr(self.game, "game_manager", None) or self.game
+        mine = user_team(self.game)
+        today = getattr(gm, "current_date", None) or date.today()
+        opens = date(today.year, 7, 1)
+        if (today.month, today.day) > (7, 1):
+            opens = date(today.year + 1, 7, 1)
+        left = (opens - date(today.year, today.month, today.day)).days
+        clubs = [t for t in getattr(getattr(gm, "league", None), "teams",
+                                    None) or []
+                 if mine is not None and getattr(t, "league_name", None)
+                 == getattr(mine, "league_name", None)]
+        coming = sorted(
+            ((shown_ovr(p, mine), t, p) for t in clubs if t is not mine
+             for p in getattr(t, "roster", None) or [] if _runs_out(p)),
+            key=lambda r: -r[0])
+        ours = sorted((p for p in getattr(mine, "roster", None) or []
+                       if _runs_out(p)), key=lambda p: -shown_ovr(p, mine))
+        cap = int(getattr(mine, "salary_cap", 0) or 0)
+        booked = sum(_pay(p) for p in getattr(mine, "roster", None) or []
+                     if not _runs_out(p))
+        lay.addWidget(soul_hero(
+            f"{left} days until the market opens" if left else
+            "The market opens today",
+            f"{coming[0][2].full_name} is the biggest name whose contract "
+            "runs out. His club can still sign him before then."
+            if coming else "Nobody's contract runs out this summer.",
+            [("Contracts running out", len(coming)),
+             ("Your own", len(ours)),
+             ("You could spend", _fmt_money(cap - booked))],
+            team_accent(self.game)))
+        lay.addWidget(text("The biggest names", "text_strong", 15, 700))
+        for start in range(0, min(len(coming), 10), 5):
+            row = QHBoxLayout()
+            row.setSpacing(10)
+            for ovr, club, p in coming[start:start + 5]:
+                row.addWidget(self._name_card(ovr, club, p), 1)
+            lay.addLayout(row)
+        if ours:
+            box, inner = tile(
+                "Your men who could walk",
+                "Extend them, trade them, or lose them for nothing.")
+            grid = QGridLayout()
+            grid.setHorizontalSpacing(24)
+            for i, p in enumerate(ours[:9]):
+                grid.addWidget(man_row(
+                    p, f"{player_pos(p)}, {shown_ovr(p, mine)} overall, "
+                    f"{_fmt_money(_pay(p))}", "text_soft", self._show),
+                    i // 3, i % 3)
+            for c in range(3):
+                grid.setColumnStretch(c, 1)
+            inner.addLayout(grid)
+            lay.addWidget(box)
+        lay.addStretch(1)
+
+    def _show(self, p):
+        show = getattr(self.main_window, "show_player", None)
+        if callable(show):
+            show(p)
+
+    def _name_card(self, ovr, club, p):
+        box, lay = tile()
+        box.setCursor(Qt.PointingHandCursor)
+        box.mousePressEvent = left_click(lambda q=p: self._show(q))
+        face = QLabel()
+        pic = portrait(p, 96)
+        if pic is not None:
+            face.setPixmap(pic)
+        face.setAlignment(Qt.AlignCenter)
+        lay.addWidget(face)
+        for words, tone, px, weight in (
+                (p.full_name, "text_strong", 14, 700),
+                (club.team_name, "muted", 12, 400),
+                (f"{player_pos(p)}, {p.age}, {ovr} overall", "text_soft",
+                 13, 400),
+                (f"Makes {_fmt_money(_pay(p))}", "gold", 13, 700),
+                ("His club keeps his rights" if _restricted(p) else
+                 "Free to go anywhere", "muted", 12, 400)):
+            lab = text(words, tone, px, weight)
+            lab.setAlignment(Qt.AlignCenter)
+            lay.addWidget(lab)
+        return box
+
     def _render_wire(self, data):
         self._clear(self._wire_list)
         cards = data.get("cards") or []
-        lines = [f"🖊 {story}" for story in (data.get("deals") or [])[:6]] \
+        lines = [f"{story}" for story in (data.get("deals") or [])[:6]] \
             or ["The floodgates are open — teams are racing to call "
                 "agents."]
         if cards:

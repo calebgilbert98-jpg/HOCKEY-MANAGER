@@ -2880,15 +2880,22 @@ def generate_opposition_report(opponent, standings: dict) -> dict:
     goaltending = (_team_avg(goalies, "goaltending") if goalies else 50.0)
 
     strengths, weaknesses = [], []
-    facets = [("Attack", offense, "their forwards finish chances clinically"),
-              ("Slot defence", defense, "they defend the slot very well"),
-              ("Checking/strength", physical, "they outhit and wear teams down"),
-              ("Skating", skating, "their transition game is dangerous"),
-              ("Goaltending", goaltending, "their goalie steals games")]
-    for name, val, desc in sorted(facets, key=lambda f: f[1], reverse=True)[:2]:
-        strengths.append(f"{name} ({val:.1f}): {desc}.")
-    for name, val, desc in sorted(facets, key=lambda f: f[1])[:2]:
-        weaknesses.append(f"{name} ({val:.1f}): exploitable — {desc} is lacking.")
+    facets = [
+        ("Attack", offense, "their forwards bury their chances",
+         "they need many chances to score"),
+        ("Slot defence", defense, "they guard the front of their net well",
+         "they leave men alone in front of their net"),
+        ("Checking/strength", physical, "they outhit teams and wear them down",
+         "they can be pushed off the puck"),
+        ("Skating", skating, "they are dangerous on the rush",
+         "they can be beaten for speed"),
+        ("Goaltending", goaltending, "their goalie steals games",
+         "their goalie can be beaten")]
+    ranked = sorted(facets, key=lambda f: -f[1])
+    for name, _val, good, _bad in ranked[:2]:
+        strengths.append(f"{name}: {good}.")
+    for name, _val, _good, bad in ranked[:-3:-1]:
+        weaknesses.append(f"{name}: {bad}.")
 
     key_players = sorted(skaters, key=_player_rating, reverse=True)[:3]
     key_names = [f"{p.first_name} {p.last_name} ({_player_rating(p):.1f})"

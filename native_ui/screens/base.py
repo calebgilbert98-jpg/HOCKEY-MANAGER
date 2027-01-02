@@ -797,12 +797,21 @@ _PORTRAIT_FILES = None
 _PORTRAIT_FACE_CACHE = {}
 
 
-# The bundled faces that have some years on them: staff wear these.
+# The bundled faces that have some years on them: staff wear these, and no
+# player under 30 does.
 _OLDER = {2, 4, 6, 9, 11, 16, 17, 19}
 
 
+def _under_30(person):
+    try:
+        return 0 < int(getattr(person, "age", 0) or 0) < 30
+    except (TypeError, ValueError):
+        return False
+
+
 def portrait_file(person):
-    """His picture: always the same one, picked by his id. Staff get a
+    """His picture, picked by his id: always the same one, but a player who
+    draws a veteran's face wears a young one until he is 30. Staff get a
     face of their age, not a junior's. None without the picture set."""
     global _PORTRAIT_FILES
     import os
@@ -813,13 +822,19 @@ def portrait_file(person):
         _PORTRAIT_FILES = sorted(
             f for f in os.listdir(d)
             if f.lower().endswith((".webp", ".png", ".jpg", ".jpeg")))
-    files = _PORTRAIT_FILES
+    files, number = _PORTRAIT_FILES, _face_number(person)
+
+    def veteran(f):
+        return int("".join(c for c in f if c.isdigit()) or 0) in _OLDER
     if hasattr(person, "role") and not hasattr(person, "stats"):
-        files = [f for f in files if int(
-            "".join(c for c in f if c.isdigit()) or 0) in _OLDER] or files
+        files = [f for f in files if veteran(f)] or files
     if not files:
         return None
-    return os.path.join(d, files[_face_number(person) % len(files)])
+    face = files[number % len(files)]
+    if _under_30(person) and veteran(face):
+        young = [f for f in files if not veteran(f)] or files
+        face = young[number // len(files) % len(young)]
+    return os.path.join(d, face)
 
 
 def _face_number(person):
@@ -881,7 +896,8 @@ def avatar_icon(player, team_colours=None, size=28, faces=True):
     pid = str(getattr(player, "id", "") or name)
     bg = (team_colours or {}).get("primary") or POS_PILL.get(
         player_pos(player), ("#263449", ""))[0]
-    key = (pid, bg, size, bool((team_colours or {}).get("primary")), faces)
+    key = (pid, bg, size, bool((team_colours or {}).get("primary")), faces,
+           _under_30(player))
     if key in _AVATAR_CACHE:
         return _AVATAR_CACHE[key]
     pm = QPixmap(size, size)
@@ -1243,7 +1259,7 @@ def draft_people_row(d, team_name="", on_name=None, selected=False, badge=""):
       f"QFrame#draft-people-row:hover{{background:{TOKENS['surface_alt']};border-left:5px solid {accent};}}"
       f"QFrame#draft-people-row[selected=true]{{background:{TOKENS['surface_alt']};border:2px solid {accent};border-left:6px solid {accent};}}")
     row=QHBoxLayout(frame); row.setContentsMargins(8,5,8,5); row.setSpacing(9)
-    proxy=SimpleNamespace(full_name=d.get("name","?"), id=d.get("id",""), primary_position=d.get("position",""))
+    proxy=SimpleNamespace(full_name=d.get("name","?"), id=d.get("id",""), age=d.get("age"), primary_position=d.get("position",""))
     face=QLabel(); face.setPixmap(avatar_icon(proxy,tc,42).pixmap(42,42)); row.addWidget(face)
     if tc.get("abbr"):
         _ab=pill_label(tc["abbr"],accent,tc.get("on_primary") or "#fff",str(team_name)); _ab.setMaximumHeight(24); row.addWidget(_ab)

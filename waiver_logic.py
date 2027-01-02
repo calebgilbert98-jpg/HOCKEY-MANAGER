@@ -196,6 +196,14 @@ def _ovr(p, team=None):
         return int(round(belief))
 
 
+def _can_spare(team, player):
+    try:
+        from roster_limits import can_spare
+        return can_spare(team, player)
+    except Exception:
+        return True
+
+
 def _candidate_rows(team):
     """Waiver-eligible NHL roster players the AI may place, with guards."""
     out = []
@@ -224,6 +232,8 @@ def _candidate_rows(team):
             ovr = _ovr(p, team)
             if ovr >= FRANCHISE_OVR:
                 continue  # franchise pieces don't hit the wire
+            if not _can_spare(team, p):
+                continue  # the club would have to call up his stand-in
             out.append((p, ovr, _cap_hit(p)))
         except Exception:
             continue
@@ -439,7 +449,11 @@ def process_ai_waivers(league, app=None, rng=None, camp_cuts=False):
             # Re-read the roster; step 1 may have placed players.
             roster = [pl for pl in list(getattr(team, "roster", []) or [])
                       if not bool(getattr(pl, "on_waivers", False))]
-            over = len(roster) - ROSTER_LIMIT
+            # A man on injured reserve takes no spot. Counting him waived
+            # a healthy one for nothing.
+            over = sum(1 for pl in roster if str(
+                getattr(pl, "ir_status", "None") or "None")
+                not in ("IR", "LTIR")) - ROSTER_LIMIT
             if over > 0 and done < MAX_WAIVERS_PER_CALL:
                 reason = ("camp cut" if camp_cuts else "AHL assignment")
                 # Bottom of the roster first; never strand the crease.
@@ -623,11 +637,36 @@ def _team_points_pct(league, team, basis):
     return pct, pts, name
 
 
+#: How long a claim costs a club its place, and how long before it may bump
+#: one of its own men for another claim. Without the wait one claim set off
+#: the next all round the league: 50 a day, the same men going round.
+CLAIM_COOLDOWN_DAYS = 30
+
+
+def recent_claimers(league, on_date):
+    """Names of the clubs that claimed lately, first claim first."""
+    out = []
+    for entry in getattr(league, "_waiver_claim_demotion", None) or []:
+        name, _bar, day = str(entry).partition("|")
+        try:
+            from datetime import date, datetime
+            today = on_date.date() if isinstance(on_date, datetime) \
+                else on_date
+            if (today - date.fromisoformat(day)).days \
+                    < CLAIM_COOLDOWN_DAYS:
+                out.append(name)
+        except (TypeError, ValueError, AttributeError):
+            continue  # an old save wrote no day: that claim is spent
+    return out
+
+
 def waiver_priority_order(league, on_date):
     """Teams in waiver-claim priority: lowest points percentage first.
 
-    Successful claimants since the last basis change sit at the bottom
-    (they have used their priority), in the order they claimed.
+    A club that claimed somebody in the last CLAIM_COOLDOWN_DAYS sits at
+    the bottom, in the order they claimed. Not for the whole season: by
+    spring every computer club had claimed, and a first-place club that
+    had not chose before the last-place one.
     """
     try:
         teams = [t for t in (getattr(league, "teams", None) or [])
@@ -646,12 +685,7 @@ def waiver_priority_order(league, on_date):
                     key=lambda t: (_team_points_pct(league, t, basis)[0],
                                    _team_points_pct(league, t, basis)[1],
                                    str(getattr(t, "team_name", ""))))
-    try:
-        demoted = [n for n in
-                   (getattr(league, "_waiver_claim_demotion", None) or [])
-                   if isinstance(n, str)]
-    except Exception:
-        demoted = []
+    demoted = recent_claimers(league, on_date)
     if demoted:
         demote_set = set(demoted)
         head = [t for t in ranked
@@ -691,18 +725,16 @@ def waiver_priority_basis_label(league, on_date):
     return "current standings"
 
 
-def note_waiver_claim(league, team):
-    """Record a successful claim: the club drops to the bottom of the order."""
+def note_waiver_claim(league, team, on_date=None):
+    """Record a successful claim: the club drops to the bottom of the order
+    for CLAIM_COOLDOWN_DAYS. Stored as "club|day"."""
     try:
         name = str(getattr(team, "team_name", "") or "")
         if not name:
             return
-        cur = getattr(league, "_waiver_claim_demotion", None)
-        if not isinstance(cur, list):
-            cur = []
-            league._waiver_claim_demotion = cur
-        if name in cur:
-            cur.remove(name)
-        cur.append(name)
+        cur = [e for e in getattr(league, "_waiver_claim_demotion", None)
+               or [] if str(e).partition("|")[0] != name]
+        cur.append("%s|%s" % (name, str(on_date or "")[:10]))
+        league._waiver_claim_demotion = cur
     except Exception:
         pass

@@ -144,7 +144,7 @@ def _targets(game):
                         continue
                     if bool(getattr(p, "offer_sheet_pending", False)):
                         continue
-                    market = int(rfa.market_value_estimate(p) or 0)
+                    market = int(rfa.market_value_estimate(p, league) or 0)
                     out.append((p, team, market))
                 except Exception:
                     continue
@@ -261,7 +261,7 @@ def _preview(game, player, aav, years):
     except Exception:
         pass
     try:
-        out["market"] = int(rfa.market_value_estimate(player) or 0)
+        out["market"] = int(rfa.market_value_estimate(player, league) or 0)
     except Exception:
         pass
     out["ok"] = True
@@ -446,7 +446,22 @@ class OfferSheetsScreen(BaseScreen):
         self._timeline_lay.setContentsMargins(0, 0, 0, 0)
         self._layout.addWidget(self._timeline_host)
 
-        splitter = QSplitter(Qt.Horizontal)
+        # With nobody to sign, the page shows who is coming instead of an
+        # empty workshop.
+        from PySide6.QtWidgets import QFrame, QScrollArea
+        self._waiting = QScrollArea()
+        self._waiting.setWidgetResizable(True)
+        self._waiting.setFrameShape(QFrame.NoFrame)
+        self._waiting.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        host = QWidget()
+        self._waiting_lay = QVBoxLayout(host)
+        self._waiting_lay.setContentsMargins(0, 0, 0, 0)
+        self._waiting_lay.setSpacing(10)
+        self._waiting.setWidget(host)
+        self._waiting.hide()
+        self._layout.addWidget(self._waiting, 1)
+
+        splitter = self._workshop = QSplitter(Qt.Horizontal)
         self._layout.addWidget(splitter, 1)
 
         # --- left: target list ---
@@ -491,7 +506,7 @@ class OfferSheetsScreen(BaseScreen):
         tg = QVBoxLayout(terms_group)
 
         aav_row = QHBoxLayout()
-        aav_row.addWidget(QLabel("AAV"))
+        aav_row.addWidget(QLabel("A year"))
         self._aav_slider = QSlider(Qt.Horizontal)
         self._aav_slider.setRange(int(self._AAV_MIN * 10),
                                  int(self._AAV_MAX * 10))
@@ -506,7 +521,7 @@ class OfferSheetsScreen(BaseScreen):
         tg.addLayout(aav_row)
 
         yrs_row = QHBoxLayout()
-        yrs_row.addWidget(QLabel("Term"))
+        yrs_row.addWidget(QLabel("Years"))
         self._yrs_slider = QSlider(Qt.Horizontal)
         self._yrs_slider.setRange(1, 5)
         self._yrs_slider.setValue(4)
@@ -520,14 +535,14 @@ class OfferSheetsScreen(BaseScreen):
         tg.addLayout(yrs_row)
         right_layout.addWidget(terms_group)
 
-        comp_group = QGroupBox("Compensation preview")
+        comp_group = QGroupBox("What he costs you")
         cg = QVBoxLayout(comp_group)
         self._comp_lbl = QLabel("Select a target to preview compensation.")
         self._comp_lbl.setWordWrap(True)
         cg.addWidget(self._comp_lbl)
         right_layout.addWidget(comp_group)
 
-        checks_group = QGroupBox("Eligibility checks")
+        checks_group = QGroupBox("Can you do it?")
         chg = QVBoxLayout(checks_group)
         self._checks_host = QWidget()
         self._checks_lay = QVBoxLayout(self._checks_host)
@@ -689,6 +704,124 @@ class OfferSheetsScreen(BaseScreen):
         self._refresh_timeline(n_targets, win_ok, win_msg, space)
         self._refresh_detail_card()
 
+    def _show_person(self, player):
+        show = getattr(self.main_window, "show_player", None)
+        if callable(show):
+            show(player)
+
+    def _render_waiting(self, win_ok, space):
+        """Nobody to sign: who could be there in July, what each would cost
+        you, and which of your own men a rival could come for."""
+        from datetime import date
+
+        from PySide6.QtWidgets import QGridLayout
+
+        from .base import (left_click, player_pos, portrait, shown_ovr,
+                           soul_hero)
+        from .fa_frenzy import _restricted, _runs_out
+        from .history_book import man_row
+        from .tactics_boards import text, tile
+        lay = self._waiting_lay
+        clear_layout(lay)
+        rfa, league = _rfa_mod(), _user_league(self.game)
+        mine = _user_team(self.game)
+        cap = _cap_total(mine)
+
+        def price(p):
+            worth = int(safe_call(lambda: rfa.market_value_estimate(p, league), 0,
+                                  context="offer_sheets/waiting") or 0)
+            label, _picks = safe_call(
+                lambda: rfa.offer_sheet_compensation(worth, cap, years=4),
+                ("?", []), context="offer_sheets/waiting")
+            return worth, str(label)
+        coming = sorted(
+            ((shown_ovr(p, mine), t, p)
+             for t in getattr(league, "teams", None) or []
+             if t is not mine and getattr(t, "league_name", None)
+             == getattr(mine, "league_name", None)
+             for p in getattr(t, "roster", None) or []
+             if _runs_out(p) and _restricted(p)), key=lambda r: -r[0])
+        ours = sorted((p for p in getattr(mine, "roster", None) or []
+                       if _runs_out(p) and _restricted(p)),
+                      key=lambda p: -shown_ovr(p, mine))
+        today = getattr(_resolve_gm(self.game), "current_date", None)
+        left = None
+        if today is not None and not win_ok:
+            day = date(today.year, today.month, today.day)
+            opens = date(day.year + ((day.month, day.day) > (7, 1)), 7, 1)
+            left = (opens - day).days
+        lay.addWidget(soul_hero(
+            "Nobody to sign right now" if left is None else
+            f"{left} day{'s' if left != 1 else ''} until you can go after "
+            "other clubs' young players",
+            "From July 1 to December 1 you can offer a contract to a young "
+            "player whose club has not signed him. His club then pays him "
+            "the same and keeps him, or lets him go for your draft picks.",
+            [("Could be there", len(coming)),
+             ("Your own at risk", len(ours)),
+             ("Cap space", _fmt_money(space))],
+            team_accent(self.game)))
+        if coming:
+            lay.addWidget(text("The best who could be there",
+                               "text_strong", 15, 700))
+        for start in range(0, min(len(coming), 10), 5):
+            row = QHBoxLayout()
+            row.setSpacing(10)
+            for ovr, club, p in coming[start:start + 5]:
+                worth, picks = price(p)
+                box, inner = tile()
+                box.setCursor(Qt.PointingHandCursor)
+                box.mousePressEvent = left_click(
+                    lambda q=p: self._show_person(q))
+                face = QLabel()
+                pic = portrait(p, 96)
+                if pic is not None:
+                    face.setPixmap(pic)
+                face.setAlignment(Qt.AlignCenter)
+                inner.addWidget(face)
+                for words, tone, px, weight in (
+                        (p.full_name, "text_strong", 14, 700),
+                        (getattr(club, "team_name", ""), "muted", 12, 400),
+                        (f"{player_pos(p)}, {p.age}, {ovr} overall",
+                         "text_soft", 13, 400),
+                        (f"About {_fmt_money(worth)} a year", "gold", 13,
+                         700),
+                        (f"Costs you: {picks}", "text_soft", 12, 400)):
+                    lab = text(words, tone, px, weight)
+                    lab.setAlignment(Qt.AlignCenter)
+                    inner.addWidget(lab)
+                inner.addStretch(1)
+                row.addWidget(box, 1)
+            lay.addLayout(row)
+        row = QHBoxLayout()
+        row.setSpacing(10)
+        if ours:
+            box, inner = tile("Yours they could come for",
+                              "Sign them before July and nobody can.")
+            grid = QGridLayout()
+            grid.setHorizontalSpacing(24)
+            for i, p in enumerate(ours[:8]):
+                grid.addWidget(man_row(
+                    p, f"{player_pos(p)}, {shown_ovr(p, mine)} overall, "
+                    f"worth about {_fmt_money(price(p)[0])}", "text_soft",
+                    self._show_person), i // 2, i % 2)
+            inner.addLayout(grid)
+            inner.addStretch(1)
+            row.addWidget(box, 3)
+        box, inner = tile("What a player costs you",
+                          "The more you pay him a year, the more picks his "
+                          "club gets. They must be your own picks.")
+        grid = QGridLayout()
+        for i, (pay, picks) in enumerate(_compensation_tiers(cap)):
+            grid.addWidget(text(pay.replace(" AAV", "").replace(
+                " – ", " to "), "text_soft", 13), i, 0)
+            grid.addWidget(text(picks, "text_strong", 13, 600), i, 1)
+        inner.addLayout(grid)
+        inner.addStretch(1)
+        row.addWidget(box, 2)
+        lay.addLayout(row)
+        lay.addStretch(1)
+
     # -- data ----------------------------------------------------------
 
     def refresh(self):
@@ -744,6 +877,12 @@ class OfferSheetsScreen(BaseScreen):
                            & ~Qt.ItemIsEnabled)
             self._target_list.addItem(empty)
         n = len(targets)
+        for w in (self._workshop, self._status_lbl, self._timeline_host):
+            w.setVisible(bool(targets))
+        self._waiting.setVisible(not targets)
+        if not targets:
+            safe_call(lambda: self._render_waiting(win_ok, space),
+                      context="offer_sheets/waiting")
         # Empty list capped to its message; expiring-RFA/needs
         # panels below take the space (was a ~300px void).
         self._target_list.setMaximumHeight(185 if not targets
@@ -792,7 +931,7 @@ class OfferSheetsScreen(BaseScreen):
             f"{safe_call(lambda: int(getattr(player, 'age', 0) or 0), 0, context='offer_sheets/_on_select')}, "
             f"{_tier_label(_player_ovr(player), player)}\n"
             f"Rights held by: {tname}\n"
-            f"Engine's market read: {_fmt_money(market)}/yr")
+            f"Worth about {_fmt_money(market)}/yr")
         self._fit_slider()
         # Start the AAV at his market read (desktop behavior).
         aav = max(self._AAV_MIN, min(self._AAV_MAX, market / 1_000_000))
@@ -839,13 +978,13 @@ class OfferSheetsScreen(BaseScreen):
             self._interest_lbl.setText("")
             return
         comp = pv.get("compensation") or {}
-        lines = [f"{'✅' if l['ok'] else '❌'} {l['text']}"
+        lines = [f"{'Have' if l['ok'] else 'Missing'} {l['text']}"
                  for l in comp.get("lines") or []]
         if not lines:
             lines = ["No picks change hands."]
         self._comp_lbl.setText(
             (comp.get("label") or "") + "\n" + "\n".join(lines))
-        checks = [f"{'✅' if c['ok'] else '❌'} {c['text']}"
+        checks = [c["text"]
                   for c in pv.get("checks") or []]
         self._checks_lbl.setText("\n".join(checks))
         try:
@@ -853,7 +992,7 @@ class OfferSheetsScreen(BaseScreen):
             for c in pv.get("checks") or []:
                 row = QHBoxLayout(); row.setSpacing(6)
                 row.addWidget(severity_pill(
-                    "PASS" if c["ok"] else "BLOCKED",
+                    "Fine" if c["ok"] else "Not yet",
                     "good" if c["ok"] else "bad"))
                 lab = QLabel(c["text"]); lab.setWordWrap(True)
                 row.addWidget(lab, 1)
@@ -861,7 +1000,7 @@ class OfferSheetsScreen(BaseScreen):
         except Exception:
             pass
         interest = pv.get("interest") or ""
-        self._interest_lbl.setText(f"📣 {interest}" if interest else "")
+        self._interest_lbl.setText(interest)
         self._present_btn.setEnabled(bool(pv.get("valid")))
         self._present_btn.setToolTip(
             "Present this offer sheet" if pv.get("valid") else
@@ -885,10 +1024,10 @@ class OfferSheetsScreen(BaseScreen):
         self._result_lbl.setText("Presenting…")
         ok, summary = _present(self.game, player, aav, years)
         if ok:
-            self._result_lbl.setText(f"🎉 {summary}")
+            self._result_lbl.setText(summary)
             self._selected = None
             self._detail_lbl.setText("Select a player on the left.")
             self.refresh()
         else:
-            self._result_lbl.setText(f"❌ {summary}")
+            self._result_lbl.setText(summary)
             self._refresh_preview()

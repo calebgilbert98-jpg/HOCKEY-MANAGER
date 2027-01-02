@@ -3190,7 +3190,7 @@ class FantasyDraftScreen(BaseScreen):
             from types import SimpleNamespace
             _pr = QHBoxLayout(); _pr.setSpacing(6)
             _face = QLabel(); _face.setPixmap(avatar_icon(
-                SimpleNamespace(full_name=c["player"],
+                SimpleNamespace(full_name=c["player"], age=c.get("age"),
                                 id=c["player"],
                                 primary_position=c["position"]),
                 col, 28).pixmap(28, 28))
@@ -3309,6 +3309,7 @@ class FantasyDraftScreen(BaseScreen):
                 ch.setSpacing(5)
                 proxy = SimpleNamespace(
                     full_name=pl.get("name", "?"), id=pl.get("id", pl.get("name")),
+                    age=pl.get("age"),
                     primary_position=pl.get("position", ""))
                 face = QLabel(); face.setPixmap(
                     avatar_icon(proxy, size=28).pixmap(28, 28))

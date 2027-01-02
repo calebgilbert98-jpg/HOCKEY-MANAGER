@@ -1046,7 +1046,7 @@ class ScoutingScreen(BaseScreen):
         from native_ui.screens.scout_synthesis_tab import ScoutSynthesisTab
         self._synthesis_tab = ScoutSynthesisTab(
             self.game, self.main_window)
-        self.tabs.addTab(self._synthesis_tab, "Synthesis")
+        self.tabs.addTab(self._synthesis_tab, "Our Draft Board")
         self.tabs.addTab(self._build_staff_tab(), "Scouting Staff")
         self.tabs.addTab(self._build_db_tab(), "Player Database")
 

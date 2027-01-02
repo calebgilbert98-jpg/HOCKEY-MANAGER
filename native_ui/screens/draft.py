@@ -364,6 +364,7 @@ def class_panel(cls, accent, title="Top of the class (scout belief)",
     face = QLabel()
     face.setPixmap(avatar_icon(SimpleNamespace(
         full_name=c.get("name", "?"), id=c.get("id") or c.get("name"),
+        age=c.get("age") or 18,
         primary_position=c.get("position") or ""),
         size=56).pixmap(56, 56))
     face.setFixedSize(56, 56)
@@ -3298,6 +3299,7 @@ class DraftScreen(BaseScreen):
                 from types import SimpleNamespace
                 _face = QLabel(); _face.setPixmap(avatar_icon(
                     SimpleNamespace(full_name=pr.get("name", "?"),
+                                    age=pr.get("age") or 18,
                                     id=pr.get("id", pr.get("name")),
                                     primary_position=pr.get("position", "")),
                     size=32).pixmap(32, 32))

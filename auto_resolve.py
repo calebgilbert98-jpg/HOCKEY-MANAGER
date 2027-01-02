@@ -591,6 +591,12 @@ def auto_fix_salary_cap(team, over_amount, incoming=None):
                   and not _on_any_ir(p)
                   and not _is_nmc(p)
                   and not _is_filler(p)]
+    try:  # a computer club keeps enough men at each position
+        from roster_limits import _human_managed, can_spare
+        if not _human_managed(team):
+            candidates = [p for p in candidates if can_spare(team, p)]
+    except Exception:
+        pass
     safe, risky = rank_demotion_candidates(candidates)
     safe.sort(key=_shed_of, reverse=True)
     demoted = []

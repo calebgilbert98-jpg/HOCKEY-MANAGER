@@ -289,7 +289,7 @@ def test_fix1_frenzy_screen_empty_state_no_crash():
     mw = FakeMainWindow()
     faf_mod.BaseScreen.__init__(screen, game, mw)
     screen.refresh()
-    assert not screen._empty.isHidden()
+    assert not screen._empty_host.isHidden()
     assert screen._cols.isHidden()
 
 
