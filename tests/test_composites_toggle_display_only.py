@@ -78,20 +78,41 @@ def test_toggle_persists_and_gates():
     assert st.get_show_composite_ratings() is False
 
 
+def test_setup_has_the_same_switch_as_settings():
+    """New game setup, under Fog of war: one saved choice, both places."""
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication([])
+    from native_ui.screens import settings as st
+    from native_ui.screens.setup import SetupScreen
+    st.set_setting("ui_preferences", "show_composite_ratings", False)
+    page = SetupScreen(None, NS(show_screen=lambda *_a: None))
+    assert not page._opt_composites.isChecked()
+    page._opt_composites.click()
+    assert st.get_show_composite_ratings() is True
+    page._opt_composites.click()
+    assert st.get_show_composite_ratings() is False
+    st.set_setting("ui_preferences", "show_composite_ratings", True)
+    page.refresh()
+    assert page._opt_composites.isChecked()
+    st.set_setting("ui_preferences", "show_composite_ratings", False)
+    page.deleteLater()
+    app.processEvents()
+
+
 def test_no_consumer_outside_display():
     """No sim/AI/scouting (or any other) module reads the toggle.
 
     Every production .py mentioning the pref/gate must be on the
-    allowlist: the settings screen + store (persist), the player
-    profile (display), and three legacy per-career False records
-    that nothing reads (game_manager/universe_packs/setup)."""
+    allowlist: the settings screen + store and new game setup
+    (persist), the player profile (display), and legacy per-career
+    False records that nothing reads (game_manager/universe_packs)."""
     allow = {
         "native_ui/screens/settings.py",
         "native_ui/screens/player_profile.py",
         "settings_store.py",
         "game_manager.py",          # legacy record, unread
         "universe_packs.py",        # legacy record, unread
-        "native_ui/screens/setup.py",  # legacy record, unread
+        "native_ui/screens/setup.py",  # the same switch
     }
     needles = ("show_composite_ratings", "composites_visible",
                "get_show_composite_ratings")
