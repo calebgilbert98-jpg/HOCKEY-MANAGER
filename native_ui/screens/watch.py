@@ -860,6 +860,8 @@ def _ensure_live_sim(game):
             away_abbr=_abbr(_team_name(away)),
             id_meta=_build_id_meta(home, away),
             finish_alert=None,  # OBS-3: never leak a prior game's alert
+            # Nor its speed: after Sim to End the next one ran off at once.
+            pace_pause=False, pace_rate=PRESENT_RATE,
         )
         global _finish_relay
         if _finish_relay is None:
@@ -1522,6 +1524,7 @@ class WatchScreen(BaseScreen):
 
     def __init__(self, game, main_window, parent=None):
         self._watching = False
+        self._shown_sim = None      # the game this page is set up for
         self._paused = False
         self._finished = False
         self._speed = 1.0  # Lane C clean default (was 2x)
@@ -2003,8 +2006,13 @@ class WatchScreen(BaseScreen):
             print(f"[watch] refresh failed: {e}")
 
     def _attach(self):
-        if not self._watching:
+        with _watch_lock:
+            sim = _watch["sim"]
+        # Per game, not per visit: the second game watched in a session
+        # used to open on the first one's score, feed and dead buttons.
+        if not self._watching or sim is not self._shown_sim:
             self._watching = True
+            self._shown_sim = sim
             self._finished = False
             self._paused = False
             self._fast_forward = False

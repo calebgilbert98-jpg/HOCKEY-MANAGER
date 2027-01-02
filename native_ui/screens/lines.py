@@ -197,17 +197,42 @@ def _vivid_accent(tc):
     return max(cands, key=_score)
 
 
-# Key attributes per position group for the card mini-bars (NHL 14's
-# bottom info panel, folded onto the nameplate). Direct Player fields;
-# a missing/zero attribute hides its bar instead of faking a value.
+# The five attributes every card shows, in this order, by position
+# (Chris's list, board PD-100). Single attributes only: "shooting" and
+# "goaltending" are averages, and averages stay hidden.
+# A missing/zero attribute hides its bar instead of faking a value.
 _CARD_ATTRS = {
-    "F": (("SHT", "shooting"), ("PAS", "passing"),
-          ("SKT", "skating"), ("DEF", "defensive_awareness")),
-    "D": (("DEF", "defensive_awareness"), ("CHK", "checking"),
-          ("PAS", "passing"), ("SKT", "skating")),
-    "G": (("GOA", "goaltending"), ("REF", "reflexes"),
-          ("POS", "positioning"), ("REB", "rebound_control")),
+    "C": (("FO", "Faceoffs", "faceoffs"),
+          ("PAS", "Passing", "passing"),
+          ("DEF", "Defensive Awareness", "defensive_awareness"),
+          ("CHK", "Checking", "checking"),
+          ("IQ", "Hockey IQ", "hockey_iq")),
+    "W": (("ACC", "Shot Accuracy", "shooting_accuracy"),
+          ("ONE", "One Timer", "one_timer"),
+          ("SPD", "Speed", "speed"),
+          ("OTP", "Off The Puck", "off_the_puck"),
+          ("FCK", "Forechecking", "forechecking")),
+    "D": (("DEF", "Defensive Awareness", "defensive_awareness"),
+          ("CHK", "Checking", "checking"),
+          ("PAS", "Passing", "passing"),
+          ("SKT", "Skating", "skating"),
+          ("BLK", "Shot Blocking", "shot_blocking")),
+    "G": (("REF", "Reflexes", "reflexes"),
+          ("POS", "Positioning", "positioning"),
+          ("REB", "Rebound Control", "rebound_control"),
+          ("GLV", "Glove Hand", "glove_hand"),
+          ("PUK", "Puck Handling", "puck_handling")),
 }
+
+
+def card_attributes(player):
+    """(short label, full name, field) for the player's own position."""
+    group = _pos_group(player)
+    if group == "F":
+        pos = _pos_key(getattr(player, "primary_position", None)
+                       or getattr(player, "position", "")).upper()
+        group = "C" if pos.startswith("C") else "W"
+    return _CARD_ATTRS[group]
 
 
 def _attr_value(player, field):
@@ -231,7 +256,7 @@ def _bar_color(value):
 class _AttrBar(QWidget):
     """One labelled attribute mini-bar (label · track · value)."""
 
-    def __init__(self, label, value, parent=None):
+    def __init__(self, label, value, parent=None, name=None):
         super().__init__(parent)
         self._value = value
         lay = QHBoxLayout(self)
@@ -252,7 +277,8 @@ class _AttrBar(QWidget):
         num.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         style_text(num, _ovr_color(value), 11, 800)
         lay.addWidget(num)
-        self.setToolTip(f"{label} {int(round(value))}")
+        self.setToolTip(f"{name or label} {int(round(value))}")
+        self.setAccessibleName(self.toolTip())
 
     def paintEvent(self, event):
         super().paintEvent(event)
@@ -269,6 +295,25 @@ class _AttrBar(QWidget):
         p.setBrush(QColor(_bar_color(self._value)))
         p.drawRoundedRect(fill, 3.5, 3.5)
         p.end()
+
+
+class _AttrCell(QWidget):
+    """The same attribute on a short card: number over its label."""
+
+    def __init__(self, label, value, name):
+        super().__init__()
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        num = QLabel(str(int(round(value))))
+        style_text(num, _ovr_color(value), 14, 800)
+        lab = QLabel(label)
+        style_text(lab, "muted2", 10, 700)
+        for w in (num, lab):
+            w.setAlignment(Qt.AlignCenter)
+            lay.addWidget(w)
+        self.setToolTip(f"{name} {int(round(value))}")
+        self.setAccessibleName(self.toolTip())
 
 
 class _ChemBar(QWidget):
@@ -392,7 +437,7 @@ class LineSlot(QFrame):
         self.on_hover = None  # (slot) -> bottom info strip update
         self.setObjectName("line-slot")
         self.setCursor(Qt.PointingHandCursor)
-        self.setMinimumHeight(118)
+        self.setMinimumHeight(158)  # name to numbers, nothing squashed
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.setContextMenuPolicy(Qt.CustomContextMenu)
         self.customContextMenuRequested.connect(self._on_context_menu)
@@ -480,6 +525,10 @@ class LineSlot(QFrame):
         self._attrs_lay = QVBoxLayout()
         self._attrs_lay.setSpacing(3)
         layout.addLayout(self._attrs_lay)
+        self._cells_lay = QHBoxLayout()
+        self._cells_lay.setSpacing(2)
+        layout.addLayout(self._cells_lay)
+        self._fit_height()
         self._apply_card_style()
 
     @staticmethod
@@ -538,16 +587,25 @@ class LineSlot(QFrame):
     # -- interaction -----------------------------------------------------------
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        # Short windows: drop the attribute bars (and shrink the
-        # disc) instead of squeezing labels into each other.
-        compact = self.height() < 185
-        if compact != getattr(self, "_compact", False):
-            self._compact = compact
-            for i in range(self._attrs_lay.count()):
-                w = self._attrs_lay.itemAt(i).widget()
+        self._fit_height()
+
+    # Five bars need this much card; below it the five show as a strip.
+    BARS_FROM = 240
+
+    def _fit_height(self):
+        """The five attributes always show: bars on a tall card, a strip
+        of numbers on a short one (which also drops the line repeating
+        the overall and the fit, and shrinks the disc)."""
+        compact = self.height() < self.BARS_FROM
+        for lay, on in ((self._attrs_lay, not compact),
+                        (self._cells_lay, compact)):
+            for i in range(lay.count()):
+                w = lay.itemAt(i).widget()
                 if w is not None:
-                    w.setVisible(not compact)
-            size = 40 if compact else 52
+                    w.setVisible(on)
+        self._meta.setVisible(not compact)
+        size = 40 if compact else 52
+        if self._disc.width() != size:
             self._disc.setFixedSize(size, size)
             self._paint_disc()
 
@@ -578,6 +636,7 @@ class LineSlot(QFrame):
     def set_player(self, player):
         self.player = player
         clear_layout(self._attrs_lay)
+        clear_layout(self._cells_lay)
         if player:
             name = getattr(player, "full_name", "?")
             self._name.setText(name)
@@ -627,10 +686,13 @@ class LineSlot(QFrame):
                 self._inj.show()
             else:
                 self._inj.hide()
-            for lab, field in _CARD_ATTRS[_pos_group(player)]:
+            for lab, full, field in card_attributes(player):
                 value = _attr_value(player, field)
                 if value is not None:
-                    self._attrs_lay.addWidget(_AttrBar(lab, value))
+                    self._attrs_lay.addWidget(
+                        _AttrBar(lab, value, name=full))
+                    self._cells_lay.addWidget(
+                        _AttrCell(lab, value, full), 1)
         else:
             self._name.setText("— empty —")
             self._arch.setText("")
@@ -642,6 +704,7 @@ class LineSlot(QFrame):
             self._meta2.setText("")
             self._fit_pill.hide()
             self._inj.hide()
+        self._fit_height()
         self._paint_disc()
         self._apply_card_style()
 
@@ -792,9 +855,10 @@ class LineEditorTab(QWidget):
                 1, 1, 1, 4)
             placed_rows.add(1)
         if 2 not in placed_rows and self._situation() == "ev":
-            grid.addWidget(self._ghost(
-                "GOALIES — set on the Goalies tab", "goalies"), 2, 2, 1, 2)
-            placed_rows.add(2)
+            # Slim, so the skaters' cards have the room.
+            g = self._ghost("GOALIES — set on the Goalies tab", "goalies")
+            g.setFixedHeight(42)
+            grid.addWidget(g, 2, 2, 1, 2)
         for row in range(3):
             if tab_id == "goalies":
                 grid.setRowStretch(row, 1 if row == 2 else 0)
@@ -1140,7 +1204,9 @@ class LineEditorTab(QWidget):
             pill.setObjectName("inj-marker")
             style_pill(pill, semantic("bad"), size=10, weight=900,
                        bg=TOKENS["danger_bg"])
-            lay.addWidget(pill)
+            # Under his number: beside the name, a long one pushed the
+            # overall off the edge of the list.
+            names.addWidget(pill, 0, Qt.AlignLeft)
         ovr = int(round(_player_overall(p)))
         ovr_lbl = QLabel(str(ovr))
         style_text(ovr_lbl, _ovr_color(ovr), 16, 900)

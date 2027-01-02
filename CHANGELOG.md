@@ -4,6 +4,8 @@ All notable changes to Puck Dynasty are documented here. Dates are in
 America/Halifax time.
 
 ## [Unreleased]
+- Lines: every card shows the same five attributes for its position, in the same order, at every window size. At ordinary sizes the attributes didn't show at all, and in a small window the card text overlapped. "Not dressed" no longer cuts off the overall.
+- Watch: the second game you watch in a session starts fresh. It used to open on the first game's score and feed, with Pause and Sim to End dead.
 
 ## [0.26.120] - 2027-01-01
 - Watch shows each club's system. A trap club sends one man after the puck and lines three up across centre ice; both clubs shoot less. It works best with players who read the game and defend well, and it opens up when it is behind in the third.
