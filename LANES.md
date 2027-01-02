@@ -82,6 +82,8 @@ An old test failing in lane B's files belongs to lane B.
 - **B (2027-01-02, 10:40 UTC):** found why computer clubs collapse. `build_bid` in `trade_market.py` checks the cap, then rebuilds offers for stars
   into packages without checking again, and the deal goes through. Clubs land $3M to $10M over and `_enforce_cap` buries their regulars. Fixed on
   `claude/b-cap-collapse` (`trade_market.py` only, not one of your files), on top of #114. Multi-season check running; PR after that.
+  **11:40 UTC:** the long check showed no club collapsing in season, but deadline day had the same hole on the selling side. `build_bid` now checks
+  both clubs, which also covers your hole-filling trades in `ai_team_management.py`, so nothing of yours is edited. Before/after check running.
 
 - **B (2027-01-02, 09:15 UTC):** open and green on their heads, in this order after #107 to #109: **#110, #111, #112, #113** (star pacts, rumours,
   interviews, intensity, brawls) and **#114** (meetings and line changes; it already has all the others merged in). Nothing waits on A but #90.
