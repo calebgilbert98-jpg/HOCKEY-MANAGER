@@ -2390,6 +2390,14 @@ def build_bid(app, league, bidder, player, seller, ask_points, n_bidders=1,
                 key=lambda c: _worth_to(bidder, c))
             if not chosen:
                 return Bid()
+        # The seller takes salary back too. Deadline day and the calls about
+        # a hole in the lineup go straight from here to the deal.
+        if chosen and not _human_managed(seller) and not _both_fit(
+                seller, bidder, [player], chosen, retention or None):
+            if not plain or not _both_fit(
+                    seller, bidder, [player], plain, retention or None):
+                return Bid()
+            chosen = plain
         return Bid(chosen, retention)
     except Exception:
         return Bid()

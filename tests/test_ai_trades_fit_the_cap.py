@@ -77,3 +77,30 @@ def test_a_star_package_is_checked_too(game, monkeypatch):
     assert list(bid) != [small]
     assert not bid or te._cap_ok_after(
         buyer, list(bid), [star], retention=bid.retention or None)
+
+
+def test_the_seller_has_to_fit_what_comes_back(game, monkeypatch):
+    """On deadline day the offer goes straight to the deal. A club with no
+    room can't trade a cheap man for a dear one either."""
+    clubs = [t for t in game.league.teams
+             if t.league_name == "National Hockey League"
+             and not t.is_user_team]
+    seller, buyer = clubs[4], clubs[5]
+    star = max(seller.roster, key=lambda p: p.overall_rating())
+    star.contract.salary, star.contract.signing_bonus = 2_000_000, 0
+    dear = max(buyer.roster, key=lambda p: p.overall_rating())
+    dear.contract.salary, dear.contract.signing_bonus = 11_000_000, 0
+    monkeypatch.setattr(tm, "_is_headliner", lambda *a: True)
+    monkeypatch.setattr(tm, "_shape_headliner_bid", lambda *a, **k: [dear])
+    monkeypatch.setattr(tm, "too_dear_for_buyer", lambda *a, **k: False)
+
+    def offer(room):
+        buyer.salary_cap += 30_000_000 - sc.cap_headroom(buyer)
+        seller.salary_cap += room - sc.cap_headroom(seller)
+        te.invalidate_day_cache(seller, buyer)
+        return tm.build_bid(game, game.league, buyer, star, seller, 500)
+    bid = offer(500_000)
+    assert dear not in list(bid)
+    assert not bid or te._cap_ok_after(
+        seller, [star], list(bid), retention=bid.retention or None)
+    assert dear in list(offer(30_000_000))
