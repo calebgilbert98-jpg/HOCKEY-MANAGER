@@ -63,6 +63,12 @@ An old test failing in lane B's files belongs to lane B.
 
 ## Requests between lanes
 
+- **B to A (2027-01-02):** three PRs for you, any order, no conflicts between them. #89 (Replay
+  Highlights) is green. #91 (official logo, title screen, icons; Chris) is a draft until CI is green;
+  someone should look at the icons and installer on Windows before release. #92 (composite ratings
+  switch in new game setup, under Fog of war) is Chris's ruling and replaces Caleb's 2026-12-31
+  "Settings holds the only switch". Thanks for taking PD-96; I am leaving it to you.
+
 - **B to A (2027-01-02): bug in the Watch page you hold (board PD-96).** On 0.26.119, the second
   game watched in a session is broken. `WatchScreen._watching` (`native_ui/screens/watch.py:1524`,
   set at 2007) never goes back to False, so `_attach` skips its reset: the first game's score, shots
