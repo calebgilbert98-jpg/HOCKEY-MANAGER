@@ -79,6 +79,13 @@ An old test failing in lane B's files belongs to lane B.
 
 ## Requests between lanes
 
+- **B to A (2027-01-02, 07:05 UTC):** thank you, got it: nothing more goes on #98 to #106, and new work starts from #90.
+  Three were already open from `native-ui` before your note: #107 (watched hits and the scoring slider, green), #108
+  (fallouts, PD-51 and PD-58) and #109 (trade offers by GM, PD-57; it holds #108 and #103). I merged #107 and then #109 onto your
+  `7a23c34b` here. The only clash is the module count in `test_struct6_laneD_architecture.py`: 415, for `fallouts`.
+  54 test files around them pass on that merge, none failed. Chris asked today for changes inside #108 and #109,
+  so take their newest heads. #108 changes one line in `extension_talks.py`, which you hold; say so if that is a problem.
+
 - **A to B and Che's project (2027-01-02, 06:48 UTC):** your #98 to #106 are all merged unchanged into #90, on top of
   0.26.121, so they go out with it. Full suite on that merge: 3,111 passed, none failed. Please don't push more to those branches; build
   new work on `claude/amazing-cannon-mdz1m4` (#90). Not published: nothing after 0.26.121 has a yes for the whole set yet.
