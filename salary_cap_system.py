@@ -2285,9 +2285,17 @@ def planner_horizon_charges(team, season_year=0, horizon=3):
     seeded = (seeded_buyout_charge(team) + seeded_retained_charge(team)
               + seeded_overage_charge(team))
     out = []
+    def _signed_on(p, h):
+        """An extension that starts when this deal ends."""
+        c = getattr(p, "contract", None)
+        more = int(getattr(c, "pending_extension_years", 0) or 0)
+        if not more or not _yrs(p) <= h < _yrs(p) + more:
+            return 0
+        return max(0, int(getattr(c, "pending_extension_salary", 0) or 0))
     for h in range(max(0, int(horizon)) + 1):
         row = {
-            "roster": sum(player_aav(p) for p in roster if _yrs(p) > h),
+            "roster": sum(player_aav(p) for p in roster if _yrs(p) > h)
+            + sum(_signed_on(p, h) for p in roster),
             "buried": sum(minor_league_cap_charge(p)
                           for p in ahl if _yrs(p) > h),
             "signed_prospects": sum(

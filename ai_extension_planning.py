@@ -502,8 +502,17 @@ class ExtensionPlan:
     queue: List[Dict[str, Any]] = field(default_factory=list)
     reserved: int = 0
     discretionary: int = 0
+    room_next: int = 0      # next season's cap less the money already promised
     crunch: bool = False
     reasoning: List[str] = field(default_factory=list)
+
+
+def _signed_on(player) -> int:
+    """The salary of an extension he has signed that hasn't started yet."""
+    c = getattr(player, "contract", None)
+    if not int(getattr(c, "pending_extension_years", 0) or 0):
+        return 0
+    return int(getattr(c, "pending_extension_salary", 0) or 0)
 
 
 def _priority_of_strategy(strategy) -> str:
@@ -576,7 +585,7 @@ def plan(team, identity=None, strategy=None,
         if not piece:
             continue
         yr = _years_remaining(p)
-        if yr not in (0, 1, 2):
+        if yr not in (0, 1, 2) or _signed_on(p):
             continue
         proj = project_extension_cost(p, ask_fn, identity, cap_ceiling) \
             if ask_fn else 0
@@ -600,9 +609,16 @@ def plan(team, identity=None, strategy=None,
     expiring_now = sum(_current_salary(p) for (p, s, piece) in scored
                        if _years_remaining(p) <= 1)
     signed_beyond = sum(1 for (p, s, piece) in scored
-                        if _years_remaining(p) >= 2)
+                        if _years_remaining(p) >= 2 or _signed_on(p))
     fill_need = max(0, 20 - signed_beyond - resigned)
-    committed_next = max(0, current_charge - expiring_now)
+    # An extension already signed is next year's money too.
+    promised = sum(_signed_on(p) for (p, s, piece) in scored)
+    committed_next = max(0, current_charge - expiring_now) + promised
+    # A deal that has already run out is off this year's charge.
+    ending = sum(_current_salary(p) for (p, s, piece) in scored
+                 if _years_remaining(p) == 1)
+    ep.room_next = int(cap_ceiling - max(0, current_charge - ending) - promised
+                       - max(0, 20 - signed_beyond) * league_min)
     need_next = committed_next + reserved + fill_need * league_min
     ep.discretionary = int(cap_ceiling - need_next)
     ep.crunch = ep.discretionary < league_min

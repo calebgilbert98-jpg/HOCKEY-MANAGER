@@ -4434,6 +4434,9 @@ class AITeamManager:
         _plan0 = self._ext_plans.get(team.team_name)
         _plan_remaining = int(_plan0.discretionary) if _plan0 is not None \
             else 10 ** 12
+        # Every deal signed today starts on the same July 1.
+        _room_next = int(_plan0.room_next) if _plan0 is not None \
+            else 10 ** 12
         if _plan0 is not None:
             _order = {id(q["player"]): i for i, q in enumerate(_plan0.queue)}
             expiring_players.sort(key=lambda p: _order.get(id(p), 10 ** 6))
@@ -4525,6 +4528,13 @@ class AITeamManager:
                     # The forward book has this money earmarked for the
                     # core's upcoming raises -- not for depth today.
                     continue
+                # Even a star has to fit next year, next to everyone else
+                # who is already signed for it. The best come first.
+                if int(getattr(player.contract, "years_remaining", 0)
+                       or 0) == 1:
+                    if _offer_e > max(0, _room_next):
+                        continue
+                    _room_next -= _offer_e
                 if not _is_piece_e:
                     _plan_remaining -= _offer_e
                 decision = AIDecision(
