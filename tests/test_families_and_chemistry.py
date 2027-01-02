@@ -270,22 +270,32 @@ def test_it_survives_a_save(clubs):
 
 def test_two_big_egos_fall_out_after_a_few_cups(clubs):
     """Chris, 2027-01-02: Shaq and Kobe."""
-    def star(name, big=True, seasons=0, cups=0):
+    def star(name, big=True, seasons=0, cups=0, wants="ice_time",
+             works=50):
         high, low = (95, 30) if big else (62, 88)
         return NS(id=name, full_name=name, first_name=name, last_name=name,
                   overall_rating=lambda: 91, confidence=high,
                   selfishness=high - 10 if big else 30, flair=90 if big else 55,
                   base_controversy=70 if big else 8, teamwork=low,
                   stanley_cups=cups, nationality="USA", team_name="LAK",
+                  ambition=wants, work_ethic=works, determination=works,
+                  discipline=works, leadership=works,
                   relationships={}, season_history=[
                       {"season": 2026 + n, "team": "LAK"}
                       for n in range(seasons)])
 
     def drift(**kw):
-        return pc.two_egos(star("shaq", **kw), star("kobe", **kw))
+        return pc.two_egos(star("shaq", **kw),
+                           star("kobe", **{"works": 90, **kw}))
     assert drift() == 0 < drift(seasons=3) < drift(seasons=3, cups=3)
     assert drift(seasons=4, cups=3) > 80
     assert drift(big=False, seasons=8, cups=3) < 5
+    # The same kind of man, or one who is happy as the 1B: no trouble.
+    assert drift(seasons=4, cups=3, works=90) < 20
+    assert pc.two_egos(star("a", seasons=4, cups=3),
+                       star("b", seasons=4, cups=3, works=90,
+                            wants="cup")) < .7 * drift(seasons=4, cups=3)
+    assert drift(seasons=4, cups=3, wants="cup") < 35
     assert pc.two_egos(star("shaq", seasons=5, cups=3),
                        star("pro", big=False, seasons=5, cups=3)) < 30
     men = [p for t in clubs for p in t.roster]

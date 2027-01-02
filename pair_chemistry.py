@@ -108,6 +108,21 @@ def ego(player) -> float:
     return max(0.0, min(1.0, size)) * max(0.0, min(1.0, (want - .44) / .22))
 
 
+#: How much of his own glory he needs, by ambition. For a man who wants
+#: the Cup, being the second star on a winner is enough.
+GLORY = {"ice_time": 1.0, "money": .85, "home": .35, "cup": .25,
+         "stability": .20, "good_life": .20}
+
+
+def _unlike(a, b) -> float:
+    """0-1: how different two men are in how they go about it."""
+    names = ("work_ethic", "determination", "discipline", "flair",
+             "leadership", "base_controversy")
+    gaps = [abs(float(getattr(a, n, 60) or 0) - float(getattr(b, n, 60) or 0))
+            for n in names]
+    return max(0.0, min(1.0, (sum(gaps) / len(gaps) - 4.0) / 14.0))
+
+
 def _seasons_together(a, b) -> int:
     def years(p):
         return {(row.get("season"), row.get("team"))
@@ -117,11 +132,15 @@ def _seasons_together(a, b) -> int:
 
 def two_egos(a, b) -> float:
     """How far two big egos at one club drift apart, in relationship
-    points. Nothing in the first year. It grows with every season and
-    every Cup, when there is credit to fight over (Chris: Shaq and Kobe).
-    What they have on the ice is not touched by it."""
-    both = ego(a) * ego(b)
-    if both < .05:
+    points. It takes two who both need it to be their team, and who are
+    different men; if one of them is happy as the 1B on a winner, there is
+    no fight (Chris). Nothing in the first year. It grows with every
+    season and every Cup, when there is credit to fight over, as with
+    Shaq and Kobe. What they have on the ice is not touched by it."""
+    both = ego(a) * ego(b) * _unlike(a, b)
+    for man in (a, b):
+        both *= GLORY.get(getattr(man, "ambition", ""), .4)
+    if both < .04:
         return 0.0
     seasons = _seasons_together(a, b)
     cups = min(int(getattr(a, "stanley_cups", 0) or 0),
