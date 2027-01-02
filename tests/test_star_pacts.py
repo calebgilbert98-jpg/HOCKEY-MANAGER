@@ -52,7 +52,10 @@ def three(clubs):
 def talks(game, seeds=40):
     out = []
     for seed in range(seeds):
-        game.league._pacts_year = None
+        game.league._pacts_year = None      # the same winter, afresh
+        for t in game.league.teams:
+            for p in t.roster:
+                p.pact = None
         out += sp.plot(game.league, random.Random(seed))
     return out
 
@@ -125,7 +128,9 @@ def months(game, n=60):
     import rumour_mill as rm
     out = []
     for seed in range(n):
-        game.league.rumours_told = []
+        for t in game.league.teams:
+            for p in t.roster:
+                p.last_rumour = None
         out += rm.monthly(game.league, random.Random(seed))
     return out
 
@@ -202,3 +207,13 @@ def test_the_game_tells_them_once_a_month_in_the_season(game):
             assert (len(told) > count) == (month == 11)
     finally:
         game.current_date, game.add_news = was
+
+
+def test_loading_a_save_does_not_start_it_all_again():
+    """The league's own note of it isn't saved; what is on the men is."""
+    import star_pacts
+    from types import SimpleNamespace as NS
+    man = NS(pact={"mates": [2], "names": ["B"], "year": 2030}, id=1)
+    club = NS(team_name="A", league_name="National Hockey League",
+              roster=[man])
+    assert star_pacts.plot(NS(season_year=2030, teams=[club])) == []
