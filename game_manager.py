@@ -1295,8 +1295,12 @@ NHL League Office""",
         # Deterministic from the career seed; records persist in the
         # rivalry ledger wholesale, old saves never reach here.
         try:
-            from reputation_system import seed_gm_respect, seed_reputations
+            from reputation_system import (
+                bonds_monthly, seed_gm_respect, seed_reputations)
             seed_reputations(teams)
+            bonds_monthly([t for t in teams if t.league_name
+                           == "National Hockey League"],
+                          league, "before", months=12)
             n = seed_gm_respect(rivs, teams,
                                 seed=getattr(self, "rng_seed", None))
             if n:

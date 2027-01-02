@@ -1421,6 +1421,9 @@ def room_implications_monthly_tick(app) -> int:
     except Exception:
         return 0
     seed_reputations(teams)     # careers begun before new games did this
+    bonds_monthly([t for t in teams if getattr(
+        t, "league_name", "") == "National Hockey League"],
+        league, _now().isoformat()[:7])
     for team in teams:
         try:
             if getattr(team, "league_name",
@@ -4417,8 +4420,85 @@ def nudge_relationship(a: Any, b: Any, delta: int,
         pass
 
 
+def _units(lineup: Any) -> Dict[int, str]:
+    """{id(player): his line or pair}, from either way a lineup is stored
+    (F1_LW and D2_L, or LW1 and D3)."""
+    units: Dict[int, str] = {}
+    slots = sorted((lineup or {}).items(), key=lambda kv: "_" not in str(kv[0]))
+    for slot, man in slots:
+        paired = re.fullmatch(r"([FD])(\d)_(?:LW|C|RW|L|R)", str(slot))
+        flat = re.fullmatch(r"(LW|C|RW|D)(\d)", str(slot))
+        if man is None or not (paired or flat):
+            continue
+        kind, number = (paired or flat).groups()
+        if flat and kind == "D":
+            number = (int(number) + 1) // 2
+        units.setdefault(id(man), f"{kind if kind == 'D' else 'F'}{number}")
+    return units
+
+
+def _where_they_settle(a: Any, b: Any, bond: Dict[str, Any],
+                       unit_of: Dict[int, str]) -> float:
+    """What a pair drifts towards. Most teammates are colleagues, around 0.
+    Shared standing, temper and a line pull up, a clash pulls down, and some
+    people just click or don't: that part is fixed for the pair. Real rifts
+    need more than that, so the low side is flatter."""
+    chance = _r_pair(a, b)
+    unit = unit_of.get(id(a))
+    level = (bond["friendship"] - bond["rivalry"] - 36
+             + chance.gauss(0, 19)
+             + (9 if unit and unit == unit_of.get(id(b)) else 0))
+    if b.id in (getattr(a, "family_ids", None) or ()):
+        return max(level, 75.0)     # brothers
+    return level if level > 0 else level * 0.6
+
+
+def _r_pair(a: Any, b: Any):
+    import random as _r
+    return _r.Random("bond-%s-%s" % tuple(sorted((str(a.id), str(b.id)))))
+
+
+#: Share of a bond or a grudge that is left after a month apart.
+APART_KEEPS = 0.97
+
+
+def bonds_monthly(teams: List[Any], league: Any, month: str,
+                  months: int = 1) -> None:
+    """Once a month: teammates grow closer or fall out, and men who no
+    longer share a room drift back towards strangers."""
+    for team in teams or []:
+        roster = list(getattr(team, "roster", None) or [])
+        here = {p.id for p in roster}
+        for p in roster:
+            bonds = _ensure_relationships(p)
+            family = set(getattr(p, "family_ids", None) or ())
+            for other, value in list(bonds.items()):
+                if other in here or other in family:
+                    continue
+                left = int(value * APART_KEEPS ** months)
+                if abs(left) < 3:
+                    del bonds[other]
+                else:
+                    bonds[other] = left
+        news = evolve_relationships(
+            roster, league, months, lineup=getattr(team, "lineup", None),
+            seed="bonds-%s-%s" % (getattr(team, "team_name", ""), month))
+        if months > 1:
+            continue            # the years before the career: no news
+        for item in news[:3]:
+            one, two = (getattr(item[k], "full_name", "A player")
+                        for k in ("a", "b"))
+            friends = item["kind"] == "friendship"
+            record_team_event(
+                team, "bond",
+                f"{one} and {two} have become close." if friends else
+                f"{one} and {two} are not speaking to each other.",
+                tone="up" if friends else "down")
+
+
 def evolve_relationships(roster: List[Any], league: Any = None,
-                         months: int = 1, seed: Optional[int] = None) -> List[Dict[str, Any]]:
+                         months: int = 1, seed: Any = None,
+                         lineup: Any = None) -> List[Dict[str, Any]]:
     """Monthly roll: friendships and rivalries form and deepen on their own.
     Returns notable new developments for the dynamics feed."""
     import random as _r
@@ -4427,6 +4507,7 @@ def evolve_relationships(roster: List[Any], league: Any = None,
         _ensure_relationships(p)
     tiers = team_hierarchy(roster)
     tier_of = {id(p): t for t, ps in tiers.items() for p in ps}
+    unit_of = _units(lineup)
     league_rivs = list(getattr(league, "rivalries", []) or []) if league else []
     notable: List[Dict[str, Any]] = []
     for i, a in enumerate(roster):
@@ -4434,11 +4515,12 @@ def evolve_relationships(roster: List[Any], league: Any = None,
             try:
                 bl = bond_likelihood(a, b, tier_of)
                 cur = a.relationships.get(b.id, 0)
-                target = bl["friendship"] - bl["rivalry"]
+                target = _where_they_settle(a, b, bl, unit_of)
                 lr = rivalry_between(league_rivs, a, b) if league_rivs else None
                 if lr:
                     target = min(target, -lr["intensity"])
-                rate = 0.12 * months * (1.6 if lr else 1.0)  # bad blood festers fast
+                # Bad blood festers fast.
+                rate = 1 - (1 - 0.12 * (1.6 if lr else 1.0)) ** months
                 step = (target - cur) * rate + rng.uniform(-3, 3)
                 new = max(-100, min(100, round(cur + step)))
                 a.relationships[b.id] = new
