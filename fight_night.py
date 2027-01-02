@@ -230,6 +230,11 @@ class FightNight(EventContext):
                 f"{hitter.full_name} injured {victim.full_name} ({injury}) "
                 f"with a {'dirty' if dirty else 'body check'} hit")
 
+    def wear(self):
+        """What tonight takes out of everybody's legs (game_intensity)."""
+        import game_intensity
+        return game_intensity.wear(self)
+
     def pairs(self):
         """Who fought whom, by name."""
         return [(f["player"].full_name, f["opponent"].full_name)
