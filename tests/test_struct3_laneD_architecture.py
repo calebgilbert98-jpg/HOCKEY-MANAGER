@@ -47,7 +47,7 @@ if ROOT not in sys.path:
 # each is reachable only through its host screen.
 SCREEN_HELPERS = {"base", "depth_common", "fog_display",
                   "season_meeting_helpers",
-                  "room_tab", "systems_common",
+                  "room_tab", "groups_tab", "talk_tab", "systems_common",
                   "spice", "club_finances_tab", "universe_packs",
                   "scout_synthesis_tab", "availability_rows",
                   "lineup_source", "tactical_report_tab"}

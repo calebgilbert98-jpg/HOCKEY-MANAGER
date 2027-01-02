@@ -1218,7 +1218,7 @@ def _affinity_from_features(fa: tuple, fb: tuple, rel_c: float) -> int:
 
 def form_cliques(team: Any, min_size: int = 3,
                  extra: Any = None) -> List[Dict[str, Any]]:
-    """Group the room by FM24-style social affinity.
+    """Group the room by who gets on with whom.
 
     Greedy clustering on pairwise affinity: seed the tightest pair, then
     admit a player only while he's at least as close to the group as its
@@ -1801,6 +1801,45 @@ def talk_fit(tone: str, score_state: str, situation: str = "pregame",
     return fit
 
 
+#: How a man takes a talk, by personality: what reaches him, what loses
+#: him, and the words for it. Each tone gains as many as it loses, so no
+#: tone is the right one for every room.
+TALK_TASTE = {
+    "Driven": ("fired-up", "cautious", "Wants to be challenged"),
+    "Professional": ("calm", "fired-up", "Wants a clear plan, not noise"),
+    "Laid-back": ("calm", "fired-up", "Switches off when voices rise"),
+    "Volatile": ("fired-up", "cautious", "Feeds off emotion"),
+    "Loyal": ("cautious", "fired-up", "Wants everyone to do his job"),
+    "Ambitious": ("fired-up", "calm", "Wants to hear it matters"),
+}
+
+
+def talk_taste(team: Any, player: Any, speaker: str = "coach"):
+    """({tone: pull}, words): how he takes each tone right now, from -2
+    (loses him) to +2 (reaches him), and what there is to know of him."""
+    from manager_career import get_player_personality
+    likes, hates, words = TALK_TASTE.get(
+        get_player_personality(player), ("calm", "fired-up", ""))
+    pull = {t: (t == likes) - (t == hates) for t in TONES}
+    morale = getattr(player, "morale", 70)
+    if morale is not None and morale < 45:
+        pull["fired-up"] -= 1
+        pull["calm"] += 1
+        words = "Low on confidence. Needs a quiet word"
+    if speaker == "coach":
+        try:
+            import reputation_system as _rs
+            heard = _rs.player_coach_response(
+                player, _room_head_coach(team), {"team": team})["label"]
+        except Exception:
+            heard = ""
+        if heard in ("Tuning out", "Quit on coach"):
+            pull = {t: v - 1 - (heard == "Quit on coach")
+                    for t, v in pull.items()}
+            words = "Has stopped listening to the coach"
+    return {t: max(-2, min(2, v)) for t, v in pull.items()}, words
+
+
 def give_talk(team: Any, tone: str, context: Dict[str, Any],
               speaker: str = "coach", rng: Any = None,
               day_key: Any = None,
@@ -1872,20 +1911,28 @@ def give_talk(team: Any, tone: str, context: Dict[str, Any],
 
     # The room absorbs it. A good talk always helps tonight, but it only
     # lifts the mood for good about once a week: it was every day before.
-    if lasting and room > 0:
+    heard: Dict[str, Any] = {}
+    if lasting and not repeat:
         import reputation_system as _rs
-        if _rs.action_wait(team, "talk_lift"):
-            room = 0
-        else:
-            _rs.use_action(team, "talk_lift")
-    if lasting:
+        lift = not _rs.action_wait(team, "talk_lift")
+        raised = False
         for p in _roster(team):
-            _bump(p, room)
+            pull, _words = talk_taste(team, p, speaker)
+            change = room + pull[tone]
+            heard[str(_pid(p))] = change
+            if change < 0 or lift:
+                _bump(p, change)
+                raised = raised or change > 0
+        if raised:
+            _rs.use_action(team, "talk_lift")
 
     record = {"tone": tone, "speaker": speaker, "speaker_name": speaker_name,
               "outcome": outcome, "boost": boost, "note": note,
               "context": dict(context), "day_key": day_key,
               "repeat": bool(repeat)}
+    if heard:
+        record["heard"] = heard
+        dr["last_talk"] = record
     try:
         if situation == "intermission":
             dr["intermission"] = record
@@ -1893,9 +1940,13 @@ def give_talk(team: Any, tone: str, context: Dict[str, Any],
             dr["pregame"] = record
     except Exception:
         pass
-    if not repeat:
-        _log(team, f"{speaker_name.title()} gave a {tone} talk -- {outcome}. "
-                   f"{note}")
+    if not repeat and lasting:
+        # Only the talks you gave: the coach's own, two a game, filled the
+        # whole log.
+        who = speaker_name if speaker == "captain" else "The coach"
+        _log(team, f"{who} gave a {tone} talk before the game. {note}"
+             if situation != "intermission" else
+             f"{who} gave a {tone} talk between periods. {note}")
     return record
 
 

@@ -1,4 +1,4 @@
-"""A season goal is at least 90% of last season (Caleb's ruling; was 60%)."""
+"""A season goal is at least 80% of last season (Caleb's ruling; was 60%)."""
 import os
 import sys
 from datetime import date
@@ -21,16 +21,16 @@ def scorer(pid=1, points=100):
 
 def test_a_worse_year_is_not_a_goal():
     p = scorer()
-    assert sg._goal_floor(p, "points") == 90
-    assert not sg.set_season_goal(p, "points", 89, on_date=DAY)[0]
-    assert sg.set_season_goal(p, "points", 90, on_date=DAY)[0]
+    assert sg._goal_floor(p, "points") == 80
+    assert not sg.set_season_goal(p, "points", 79, on_date=DAY)[0]
+    assert sg.set_season_goal(p, "points", 80, on_date=DAY)[0]
 
 
 def test_other_clubs_still_set_goals_for_a_big_scorer(monkeypatch):
     p = scorer()
     monkeypatch.setattr(sg, "_is_human", lambda t: False)
     assert sg.auto_set_ai_goals(NS(roster=[p]), DAY) == 1
-    assert p.season_goal["target"] >= 90
+    assert p.season_goal["target"] >= 80
 
 
 def test_the_floor_stays_inside_the_range():

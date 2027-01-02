@@ -193,18 +193,15 @@ def test_draft_central_preseason_not_event_day(app):
 
 
 def test_dressing_hierarchy_not_age_only(app):
-    from native_ui.screens.dressing_room import DressingRoomScreen
+    from native_ui.screens.morale import MoraleScreen
     game, _t, _r = _game()
-    scr = DressingRoomScreen(game, _mw())
-    scr.refresh()
-    names = [scr._hier_table.item(r, 0).text()
-             for r in range(scr._hier_table.rowCount())]
+    scr = MoraleScreen(game, _mw())
+    scr._load_groups()
+    names = [scr._groups_table.item(r, 1).text()
+             for r in range(scr._groups_table.rowCount())]
     old = next(i for i, n in enumerate(names) if "Old Fringe" in n)
     young = next(i for i, n in enumerate(names) if "Young Centre" in n)
     assert young < old                                  # 38yo fringe last-ish
-    from PySide6.QtWidgets import QPushButton
-    labels = [b.text() for b in scr.findChildren(QPushButton)]
-    assert not any("numbers & crises" in t for t in labels)
 
 
 def test_hub_numbers_reconcile(app):

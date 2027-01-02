@@ -702,11 +702,12 @@ class StaffHandlers:
                 team, tone,
                 {"situation": situation, "score_state": score_state,
                  "rival": rival, "streak": streak},
-                speaker)
+                speaker, day_key=str(getattr(self, "current_date", ""))[:10])
         except Exception as e:
             return False, f"Team talk failed: {e}"
-        tier = (out or {}).get("tier", "steady") if isinstance(out, dict) \
-            else "steady"
+        if out.get("repeat"):
+            return False, "The room has already had its talk."
+        tier = out.get("outcome", "steady")
         return True, f"Team talk delivered ({tone}, {tier})."
 
     def _mp_talk_context(self, team):

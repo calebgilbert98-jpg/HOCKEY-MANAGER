@@ -97,7 +97,7 @@ def available_goal_types(player) -> Dict[str, tuple]:
 
 #: Lowest target he can be set, as a share of last season. At 60% a goal
 #: was free: the full reward for a worse year than his last.
-GOAL_FLOOR_SHARE = 0.9
+GOAL_FLOOR_SHARE = 0.8
 
 
 def _goal_floor(player, goal_type):
@@ -113,7 +113,7 @@ def _goal_floor(player, goal_type):
         if last:
             if goal_type == "save_pct" and last < 10:
                 last *= 1000
-            floor = max(floor, int(last * GOAL_FLOOR_SHARE))
+            floor = max(floor, round(last * GOAL_FLOOR_SHARE))
     except Exception:
         pass
     # 115 assists last year must not ask for more than the page allows.
@@ -201,7 +201,7 @@ def set_season_goal(player, goal_type: str, target: int,
         return False, ("Season goals are set in preseason "
                        "(July-October) only.")
     # Difficulty floor: a target far below the player's established
-    # level pays the full reward for nothing. Floor at 90% of last
+    # level pays the full reward for nothing. Floor at 80% of last
     # season's production (or a sane absolute minimum).
     _floor = _goal_floor(player, goal_type)
     if _floor and target < _floor and goal_type != "gaa":

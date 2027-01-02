@@ -139,7 +139,8 @@ def test_morale_not_times_ten(career):
         p.morale = 63
     screen = MoraleScreen(gm, main)
     screen.refresh()
-    table = screen.findChildren(QTableWidget)[0]
+    table = screen._response_table      # the Room tab's list
+    assert isinstance(table, QTableWidget)
     heads = [table.horizontalHeaderItem(c).text()
              for c in range(table.columnCount())]
     col = heads.index("Morale")

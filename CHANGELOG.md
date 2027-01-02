@@ -7,7 +7,10 @@ America/Halifax time.
 - Morale: the Room tab is new, in the style of Roster. One list shows every player's morale, what's on his mind and how he stands with the coach, with the men who need you first. Players who have asked to leave now show up there.
 - Room actions can't be spammed any more. Bag skates and coach advice had no limit, and a speech, a good practice and backing the room worked again every day. Each now has a wait, shown on its button: speech 10 days, practice 5, bag skate and backing the room 14, coach advice and role requests 7. A team talk still helps every game but lifts the mood for good once a week. You get four private chats a week, one per player. Swapping who sets the lines back and forth earns nothing.
 - Contract extensions: his mood is in the price now. A man who is unhappy asks up to 25% more, and one who has asked to leave won't talk until you win him back. His agent hears three offers he doesn't like, then stops for three weeks, so you can't creep up to his lowest yes. The page shows his price and the offers left instead of the exact lowest yes.
-- Season goals: the lowest target is 90% of last season's numbers (it was 60%), so the reward has to be earned. The other clubs follow the same rule.
+- Season goals: the lowest target is 80% of last season's numbers (it was 60%), so the reward has to be earned. The other clubs follow the same rule.
+- Team talks: each player hears it his own way. The page tells you what he likes before you speak and how he took it after. A captain can reach players who have stopped listening to the coach.
+- Dressing Room is now part of Morale: whose voice counts, who sticks together and who is still settling in are on its Groups tab.
+- Online: a talk given on the Morale page now reaches the host.
 - Press conferences: you can call one a week instead of one a day, and a good one lifts the room at most every five days. One a day used to keep the players, the fans and the board near 100.
 - Lines: every card shows the same five attributes for its position, in the same order, at every window size. At ordinary sizes the attributes didn't show at all, and in a small window the card text overlapped. "Not dressed" no longer cuts off the overall.
 - Watch: the second game you watch in a session starts fresh. It used to open on the first game's score and feed, with Pause and Sim to End dead.
