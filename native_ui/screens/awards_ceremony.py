@@ -22,9 +22,9 @@ import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
 from PySide6.QtCore import Qt
 
-from .base import BaseScreen, clear_layout, team_accent
-from .spice import (apply_table_spice, heatmap_panel, initials_disc,
-                    kpi_card_grid, severity_pill, team_disc)
+from .base import BaseScreen, clear_layout
+from .spice import (apply_table_spice, initials_disc,
+                    severity_pill, team_disc)
 from native_ui.safe import safe_call
 from native_ui.theme import TOKENS, style_text
 
@@ -349,63 +349,30 @@ class AwardsCeremonyScreen(BaseScreen):
         self._render_step()
 
     def _render_watch(self, teams_gp):
-        """Pre-ceremony: trophies + your LS candidates + live race
-        note. Real data, labelled, no fake finalists."""
+        """Before the votes: who leads each race today."""
+        from .award_races import AwardRaces, standings_of_races
+        from .base import user_team
         self._kicker.setText(
             f"NHL AWARDS {self._season}" if self._season
             else "NHL AWARDS")
-        self._progress.setText(
-            "Ceremony at season's end" if teams_gp else
-            "Ceremony at season's end — no games played yet")
+        self._progress.setText("The ceremony is at season's end")
         self._dots.setText("")
-        self._trophy.setText("The trophies on the table")
-        self._flavor.setText(
-            "Finalists are voted after the season. Until then, "
-            "these are your club's candidates on last season's "
-            "evidence (LS).")
+        self._flavor.setText("")
         self._clear_body()
-        from .base import empty_state_panels, last_season_line, user_team
         team = user_team(self.game)
-        roster = list(getattr(team, "roster", None) or []) if team else []
-        ls_rows = []
-        for p in roster:
-            ls = last_season_line(p)
-            pos = str(getattr(getattr(p, "primary_position", None),
-                              "value", "") or "")
-            if ls and pos != "G":
-                ls_rows.append((ls["pts"], p, ls, pos))
-        ls_rows.sort(key=lambda x: -x[0])
-        prod = [(f"{getattr(p, 'full_name', '?')} ({pos})",
-                 f"LS {ls['g']}G {ls['a']}A · {pts} PTS")
-                for pts, p, ls, pos in ls_rows[:6]] or \
-            [("No prior season on file", "candidates emerge in-season")]
-        trophies = [("Hart", "league MVP"), ("Art Ross", "most points"),
-                    ("Rocket Richard", "most goals"),
-                    ("Norris", "best defenceman"),
-                    ("Vezina", "best goaltender"),
-                    ("Calder", "best rookie"),
-                    ("Jack Adams", "coach of the year")]
-        self._body_layout.addWidget(kpi_card_grid(
-            [(name, "🏆", desc, "gold") for name, desc in trophies],
-            accent=team_accent(self.game), columns=4))
-        if ls_rows:
-            _max_pts = max(pts for pts, _p, _ls, _pos in ls_rows) or 1
-            self._body_layout.addWidget(heatmap_panel(
-                "Your candidates (last season)",
-                [{"label": getattr(p, "full_name", "?"), "player": p,
-                  "pos": pos if pos in ("C", "LW", "RW", "LD", "RD", "G")
-                  else "",
-                  "sub": f"LS {ls['g']}G {ls['a']}A",
-                  "value": pts, "max": _max_pts,
-                  "right": f"{pts} PTS",
-                  "pill": "CANDIDATE" if i == 0 else "LS",
-                  "pill_kind": "gold" if i == 0 else "info"}
-                 for i, (pts, p, ls, pos) in enumerate(ls_rows[:6])],
-                team_accent(self.game),
-                team_name=getattr(team, "team_name", "") or ""))
+        races = standings_of_races(
+            _league(self.game), team,
+            getattr(_gm(self.game), "current_date", None))
+        self._trophy.setText("Who leads today" if races else
+                             "Before the first game")
+        if races:
+            view = AwardRaces(self.main_window.show_player)
+            view.show_races(races, getattr(team, "team_name", ""))
+            self._body_layout.addWidget(view)
         else:
-            self._body_layout.addWidget(empty_state_panels(
-                self.game, "", panels=[("Your candidates (LS)", prod)]))
+            from .award_races import before_the_season
+            self._body_layout.addWidget(before_the_season(
+                self.game, "The races start with the first game."))
         self._reveal_btn.setVisible(False)
         self._next_btn.setVisible(False)
         self._all_btn.setVisible(False)

@@ -13,6 +13,9 @@ America/Halifax time.
 - Coach check-in has something to read between talks: where each topic stands and which players are with him.
 - Clutch and Circumstance are one page, Next game: both clubs side by side, rest, past meetings, their best men and yours, and what decides it late.
 - Discipline shows your time in the box by player and where you stand in the league.
+- Season Summary opens on your own season: portraits of your leaders, every game as a picture, and every man's numbers. Awards shows who leads each trophy race today. Leaders go ten deep.
+- Morale: Injuries also lists who is most likely to get hurt next. Rivalries shows this season's games, the next meeting and the league's feuds. Coach hiring shows your whole staff and whose job is shaky elsewhere.
+- Fixed: you could name farm clubs as rivals, a feud with a coach could not be taken back, and your league position counted farm clubs.
 - Dressing Room is now part of Morale: whose voice counts, who sticks together and who is still settling in are on its Groups tab.
 - Online: a talk given on the Morale page now reaches the host.
 - Press conferences: you can call one a week instead of one a day, and a good one lifts the room at most every five days. One a day used to keep the players, the fans and the board near 100.

@@ -172,7 +172,9 @@ def test_morale_injuries_tab_rows_pills_timeline(app):
                  "Week-to-week · IR", "est. back",
                  "6 of 24 games served", "on LTIR since 2026-12-10"):
         assert want in text, want
+    # He is fit: only the watch list has him.
     assert "Healthy Star" not in text
+    assert scr._worn_table.item(0, 0).text().startswith("Healthy Star")
     bars = scr._injuries_tab.findChildren(QProgressBar)
     # Long Termer + Day Todayer have recorded totals; Ir Only doesn't
     assert sorted((b.value(), b.maximum()) for b in bars) == \

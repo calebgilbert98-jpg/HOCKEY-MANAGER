@@ -28,8 +28,8 @@ import logging as _logging
 _logger = _logging.getLogger(__name__)
 from PySide6.QtWidgets import (
     QTabWidget, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QTableWidget, QTableWidgetItem, QAbstractItemView, QHeaderView, QFrame,
-    QScrollArea, QComboBox, QSpinBox, QCheckBox, QDialog, QGroupBox,
+    QHeaderView, QFrame,
+    QScrollArea, QComboBox, QDialog, QGroupBox,
     QButtonGroup,
 )
 import importlib  # R18: deferred Tk-module imports use importlib.import_module
@@ -40,8 +40,11 @@ from native_ui.skin import QColor
 
 from .base import (BaseScreen, clear_layout, SortItem, make_table,
                    cross_link_row, decorate_player_row, pill_label,
-                   designed_empty_state)
+                   head_like_column, player_pos)
+from .coach_hiring_tab import CoachHiringTabMixin
 from .groups_tab import GroupsTabMixin
+from .rivalries_tab import RivalriesTabMixin
+from .systems_common import fit_rows
 from .room_tab import RoomTabMixin
 from .talk_tab import TalkTabMixin
 from native_ui.safe import safe_call
@@ -546,7 +549,8 @@ class LineControlDialog(QDialog):
 # Morale screen
 # ----------------------------------------------------------------------
 
-class MoraleScreen(RoomTabMixin, GroupsTabMixin, TalkTabMixin, BaseScreen):
+class MoraleScreen(RoomTabMixin, GroupsTabMixin, TalkTabMixin,
+                   RivalriesTabMixin, CoachHiringTabMixin, BaseScreen):
     """The dressing room: its mood, groups, talks, injuries, rivalries
     and the coach."""
 
@@ -639,53 +643,6 @@ class MoraleScreen(RoomTabMixin, GroupsTabMixin, TalkTabMixin, BaseScreen):
             return gm, team, league
         except Exception:
             return None, None, None
-
-    def _room_summary_text(self, team):
-        """Real room state for sparse-tab footers: chemistry, morale
-        spread, captain, coach. No invented numbers."""
-        roster = list(getattr(team, "roster", None) or [])
-        bits = []
-        if _rs is not None and roster:
-            chem = safe_call(lambda: _rs.team_chemistry(
-                roster, {"team": team}), {}, ) or {}
-            if chem.get("score") is not None:
-                bits.append(f"<b>Chemistry</b> {chem['score']:.0f}/100"
-                            f" ({chem.get('label', '')})")
-        morales = [float(getattr(p, "morale")) for p in roster
-                   if isinstance(getattr(p, "morale", None),
-                                 (int, float))]
-        if morales:
-            bits.append(f"<b>Room morale</b> avg "
-                        f"{sum(morales) / len(morales):.0f}, "
-                        f"low {min(morales):.0f}, high "
-                        f"{max(morales):.0f} across {len(morales)} "
-                        f"players")
-        caps = [str(getattr(p, "full_name", "?")) for p in roster
-                if str(getattr(p, "captaincy", "") or "") == "C"]
-        bits.append(f"<b>Captain</b> {caps[0] if caps else 'vacant — assign letters on the Captains screen'}")
-        coach = self._head_coach(team)
-        bits.append("<b>Head coach</b> " + (
-            str(safe_call(lambda: getattr(coach, "full_name", "Coach"),
-                          "Coach")) if coach is not None
-            else "none on staff — hire from Staff"))
-        hurt = [p for p in roster if safe_call(
-            lambda p=p: bool(getattr(p, "is_injured", False)), False)]
-        bits.append(f"<b>Unavailable</b> {len(hurt)} injured")
-        return "<br>".join(bits)
-
-    def _summary_panel(self, layout, title):
-        frame = QFrame()
-        frame.setObjectName("tile")
-        v = QVBoxLayout(frame)
-        head = QLabel(title)
-        head.setObjectName("section-subheader")
-        v.addWidget(head)
-        body = QLabel("")
-        body.setWordWrap(True)
-        body.setAlignment(Qt.AlignTop)
-        v.addWidget(body, 1)
-        layout.addWidget(frame, 1)
-        return body
 
     def _date_str(self):
         return safe_call(lambda: self.game.current_date.isoformat(), "")
@@ -813,6 +770,25 @@ class MoraleScreen(RoomTabMixin, GroupsTabMixin, TalkTabMixin, BaseScreen):
         self._injuries_body = QVBoxLayout()
         self._injuries_body.setSpacing(6)
         layout.addLayout(self._injuries_body)
+        self._worn_title = QLabel("Who needs watching")
+        self._worn_title.setObjectName("section-subheader")
+        layout.addWidget(self._worn_title)
+        self._worn_table = make_table(
+            ["Player", "Pos", "Age", "Condition", "Energy",
+             "Chance of getting hurt", "Hurt before"],
+            [230, 56, 52, 86, 76, 170, 110])
+        head = self._worn_table.horizontalHeader()
+        for c, width in ((1, 56), (2, 52), (3, 86), (4, 76), (5, 170),
+                         (6, 110)):
+            head.setSectionResizeMode(c, QHeaderView.Interactive)
+            head.resizeSection(c, width)
+        head.setSectionResizeMode(0, QHeaderView.Stretch)
+        self._worn_table._keep_stretch = True
+        self._worn_table.cellClicked.connect(
+            lambda r, c: self._open_injured_player(
+                self._worn_table.item(r, 0).data(Qt.UserRole + 1))
+            if c == 0 else None)
+        layout.addWidget(self._worn_table)
         layout.addStretch()
         scroll.setWidget(inner)
         return scroll
@@ -852,6 +828,53 @@ class MoraleScreen(RoomTabMixin, GroupsTabMixin, TalkTabMixin, BaseScreen):
             except Exception:
                 _logger.debug("suppressed exception", exc_info=True)
 
+    def _load_worn(self, team, out):
+        """The healthy men, most likely to get hurt first."""
+        import condition_system as cs
+        rows = []
+        for p in list(getattr(team, "roster", None) or []):
+            if p in out:
+                continue
+            try:
+                rows.append((float(cs.fatigue_injury_risk_mult(p)),
+                             float(cs.get_condition(p)),
+                             float(cs.get_game_energy(p)), p))
+            except Exception:
+                _logger.debug("condition of %r", p, exc_info=True)
+        rows.sort(key=lambda r: (-r[0], r[1]))
+        t = self._worn_table
+        for w in (t, self._worn_title):
+            w.setVisible(bool(rows))
+        t.setSortingEnabled(False)
+        t.setRowCount(len(rows))
+        for i, (risk, cond, energy, p) in enumerate(rows):
+            name = SortItem(str(getattr(p, "full_name", "?")))
+            name.setData(Qt.UserRole + 1, p)
+            extra = round((risk - 1) * 100)
+            word = ("Normal" if extra < 5 else f"{extra}% higher")
+            before = len(getattr(p, "injury_history", None) or [])
+            cells = [name, SortItem(player_pos(p)),
+                     SortItem(str(getattr(p, "age", "")),
+                              getattr(p, "age", 0) or 0),
+                     SortItem(f"{cond:.0f}", cond),
+                     SortItem(f"{energy:.0f}", energy),
+                     SortItem(word, risk),
+                     SortItem("Never" if not before else
+                              "Once" if before == 1 else
+                              f"{before} times", before)]
+            if extra >= 10:
+                cells[5].setForeground(QColor(
+                    TOKENS["danger" if extra >= 25 else "warn2"]))
+            for c, item in enumerate(cells):
+                if c:
+                    item.setTextAlignment(Qt.AlignCenter)
+                t.setItem(i, c, item)
+            decorate_player_row(t, i, p, 0, pos_col=1)
+        head_like_column(t)
+        t.horizontalHeader().setSortIndicator(-1, Qt.AscendingOrder)
+        t.setSortingEnabled(True)
+        fit_rows(t)
+
     def _load_injuries(self):
         body = getattr(self, "_injuries_body", None)
         if body is None:
@@ -865,15 +888,14 @@ class MoraleScreen(RoomTabMixin, GroupsTabMixin, TalkTabMixin, BaseScreen):
         from .availability_rows import (availability_row, injury_progress,
                                         severity_for, upcoming_team_dates)
         hurt = self._injured_players(team)
+        self._load_worn(team, [p for _rem, p in hurt])
         team_name = str(getattr(team, "team_name", "") or "")
         if not hurt:
             card = QFrame()
             card.setObjectName("tile")
             cl = QHBoxLayout(card)
             cl.addWidget(pill_label("✓ All clear", "#14532d", "#bbf7d0"))
-            ok = QLabel("Full roster available — no injuries. "
-                        "Condition and fatigue live on the Condition "
-                        "screen.")
+            ok = QLabel("Nobody is hurt.")
             style_text(ok, "text", 13, 600,
                        extra="background: transparent;")
             ok.setWordWrap(True)
@@ -924,565 +946,11 @@ class MoraleScreen(RoomTabMixin, GroupsTabMixin, TalkTabMixin, BaseScreen):
                 served=served, total=total, extra_pills=extra,
                 on_name=self._open_injured_player))
         note = QLabel(
-            "Return dates are estimates from the club's upcoming "
-            "fixtures — the medical timeline decides. Timeline bars "
-            "show games served against the diagnosed total where "
-            "that total was recorded.")
+            "Return dates are the doctors' best guess.")
         style_text(note, "faint", 11, 600,
                    extra="background: transparent;")
         note.setWordWrap(True)
         body.addWidget(note)
-
-    # ------------------------------------------------------------------
-    # Rivalries tab
-    # ------------------------------------------------------------------
-    def _make_rivalries_tab(self):
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        inner = QWidget()
-        layout = QVBoxLayout(inner)
-        layout.setSpacing(12)
-
-        row = QHBoxLayout()
-
-        blood_frame = QFrame()
-        blood_frame.setObjectName("tile")
-        blood_layout = QVBoxLayout(blood_frame)
-        bt = QLabel("Bad blood on record")
-        bt.setObjectName("section-subheader")
-        blood_layout.addWidget(bt)
-        self._rivalries_body = QLabel("")
-        self._rivalries_body.setWordWrap(True)
-        self._rivalries_body.setAlignment(Qt.AlignTop)
-        blood_layout.addWidget(self._rivalries_body, 1)
-        row.addWidget(blood_frame, 1)
-
-        decl_frame = QFrame()
-        decl_frame.setObjectName("tile")
-        decl_layout = QVBoxLayout(decl_frame)
-        dt = QLabel("Declare a rival")
-        dt.setObjectName("section-subheader")
-        decl_layout.addWidget(dt)
-        dsub = QLabel(
-            "Name your enemy. A declaration sets the heat to 70, makes those games "
-            "genuinely hostile, and never fades until you renounce it. The league will hear about it.")
-        style_text(dsub, "muted", 12)
-        dsub.setWordWrap(True)
-        decl_layout.addWidget(dsub)
-
-        dh = QLabel("Team rival")
-        dh.setObjectName("section-subheader")
-        decl_layout.addWidget(dh)
-        team_row = QHBoxLayout()
-        self._rival_team_pick = QComboBox()
-        self._rival_team_pick.setMinimumWidth(180)
-        team_row.addWidget(self._rival_team_pick)
-        decl_team_btn = QPushButton("Declare team rival")
-        decl_team_btn.clicked.connect(
-            lambda: self._declare_rivalry(
-                "team", self._rival_team_pick.currentData()))
-        team_row.addWidget(decl_team_btn)
-        team_row.addStretch()
-        decl_layout.addLayout(team_row)
-
-        ch = QLabel("Personal beef")
-        ch.setObjectName("section-subheader")
-        decl_layout.addWidget(ch)
-        csub = QLabel("A personal feud with an opposing head coach — declared through their team.")
-        style_text(csub, "muted", 12)
-        csub.setWordWrap(True)
-        decl_layout.addWidget(csub)
-        coach_row = QHBoxLayout()
-        self._rival_coach_pick = QComboBox()
-        self._rival_coach_pick.setMinimumWidth(180)
-        coach_row.addWidget(self._rival_coach_pick)
-        decl_coach_btn = QPushButton("Declare coach beef")
-        decl_coach_btn.clicked.connect(
-            lambda: self._declare_rivalry(
-                "coach", self._rival_coach_pick.currentData()))
-        coach_row.addWidget(decl_coach_btn)
-        coach_row.addStretch()
-        decl_layout.addLayout(coach_row)
-
-        decl_layout.addWidget(QLabel("Declared rivalries"))
-        self._declared_body = QLabel("")
-        self._declared_body.setWordWrap(True)
-        decl_layout.addWidget(self._declared_body)
-        self._declared_buttons = QVBoxLayout()
-        decl_layout.addLayout(self._declared_buttons)
-        decl_layout.addStretch()
-        row.addWidget(decl_frame, 1)
-
-        layout.addLayout(row, 2)
-        self._rivalry_summary = self._summary_panel(
-            layout, "HEAT CHECK — HOW RIVALRIES WORK HERE")
-        scroll.setWidget(inner)
-        return scroll
-
-    def _load_rivalries(self):
-        _gm, team, league = self._resolve()
-        if team is None or league is None:
-            return
-        my_name = safe_call(lambda: getattr(team, "team_name", ""), "")
-
-        # Team pickers
-        teams = []
-        try:
-            teams = sorted(
-                str(getattr(t, "team_name", ""))
-                for t in (getattr(league, "teams", []) or [])
-                if getattr(t, "team_name", "")
-                and getattr(t, "team_name", "") != my_name)
-        except Exception:
-            teams = []
-        for combo in (self._rival_team_pick, self._rival_coach_pick):
-            combo.blockSignals(True)
-            combo.clear()
-            for name in teams:
-                combo.addItem(name, name)
-            combo.blockSignals(False)
-
-        self._rivalry_summary.setText(
-            self._room_summary_text(team) +
-            "<br><br>Heat builds from playoff series, dirty hits, "
-            "poached players and declared beefs; declared heat "
-            "starts at 70 and never fades until you renounce it. "
-            "Hot rivalries make those games genuinely hostile — "
-            "and make your room care more about winning them.")
-        if _rs is None:
-            self._rivalries_body.setText(
-                "No bad blood on record. Yet. Declare a rival on "
-                "the right, or let a playoff series do it for you.")
-            return
-        entries = []
-        declared = []
-        try:
-            rivalries = list(getattr(league, "rivalries", []) or [])
-            coach = self._head_coach(team)
-            cname = (safe_call(lambda: getattr(coach, "full_name", ""), "")
-                     if coach else "")
-            # Coach beefs
-            if coach is not None:
-                for r in _rs.get_rivalries_for(rivalries, coach)[:3]:
-                    other = (r["b_name"] if r["a_name"] == cname
-                             else r["a_name"])
-                    entries.append({
-                        "category": "coach", "label": other,
-                        "intensity": round(r.get("intensity", 0)),
-                        "origin": str(r.get("origin", "")).replace("_", " "),
-                        "solidified": bool(r.get("solidified")),
-                    })
-            # Team rivalries
-            team_rs = [r for r in rivalries
-                       if r.get("kind") == "team_team"
-                       and (r.get("a", (None, ""))[1] == my_name
-                            or r.get("b", (None, ""))[1] == my_name)]
-            team_rs.sort(key=lambda r: -r.get("intensity", 0))
-            for r in team_rs[:3]:
-                other = (r["b_name"] if r.get("a", (None, ""))[1] == my_name
-                         else r["a_name"])
-                entries.append({
-                    "category": "team", "label": other,
-                    "intensity": round(r.get("intensity", 0)),
-                    "origin": str(r.get("origin", "")).replace("_", " "),
-                    "solidified": bool(r.get("solidified")),
-                })
-            # Loudest player beefs
-            beefs = []
-            for p in list(getattr(team, "roster", None) or []):
-                try:
-                    beefs += _rs.get_rivalries_for(rivalries, p)
-                except Exception:
-                    continue
-            beefs.sort(key=lambda r: -r.get("intensity", 0))
-            for r in beefs[:2]:
-                entries.append({
-                    "category": "player",
-                    "label": f"{r['a_name']} vs {r['b_name']}",
-                    "intensity": round(r.get("intensity", 0)),
-                    "origin": str(r.get("origin", "")).replace("_", " "),
-                    "solidified": bool(r.get("solidified")),
-                })
-            # GM-declared (renounceable)
-            for r in _rs.declared_rivalries_for(rivalries, team):
-                my_keys = {("team", my_name), ("gm", my_name)}
-                other = (r["b_name"] if r.get("a") in my_keys
-                         else r["a_name"])
-                kind = ("team" if r.get("kind") == "team_team"
-                        else "coach")
-                declared.append({
-                    "label": other, "kind": kind,
-                    "intensity": round(r.get("intensity", 0)),
-                })
-        except Exception:
-            _logger.debug("suppressed exception", exc_info=True)
-
-        icons = {"coach": "\U0001F525", "team": "🏒",
-                 "player": "\U0001F94A"}
-        if entries:
-            self._rivalries_body.setText("<br>".join(
-                f"{icons.get(x['category'], '•')} "
-                f"{'🔒 ' if x['solidified'] else ''}"
-                f"<b>{x['label']}</b> "
-                f"<span style='color:{TOKENS['muted']}'>— heat {x['intensity']} "
-                f"({x['origin'] or 'bad blood'})</span>"
-                for x in entries))
-        else:
-            self._rivalries_body.setText("No bad blood on record. Yet.")
-
-        clear_layout(self._declared_buttons)
-        if declared:
-            self._declared_body.setText("")
-            for x in declared:
-                row = QHBoxLayout()
-                lbl = QLabel(
-                    f"\U0001F4E2 Declared rival: <b>{x['label']}</b> "
-                    f"<span style='color:{TOKENS['muted']}'>({x['intensity']})</span>")
-                lbl.setWordWrap(True)
-                row.addWidget(lbl, 1)
-                rb = QPushButton("Renounce")
-                rb.clicked.connect(
-                    lambda _c, k=x["kind"], t=x["label"]:
-                    self._renounce_rivalry(k, t))
-                row.addWidget(rb)
-                wrap = QWidget()
-                wrap.setLayout(row)
-                self._declared_buttons.addWidget(wrap)
-        else:
-            self._declared_body.setText("No declared rivalries.")
-
-    def _declare_rivalry(self, kind, target):
-        _gm, team, league = self._resolve()
-        if team is None or league is None or not target or _rs is None:
-            return
-        # MP routing first (mainline parity with
-        # morale_window.RivalryDialog._declare): on a multiplayer client
-        # the declaration goes to the host -- no local mutation, the next
-        # STATE_SYNC refreshes the screen.
-        if self._mp_send("declare_rivalry",
-                         {"target_team": target, "target_kind": kind}):
-            return
-        target_team = None
-        for t in list(getattr(league, "teams", []) or []):
-            try:
-                if str(getattr(t, "team_name", "")) == str(target):
-                    target_team = t
-                    break
-            except Exception:
-                continue
-        if target_team is None:
-            self._declared_body.setText(f"Team not found: {target}")
-            return
-        try:
-            rec, label = _rs.declare_rivalry_for_gm(
-                league, team, target_team, target_kind=kind)
-            self._declared_body.setText(
-                f"<b style='color:{TOKENS['good']}'>Rivalry declared with {label}.</b> "
-                f"The heat is at 70, those games turn hostile, and it never "
-                f"fades until renounced. The league heard about it.")
-        except ValueError as e:
-            self._declared_body.setText(f"<b style='color:{TOKENS['danger']}'>{e}</b>")
-        except Exception as e:
-            self._declared_body.setText(
-                f"<b style='color:{TOKENS['danger']}'>Could not declare: {e}</b>")
-        QTimer.singleShot(1500, self._load_rivalries)
-
-    def _renounce_rivalry(self, kind, target):
-        _gm, team, league = self._resolve()
-        if team is None or league is None or _rs is None:
-            return
-        # MP routing first (mainline parity with
-        # morale_window.RivalryDialog._renounce): on a multiplayer client
-        # the renouncement goes to the host -- no local mutation, the next
-        # STATE_SYNC refreshes the screen.
-        if self._mp_send("renounce_rivalry",
-                         {"target_team": target, "target_kind": kind}):
-            return
-        target_team = None
-        for t in list(getattr(league, "teams", []) or []):
-            try:
-                if str(getattr(t, "team_name", "")) == str(target):
-                    target_team = t
-                    break
-            except Exception:
-                continue
-        if target_team is None:
-            return
-        try:
-            ok = _rs.renounce_rivalry_for_gm(
-                league, team, target_team, target_kind=kind)
-            self._declared_body.setText(
-                f"Rivalry with {target} renounced. The bad blood cools."
-                if ok else f"No live declared rivalry with {target} to renounce.")
-        except Exception as e:
-            self._declared_body.setText(
-                f"<b style='color:{TOKENS['danger']}'>Could not renounce: {e}</b>")
-        QTimer.singleShot(1500, self._load_rivalries)
-
-    # ------------------------------------------------------------------
-    # Coach tab (carousel, hot seat, two-step fire)
-    # ------------------------------------------------------------------
-    def _make_coach_tab(self):
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        inner = QWidget()
-        layout = QVBoxLayout(inner)
-        layout.setSpacing(12)
-
-        row = QHBoxLayout()
-
-        cur_frame = QFrame()
-        cur_frame.setObjectName("tile")
-        cur_layout = QVBoxLayout(cur_frame)
-        ct = QLabel("Behind the bench")
-        ct.setObjectName("section-subheader")
-        cur_layout.addWidget(ct)
-        self._carousel_current = QLabel("")
-        self._carousel_current.setWordWrap(True)
-        cur_layout.addWidget(self._carousel_current)
-        self._hotseat_body = QLabel("")
-        self._hotseat_body.setWordWrap(True)
-        cur_layout.addWidget(self._hotseat_body)
-        self._fire_btn = QPushButton("Fire Coach")
-        self._fire_btn.setObjectName("danger-btn")
-        self._fire_btn.setCursor(Qt.PointingHandCursor)
-        self._fire_btn.clicked.connect(self._on_fire_clicked)
-        self._fire_armed = False
-        self._fire_timer = None
-        cur_layout.addWidget(self._fire_btn)
-        cur_layout.addStretch()
-        row.addWidget(cur_frame, 1)
-
-        list_frame = QFrame()
-        list_frame.setObjectName("tile")
-        list_layout = QVBoxLayout(list_frame)
-        lt = QLabel("The carousel")
-        lt.setObjectName("section-subheader")
-        list_layout.addWidget(lt)
-        lsub = QLabel(
-            "Fired coaches carry their hot-seat reputation, tactical identity, "
-            "player bonds and grudges into their next chair. Coordinators who "
-            "earned interviews sit below.")
-        style_text(lsub, "muted", 12)
-        lsub.setWordWrap(True)
-        list_layout.addWidget(lsub)
-        self._carousel_list = QVBoxLayout()
-        self._carousel_list.setSpacing(10)
-        list_wrap = QWidget()
-        list_wrap.setLayout(self._carousel_list)
-        list_layout.addWidget(list_wrap)
-        list_layout.addStretch()
-        row.addWidget(list_frame, 1)
-
-        layout.addLayout(row, 2)
-        self._coach_summary = self._summary_panel(
-            layout, "Bench context")
-        scroll.setWidget(inner)
-        return scroll
-
-    def _load_coach(self):
-        _gm, team, league = self._resolve()
-        if team is None:
-            return
-        staff = list(getattr(team, "staff", None) or [])
-        staff_lines = []
-        for member in staff[:8]:
-            staff_lines.append(
-                f"{safe_call(lambda m=member: getattr(m, 'full_name', '?'), '?')}"
-                f" — {_role_str(member) or 'staff'}")
-        self._coach_summary.setText(
-            self._room_summary_text(team)
-            + ("<br><br><b>Staff:</b> " + " · ".join(staff_lines)
-               if staff_lines else
-               "<br><br>No staff on file beyond the bench — "
-               "hire from the Staff screen.")
-            + "<br><br>Firing is two-step on purpose: the room, "
-              "the carousel and his next chair all remember how "
-              "it happened.")
-        if _dr is None:
-            return
-        try:
-            coach = _dr._room_head_coach(team)
-        except Exception:
-            coach = None
-        if coach is not None:
-            try:
-                style = _rs.coach_style(coach) if _rs else {}
-            except Exception:
-                style = {}
-            try:
-                axis = _dr.coach_demanding_axis(coach)
-                ax = ("Demanding" if axis >= 0.7 else "Players' coach"
-                      if axis <= 0.3 else "Balanced")
-            except Exception:
-                ax = ""
-            name = safe_call(lambda: getattr(coach, "name", getattr(
-                coach, "full_name", "Coach")), "Coach")
-            gm_trust = safe_call(lambda: int(getattr(coach, "gm_trust", 70) or 70), 70)
-            shelf = safe_call(lambda: int(getattr(coach, "shelf_weeks", 0) or 0), 0)
-            self._carousel_current.setText(
-                f"<b style='font-size:15px'>{name}</b><br>"
-                f"{safe_call(lambda: style.get('label', ''), '')}"
-                f"{f' ({ax})' if ax else ''}<br>"
-                f"<span style='color:{TOKENS['muted']}'>GM trust: {gm_trust}/100"
-                f"{f' · message age {shelf} wks' if shelf else ''}</span>")
-        else:
-            self._carousel_current.setText(
-                "No head coach. The carousel is your friend — pick below.")
-
-        # Hot seat: read-only. Never run coach_hot_seat_check() from a
-        # read path -- it can apply trust drift (a write).
-        try:
-            hot = _dr.ensure_dressing_room_fields(team).get("coach_hot_seat")
-        except Exception:
-            hot = None
-        if hot:
-            html = (f"\U0001F525 <b>Hot seat:</b> trust {hot.get('trust', '?')}/100 "
-                    f"vs board expectation "
-                    f"\"{hot.get('expectation', '')}\" "
-                    f"(pace {hot.get('pace', '')}, expected "
-                    f"{hot.get('expected', '')}).")
-            if hot.get("reprieve_p") is not None:
-                try:
-                    html += (f" Reprieve odds if he pleads his case: "
-                             f"{round(hot['reprieve_p'] * 100)}%.")
-                except Exception:
-                    _logger.debug("suppressed exception", exc_info=True)
-            if hot.get("pitch"):
-                html += (f"<br><span style='color:{TOKENS['muted']}'>His pitch: "
-                         f"\"{hot.get('pitch')}\"</span>")
-            self._hotseat_body.setText(html)
-        else:
-            self._hotseat_body.setText("")
-
-        clear_layout(self._carousel_list)
-        candidates = []
-        try:
-            candidates = _dr.coaching_candidates(team)
-        except Exception:
-            candidates = []
-        arch_icon = {"retread": "\u267B\uFE0F", "specialist": "\U0001F4CB",
-                     "fresh blood": "\U0001F331"}
-        if candidates:
-            for i, c in enumerate(candidates):
-                card = QFrame()
-                card.setObjectName("tile")
-                card_layout = QVBoxLayout(card)
-                style_suffix = (f" · style: {c.get('style')}"
-                                if c.get('style') else "")
-                src = (" · in-house" if c.get('source') == 'promotion'
-                       else " · carousel")
-                head = QLabel(
-                    f"{arch_icon.get(c.get('archetype'), '•')} "
-                    f"<b>{c.get('name', '?')}</b> "
-                    f"<span style='color:{TOKENS['muted']}'>{c.get('archetype', '')}"
-                    f"{src}{style_suffix}</span>")
-                head.setWordWrap(True)
-                card_layout.addWidget(head)
-                if c.get("note"):
-                    note_lbl = QLabel(c.get("note"))
-                    style_text(note_lbl, "muted", 11)
-                    note_lbl.setWordWrap(True)
-                    card_layout.addWidget(note_lbl)
-                hire = QPushButton("Hire")
-                hire.setCursor(Qt.PointingHandCursor)
-                hire.clicked.connect(
-                    lambda _c, idx=i: self._hire_candidate(idx))
-                card_layout.addWidget(hire)
-                self._carousel_list.addWidget(card)
-        else:
-            empty = QLabel(
-                "No candidates on the carousel right now. Why: "
-                "nobody has been fired and no coordinator has "
-                "earned an interview yet. Next step: candidates "
-                "appear as coaches lose jobs around the league.")
-            style_text(empty, "muted")
-            self._carousel_list.addWidget(empty)
-
-    def _host_decides(self, label):
-        """On a multiplayer client these run on the host's league: a local
-        change would vanish on the next sync. True when that is so."""
-        from mp_routes import is_mp_client
-        if not is_mp_client(self.game):
-            return False
-        label.setText("The host's game runs this in a multiplayer league. "
-                      "Ask the host to make the change for your club.")
-        return True
-
-    def _disarm_fire(self):
-        self._fire_armed = False
-        if self._fire_timer is not None:
-            try:
-                self._fire_timer.stop()
-            except Exception:
-                _logger.debug("suppressed exception", exc_info=True)
-            self._fire_timer = None
-        self._fire_btn.setText("Fire Coach")
-
-    def _on_fire_clicked(self):
-        if self._host_decides(self._carousel_current):
-            return
-        if not self._fire_armed:
-            # First click arms the two-step confirm; auto-disarms after 4s.
-            self._fire_armed = True
-            self._fire_btn.setText("Confirm: fire the coach?")
-            if self._fire_timer is not None:
-                try:
-                    self._fire_timer.stop()
-                except Exception:
-                    _logger.debug("suppressed exception", exc_info=True)
-            self._fire_timer = QTimer(self)
-            self._fire_timer.setSingleShot(True)
-            self._fire_timer.timeout.connect(self._disarm_fire)
-            self._fire_timer.start(4000)
-            return
-        self._disarm_fire()
-        _gm, team, league = self._resolve()
-        if team is None or _dr is None:
-            return
-        try:
-            entry = _dr.fire_coach(
-                team, reason="fired", date_str=self._date_str(),
-                league=league)
-        except Exception as e:
-            self._carousel_current.setText(
-                f"<b style='color:{TOKENS['danger']}'>Could not fire coach: {e}</b>")
-            return
-        if entry is None:
-            self._carousel_current.setText(
-                f"<b style='color:{TOKENS['danger']}'>No head coach to fire.</b>")
-        else:
-            self._carousel_current.setText(
-                f"<b>{entry.get('name', 'The coach')} is out.</b> "
-                f"The room absorbs the shock.")
-        QTimer.singleShot(1200, self.refresh)
-
-    def _hire_candidate(self, idx):
-        if self._host_decides(self._carousel_current):
-            return
-        _gm, team, league = self._resolve()
-        if team is None or _dr is None:
-            return
-        try:
-            # Re-fetch on hire so the pick always matches the advertised list.
-            cands = _dr.coaching_candidates(team)
-            cand = cands[idx] if 0 <= idx < len(cands) else None
-        except Exception:
-            cand = None
-        if cand is None:
-            return
-        try:
-            lines = _dr.hire_coach(
-                team, cand, date_str=self._date_str(),
-                league=league)
-        except Exception as e:
-            self._carousel_current.setText(
-                f"<b style='color:{TOKENS['danger']}'>Hire failed: {e}</b>")
-            return
-        text = " ".join(lines) if lines else f"{cand.get('name', '')} hired."
-        self._carousel_current.setText(
-            f"<b style='color:{TOKENS['good']}'>{text}</b>")
-        QTimer.singleShot(1500, self.refresh)
 
     # ------------------------------------------------------------------
     # Crisis banner

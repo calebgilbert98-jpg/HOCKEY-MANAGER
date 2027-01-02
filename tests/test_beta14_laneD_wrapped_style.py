@@ -279,10 +279,11 @@ def test_worst_outliers_migrated():
     def src(rel):
         return open(os.path.join(ROOT, rel)).read()
     # Morale: 17px screen title no longer borrowed for every panel.
-    # Its tabs live in four files; three of them share room_tab's
+    # Its tabs live in six files; three of them share room_tab's
     # _side_card for their headings.
     parts = {n: src(f"native_ui/screens/{n}.py") for n in
-             ("morale", "room_tab", "groups_tab", "talk_tab")}
+             ("morale", "room_tab", "groups_tab", "talk_tab",
+              "rivalries_tab", "coach_hiring_tab")}
     assert sum(s.count('setObjectName("section-header")')
                for s in parts.values()) <= 1
     assert sum(s.count("section-subheader") + s.count("self._side_card(")

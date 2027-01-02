@@ -10,18 +10,22 @@ stepping with a hidden winner, progress dots, and a "That's a wrap"
 finale.
 """
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QTabWidget, QTableWidget,
-    QTableWidgetItem, QScrollArea, QFrame, QPushButton, QAbstractItemView,
-    QHeaderView,
+    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QTabWidget, QGridLayout,
+    QTableWidgetItem, QScrollArea, QFrame, QPushButton, QHeaderView,
 )
-import importlib  # R18: deferred Tk-module imports use importlib.import_module
-                  # (invisible to PyInstaller's static analysis).
+import logging
 from PySide6.QtCore import Qt
 from native_ui.skin import QColor
 
-from .base import BaseScreen, clear_layout
+from .base import (
+    BaseScreen, avatar_icon, clear_layout, head_like_column, make_table,
+)
+from .systems_common import fit_rows
 from native_ui.safe import safe_call
 from native_ui.theme import TOKENS, style_text
+from native_ui.widgets.season_strip import SeasonStrip, StarCard, games_of
+
+_log = logging.getLogger(__name__)
 
 
 def _gm(game):
@@ -159,69 +163,7 @@ def _calc_season_awards_impl(game, league):
     return awards
 
 
-def _ceremony_script(game, league):
-    """Engine's full ceremony script via awards_ceremony.build_ceremony_data
-    over the thin proxy (same as the web route)."""
-    try:
-        ac = importlib.import_module("awards_ceremony")
-    except Exception:
-        return []
-    gm = _gm(game)
-
-    class _Proxy:
-        pass
-
-    p = _Proxy()
-    p.league = league
-    p.current_date = safe_call(lambda: getattr(gm, "current_date", None), context="season_summary/ceremony_current_date")
-    p._playoff_bracket = safe_call(
-        lambda: getattr(league, "playoff_bracket", None),
-                                   context="season_summary/ceremony_bracket")
-
-    def _calc(players):
-        return _calc_season_awards_impl(game, league)
-
-    p._calculate_season_awards = _calc
-    try:
-        script = ac.build_ceremony_data(p)
-    except Exception:
-        return []
-    out = []
-    for e in script or []:
-        try:
-            w = e.get("winner")
-            if isinstance(w, str):
-                winner = {"name": w, "team": e.get("winner_team", ""),
-                          "stats": e.get("winner_stats", "")}
-            elif w is not None:
-                winner = {
-                    "name": getattr(w, "full_name", getattr(w, "name", "?")),
-                    "id": str(getattr(w, "id", "")),
-                    "team": e.get("winner_team", ""),
-                    "stats": e.get("winner_stats", ""),
-                }
-            else:
-                continue
-            finalists = []
-            for f in e.get("finalists", []) or []:
-                fp = f.get("player")
-                finalists.append({
-                    "name": f.get("name", "?"),
-                    "id": str(getattr(fp, "id", "")) if fp is not None else "",
-                    "team": f.get("team", ""),
-                    "stats": f.get("stats", ""),
-                })
-            out.append({
-                "trophy": e.get("trophy", ""),
-                "flavor": e.get("flavor", ""),
-                "winner": winner,
-                "finalists": finalists,
-                "electorate": e.get("electorate") or "",
-                "vote_story": e.get("vote_story") or "",
-            })
-        except Exception:
-            continue
-    return out
+_SHORT = {"Points": "Pts", "Goals": "G", "Assists": "A"}
 
 
 class SeasonSummaryScreen(BaseScreen):
@@ -232,7 +174,15 @@ class SeasonSummaryScreen(BaseScreen):
     def _build_body(self):
         self._subtitle = QLabel("")
         style_text(self._subtitle, "muted", 13)
-        self._layout.addWidget(self._subtitle)
+        top = QHBoxLayout()
+        top.addWidget(self._subtitle, 1)
+        self._ceremony_btn = QPushButton("Watch the ceremony")
+        self._ceremony_btn.setCursor(Qt.PointingHandCursor)
+        self._ceremony_btn.clicked.connect(
+            lambda: self.main_window.show_screen("awards_ceremony"))
+        self._ceremony_btn.hide()
+        top.addWidget(self._ceremony_btn)
+        self._layout.addLayout(top)
 
         self._loaded = {}
         self._figures = None
@@ -242,12 +192,10 @@ class SeasonSummaryScreen(BaseScreen):
         self._awards_page = self._make_awards_page()
         self._leaders_page = self._make_leaders_page()
         self._team_page = self._make_team_page()
-        self._ceremony_page = self._make_ceremony_page()
 
+        self._tabs.addTab(self._team_page, "Your season")
         self._tabs.addTab(self._awards_page, "Awards")
         self._tabs.addTab(self._leaders_page, "Leaders")
-        self._tabs.addTab(self._team_page, "Team")
-        self._tabs.addTab(self._ceremony_page, "Ceremony")
 
         self._layout.addWidget(self._tabs, 1)
 
@@ -268,30 +216,8 @@ class SeasonSummaryScreen(BaseScreen):
         clear_layout(layout)
 
     def _empty(self, text):
-        from .base import empty_state_panels, last_season_line, user_team
-        team = user_team(self.game)
-        roster = list(getattr(team, "roster", None) or []) if team else []
-        ls_rows = []
-        for p in roster:
-            ls = last_season_line(p)
-            pos = str(getattr(getattr(p, "primary_position", None),
-                              "value", "") or "")
-            if ls and pos != "G":
-                ls_rows.append((ls["pts"], p, ls, pos))
-        ls_rows.sort(key=lambda x: -x[0])
-        prod = [(f"{getattr(p, 'full_name', '?')} ({pos})",
-                 f"LS {ls['g']}G {ls['a']}A · {pts} PTS")
-                for pts, p, ls, pos in ls_rows[:6]] or \
-            [("No prior season on file", "the race starts now")]
-        trophies = [("Hart", "league MVP"), ("Art Ross", "most points"),
-                    ("Rocket Richard", "most goals"),
-                    ("Norris", "best defenceman"),
-                    ("Vezina", "best goaltender"),
-                    ("Calder", "best rookie")]
-        return empty_state_panels(
-            self.game, text,
-            panels=[("Your candidates (last season, LS)", prod),
-                    ("Trophies on the table", trophies)])
+        from .award_races import before_the_season
+        return before_the_season(self.game, text)
 
     # ------------------------------------------------------------------
     # summary data (loaded once per refresh)
@@ -321,8 +247,11 @@ class SeasonSummaryScreen(BaseScreen):
                 awards = _calc_season_awards_impl(self.game, league) or {}
             except Exception:
                 awards = {}
-        players = _players(league)
-        roster_map = _roster_map(league)
+        from .award_races import league_clubs
+        clubs = league_clubs(league, user_team(self.game))
+        club_of = {id(p): t.team_name for t in clubs
+                   for p in getattr(t, "roster", None) or []}
+        players = [p for t in clubs for p in getattr(t, "roster", None) or []]
 
         def _stat(p, name):
             st = getattr(p, "stats", None)
@@ -339,27 +268,27 @@ class SeasonSummaryScreen(BaseScreen):
                     return int(_stat(p, stat))
                 return int(_stat(p, "goals")) + int(_stat(p, "assists"))
             scored = [p for p in players if val(p) > 0]
-            top = sorted(scored, key=val, reverse=True)[:5]
+            top = sorted(scored, key=val, reverse=True)[:10]
             leaders[key] = [
                 (getattr(p, "full_name", "?"),
-                 roster_map.get(int(getattr(p, "id", -1) or -1), "")
-                 if str(getattr(p, "id", "")).lstrip("-").isdigit()
-                 else "",
-                 str(val(p))) for p in top]
+                 club_of.get(id(p), ""), str(val(p)), p) for p in top]
         try:
+            most = max((int(_stat(p, "games_played"))
+                        for p in players), default=0)
+            enough = max(1, most // 4)
             goalies = [p for p in players
                        if "GOALIE" in str(getattr(
                            getattr(p, "primary_position", None),
                            "name", "")).upper()
-                       and int(_stat(p, "games_played")) > 0
+                       and int(_stat(p, "games_played")) >= enough
                        and float(_stat(p, "save_percentage")) > 0]
             topg = sorted(goalies,
                           key=lambda p: float(
                               _stat(p, "save_percentage")),
-                          reverse=True)[:5]
+                          reverse=True)[:10]
             leaders["Save %"] = [
-                (getattr(p, "full_name", "?"), "",
-                 f"{float(_stat(p, 'save_percentage')):.3f}".lstrip("0"))
+                (getattr(p, "full_name", "?"), club_of.get(id(p), ""),
+                 f"{float(_stat(p, 'save_percentage')):.3f}".lstrip("0"), p)
                 for p in topg]
         except Exception:
             pass
@@ -380,7 +309,8 @@ class SeasonSummaryScreen(BaseScreen):
                 ordered = sorted(
                     table.items(), reverse=True,
                     key=lambda kv: standings_sort_key(kv[1]))
-                names = [k for k, _ in ordered]
+                own = {t.team_name for t in clubs}
+                names = [k for k, _ in ordered if k in own]
                 pos = (names.index(ut.team_name) + 1
                        if ut.team_name in names else None)
                 roster = safe_call(lambda: list(ut.roster), [],
@@ -442,10 +372,26 @@ class SeasonSummaryScreen(BaseScreen):
         self._clear_layout(self._awards_layout)
         aw = (d.get("awards") if d else {}) or {}
         if not aw:
-            self._awards_layout.addWidget(self._empty(
-                "Awards are decided when the season ends."))
+            from .award_races import AwardRaces, standings_of_races
+            from .base import user_team
+            team = user_team(self.game)
+            races = standings_of_races(
+                _league(self.game), team,
+                getattr(_gm(self.game), "current_date", None))
+            if races:
+                view = AwardRaces(self._open_player)
+                view.show_races(races, getattr(team, "team_name", ""))
+                self._awards_layout.addWidget(view)
+            else:
+                self._awards_layout.addWidget(self._empty(
+                    "The races start with the first game."))
             return
-        for name, w in aw.items():
+        grid = QGridLayout()
+        grid.setSpacing(10)
+        for c in range(3):
+            grid.setColumnStretch(c, 1)
+        self._awards_layout.addLayout(grid)
+        for i, (name, w) in enumerate(aw.items()):
             card = QFrame()
             card.setObjectName("tile")
             cl = QVBoxLayout(card)
@@ -465,10 +411,11 @@ class SeasonSummaryScreen(BaseScreen):
                     style_text(sl, "muted", 13)
                     cl.addWidget(sl)
             else:
-                tl = QLabel("TBD")
+                tl = QLabel("Not awarded")
                 style_text(tl, "muted", 13)
                 cl.addWidget(tl)
-            self._awards_layout.addWidget(card)
+            cl.addStretch()
+            grid.addWidget(card, i // 3, i % 3)
 
     # --- Leaders tab ----------------------------------------------------
     def _make_leaders_page(self):
@@ -483,32 +430,52 @@ class SeasonSummaryScreen(BaseScreen):
         if not lg:
             self._leaders_layout.addWidget(self._empty("No leaders yet."))
             return
-        for key, rows in lg.items():
+        grid = QGridLayout()
+        grid.setSpacing(10)
+        for c in range(2):
+            grid.setColumnStretch(c, 1)
+        self._leaders_layout.addLayout(grid)
+        from .base import team_icon
+        for k, (key, rows) in enumerate(lg.items()):
             card = QFrame()
             card.setObjectName("tile")
             cl = QVBoxLayout(card)
+            cl.setContentsMargins(12, 8, 12, 10)
             h = QLabel(str(key))
-            style_text(h, None, 15, 700)
+            style_text(h, "text_strong", 15, 700)
             cl.addWidget(h)
-            table = QTableWidget()
-            table.setColumnCount(4)
-            table.setHorizontalHeaderLabels(["#", "Player", "Team", "Value"])
-            table.setEditTriggers(QTableWidget.NoEditTriggers)
-            table.setSelectionBehavior(QAbstractItemView.SelectRows)
-            table.verticalHeader().setVisible(False)
+            table = make_table(["", "Player", "Club", _SHORT.get(key, key)],
+                               [34, 200, 190, 60], sortable=False)
+            table._keep_stretch = True
             table.horizontalHeader().setSectionResizeMode(
                 1, QHeaderView.Stretch)
-            table.setAlternatingRowColors(True)
             table.setRowCount(len(rows))
-            for i, (name, team, value) in enumerate(rows):
-                for col, txt in enumerate(
-                        [str(i + 1), str(name), str(team), str(value)]):
-                    item = QTableWidgetItem(txt)
-                    if col == 3:
-                        item.setForeground(QColor(TOKENS["gold"]))
-                    table.setItem(i, col, item)
+            for i, (name, team, value, player) in enumerate(rows):
+                who = QTableWidgetItem(str(name))
+                who.setIcon(avatar_icon(player))
+                who.setData(Qt.UserRole + 1, player)
+                club = QTableWidgetItem(str(team))
+                icon = team_icon(team) if team else None
+                if icon is not None:
+                    club.setIcon(icon)
+                rank, val = QTableWidgetItem(str(i + 1)), \
+                    QTableWidgetItem(str(value))
+                for item in (rank, val):
+                    item.setTextAlignment(Qt.AlignCenter)
+                val.setForeground(QColor(TOKENS["gold"]))
+                for c, item in enumerate((rank, who, club, val)):
+                    table.setItem(i, c, item)
+            head_like_column(table)
+            fit_rows(table)
+            table.cellClicked.connect(
+                lambda r, c, t=table: self._open_player(
+                    t.item(r, 1).data(Qt.UserRole + 1)) if c == 1 else None)
             cl.addWidget(table)
-            self._leaders_layout.addWidget(card)
+            grid.addWidget(card, k // 2, k % 2)
+
+    def _open_player(self, player):
+        if player is not None and self.main_window:
+            self.main_window.show_player(player)
 
     # --- Team tab -------------------------------------------------------
     def _make_team_page(self):
@@ -523,254 +490,192 @@ class SeasonSummaryScreen(BaseScreen):
         if not t:
             self._team_layout.addWidget(self._empty("No team data."))
             return
-        card = QFrame()
-        card.setObjectName("tile")
-        cl = QVBoxLayout(card)
-        h = QLabel(str(t["name"]))
-        h.setObjectName("section-header")
-        cl.addWidget(h)
-        rec = QLabel(str(t["record"]))
-        style_text(rec, "text", 22, 700)
-        cl.addWidget(rec)
-        if t.get("position"):
-            pl = QLabel(f"League position: {t['position']} of {t['of_teams']}")
-            style_text(pl, "muted", 13)
-            cl.addWidget(pl)
-        sh = QLabel(t.get("scorers_label", "Top scorers"))
-        style_text(sh, None, 14, 700, extra="margin-top: 8px;")
-        cl.addWidget(sh)
-        for name, line in t.get("top_scorers", []):
-            rl = QLabel(f"{name}  —  {line}")
-            style_text(rl, "text_soft", 13)
-            cl.addWidget(rl)
-        self._team_layout.addWidget(card)
-
-    # --- Ceremony tab ---------------------------------------------------
-    def _make_ceremony_page(self):
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
-        inner = QWidget()
-        layout = QVBoxLayout(inner)
-        layout.setAlignment(Qt.AlignTop)
-        layout.setSpacing(12)
-        scroll.setWidget(inner)
-
-        self._cer_kicker = QLabel("")
-        style_text(self._cer_kicker, "muted", 12, None, extra="letter-spacing: 2px;")
-        self._cer_kicker.setAlignment(Qt.AlignCenter)
-        layout.addWidget(self._cer_kicker)
-
-        self._cer_progress = QLabel("")
-        style_text(self._cer_progress, "muted", 13)
-        self._cer_progress.setAlignment(Qt.AlignCenter)
-        layout.addWidget(self._cer_progress)
-
-        self._cer_dots = QLabel("")
-        self._cer_dots.setAlignment(Qt.AlignCenter)
-        style_text(self._cer_dots, None, 14)
-        layout.addWidget(self._cer_dots)
-
-        self._cer_trophy = QLabel("")
-        self._cer_trophy.setAlignment(Qt.AlignCenter)
-        style_text(self._cer_trophy, "gold", 24, 800)
-        self._cer_trophy.setWordWrap(True)
-        layout.addWidget(self._cer_trophy)
-
-        self._cer_flavor = QLabel("")
-        self._cer_flavor.setAlignment(Qt.AlignCenter)
-        self._cer_flavor.setWordWrap(True)
-        style_text(self._cer_flavor, "text_soft", 14, None, italic=True)
-        layout.addWidget(self._cer_flavor)
-
-        self._cer_body = QWidget()
-        self._cer_body_layout = QVBoxLayout(self._cer_body)
-        self._cer_body_layout.setAlignment(Qt.AlignTop)
-        layout.addWidget(self._cer_body)
-
-        ctl = QHBoxLayout()
-        self._cer_reveal_btn = QPushButton("Reveal Winner")
-        self._cer_reveal_btn.setObjectName("primary-btn")
-        self._cer_reveal_btn.clicked.connect(self._cer_reveal)
-        self._cer_next_btn = QPushButton("Next Award")
-        self._cer_next_btn.clicked.connect(self._cer_next)
-        self._cer_all_btn = QPushButton("Reveal All")
-        self._cer_all_btn.clicked.connect(self._cer_reveal_all)
-        ctl.addStretch()
-        ctl.addWidget(self._cer_reveal_btn)
-        ctl.addWidget(self._cer_next_btn)
-        ctl.addWidget(self._cer_all_btn)
-        ctl.addStretch()
-        layout.addLayout(ctl)
-
-        # staged-reveal state
-        self._cer_script = []
-        self._cer_idx = 0
-        self._cer_revealed = False
-        self._cer_season = ""
-        return scroll
-
-    def _load_ceremony(self):
-        league = _league(self.game)
-        if league is None:
-            self._cer_render_empty("No league data.")
-            return
-        self._cer_season = _season_label(league)
         from .base import user_team
-        if not _season_over(league, user_team(self.game)):
-            self._cer_script = []
-            self._cer_render_empty(
-                "The ceremony follows the season — no finalists are "
-                "staged before the votes exist. Your candidates:")
-            return
-        self._cer_script = _ceremony_script(self.game, league) or []
-        self._cer_idx = 0
-        self._cer_revealed = False
-        if not self._cer_script:
-            self._cer_render_empty(
-                "No awards to present yet — the ceremony follows the season.")
-            return
-        self._cer_render_step()
-
-    def _cer_render_empty(self, text):
-        self._cer_kicker.setText("")
-        self._cer_progress.setText("")
-        self._cer_dots.setText("")
-        self._cer_trophy.setText("")
-        self._cer_flavor.setText("")
-        self._clear_layout(self._cer_body_layout)
-        self._cer_body_layout.addWidget(self._empty(text))
-        self._cer_reveal_btn.setVisible(False)
-        self._cer_next_btn.setVisible(False)
-        self._cer_all_btn.setVisible(False)
-
-    def _cer_render_step(self):
-        script = self._cer_script
-        idx = self._cer_idx
-        if idx >= len(script):
-            self._cer_render_finale()
-            return
-        e = script[idx]
-        self._cer_kicker.setText(
-            f"NHL AWARDS {self._cer_season}" if self._cer_season
-            else "NHL AWARDS")
-        self._cer_progress.setText(f"Award {idx + 1} of {len(script)}")
-        dots = []
-        for i in range(len(script)):
-            if i < idx:
-                dots.append(f'<span style="color:{TOKENS["good"]}">●</span>')
-            elif i == idx:
-                dots.append(f'<span style="color:{TOKENS["gold"]}">●</span>')
-            else:
-                dots.append(f'<span style="color:{TOKENS["border_strong"]}">●</span>')
-        self._cer_dots.setText(" ".join(dots))
-        self._cer_trophy.setText(str(e.get("trophy", "")))
-        self._cer_flavor.setText(str(e.get("flavor", "")))
-
-        self._clear_layout(self._cer_body_layout)
-        # finalists (winner stays hidden until revealed)
-        ftitle = QLabel("Finalists")
-        style_text(ftitle, None, 14, 700)
-        self._cer_body_layout.addWidget(ftitle)
-        for f in e.get("finalists", []) or []:
+        team = user_team(self.game)
+        tiles = QHBoxLayout()
+        tiles.setSpacing(10)
+        for label, value in self._team_tiles(team, t):
             card = QFrame()
             card.setObjectName("tile")
             cl = QVBoxLayout(card)
-            nl = QLabel(str(f.get("name", "?")))
-            style_text(nl, "text", 14, 700)
-            cl.addWidget(nl)
-            sub = QLabel(f"{f.get('team', '')} · {f.get('stats', '')}")
-            style_text(sub, "muted", 13)
-            cl.addWidget(sub)
-            self._cer_body_layout.addWidget(card)
-
-        if self._cer_revealed:
-            wtitle = QLabel("Winner")
-            style_text(wtitle, "gold", 14, 700)
-            self._cer_body_layout.addWidget(wtitle)
-            w = e.get("winner", {})
-            wcard = QFrame()
-            wcard.setObjectName("tile")
-            wcl = QVBoxLayout(wcard)
-            wname = QLabel(str(w.get("name", "")))
-            style_text(wname, "gold", 20, 800)
-            wcl.addWidget(wname)
-            wsub = QLabel(f"{w.get('team', '')} · {w.get('stats', '')}")
-            style_text(wsub, "text_soft", 13)
-            wcl.addWidget(wsub)
-            if e.get("vote_story"):
-                vs = QLabel(str(e["vote_story"]))
-                vs.setWordWrap(True)
-                style_text(vs, "text_soft", 13)
-                wcl.addWidget(vs)
-            if e.get("electorate"):
-                el = QLabel("Decided by: " + str(e["electorate"]))
-                style_text(el, "muted", 12)
-                wcl.addWidget(el)
-            self._cer_body_layout.addWidget(wcard)
-
-        self._cer_reveal_btn.setVisible(not self._cer_revealed)
-        self._cer_next_btn.setVisible(True)
-        self._cer_all_btn.setVisible(True)
-        self._cer_next_btn.setText(
-            "Finish" if idx + 1 >= len(script) else "Next Award →")
-
-    def _cer_render_finale(self):
-        self._cer_kicker.setText("")
-        self._cer_progress.setText("")
-        self._cer_dots.setText("")
-        self._cer_trophy.setText("\U0001F3C6 That's a wrap")
-        self._cer_flavor.setText("All awards presented. See you next season.")
-        self._clear_layout(self._cer_body_layout)
-        self._cer_reveal_btn.setVisible(False)
-        self._cer_next_btn.setVisible(False)
-        self._cer_all_btn.setVisible(False)
-
-    def _cer_reveal(self):
-        self._cer_revealed = True
-        self._cer_render_step()
-
-    def _cer_next(self):
-        self._cer_idx += 1
-        self._cer_revealed = False
-        self._cer_render_step()
-
-    def _cer_reveal_all(self):
-        script = self._cer_script
-        if not script:
+            cl.setSpacing(0)
+            val, lab = QLabel(value), QLabel(label)
+            style_text(val, "text_strong", 20, 800)
+            style_text(lab, "muted", 12)
+            cl.addWidget(val)
+            cl.addWidget(lab)
+            tiles.addWidget(card, 1)
+        self._team_layout.addLayout(tiles)
+        if not any(int(getattr(getattr(p, "stats", None), "games_played", 0)
+                       or 0) for p in getattr(team, "roster", None) or []):
+            sh = QLabel("Last season's leaders")
+            style_text(sh, "text_strong", 15, 700)
+            self._team_layout.addWidget(sh)
+            for name, line in t.get("top_scorers", []):
+                rl = QLabel(f"{name}  {line.replace('LS ', '')}")
+                style_text(rl, "text_soft", 13)
+                self._team_layout.addWidget(rl)
             return
-        self._cer_kicker.setText(
-            f"NHL AWARDS {self._cer_season}" if self._cer_season
-            else "NHL AWARDS")
-        self._cer_progress.setText("")
-        self._cer_dots.setText("")
-        self._cer_trophy.setText("\U0001F3C6 Full Results")
-        self._cer_flavor.setText("")
-        self._clear_layout(self._cer_body_layout)
-        table = QTableWidget()
-        table.setColumnCount(3)
-        table.setHorizontalHeaderLabels(["Award", "Winner", "Team"])
-        table.setEditTriggers(QTableWidget.NoEditTriggers)
-        table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        table.verticalHeader().setVisible(False)
+        stars = QHBoxLayout()
+        stars.setSpacing(10)
+        for player, title, figure, line in self._stars(team):
+            card = StarCard(player, title, figure, line)
+            card.clicked.connect(self._open_player)
+            stars.addWidget(card, 1)
+        self._team_layout.insertLayout(0, stars)
+        self._team_layout.insertWidget(1, self._story(team))
+        self._team_layout.addWidget(self._team_table(team))
+
+    def _story(self, team):
+        """Every game of the season as one picture."""
+        from engine_contract import regular_season_results
+        gm = _gm(self.game)
+        games = games_of(team.team_name, regular_season_results(gm))
+        left = sum(
+            1 for g in getattr(_league(self.game), "schedule", None) or []
+            if isinstance(g, dict) and not g.get("preseason")
+            and not g.get("playoff") and team.team_name in (
+                getattr(g.get("home_team"), "team_name", g.get("home_team")),
+                getattr(g.get("away_team"), "team_name", g.get("away_team"))))
+        frame = QFrame()
+        frame.setObjectName("tile")
+        cl = QVBoxLayout(frame)
+        cl.setContentsMargins(14, 10, 14, 8)
+        top = QHBoxLayout()
+        head, last = QLabel("Game by game"), QLabel(self._run_words(games))
+        style_text(head, "text_strong", 15, 700)
+        style_text(last, "text_soft", 13)
+        top.addWidget(head)
+        top.addStretch()
+        top.addWidget(last)
+        cl.addLayout(top)
+        strip = SeasonStrip()
+        strip.show_games(games, max(left, len(games)) or 82)
+        cl.addWidget(strip)
+        return frame
+
+    @staticmethod
+    def _run_words(games):
+        """The best run and the latest one, in words."""
+        if not games:
+            return ""
+        best = run = 0
+        for g in games:
+            run = run + 1 if g[2] == "W" else 0
+            best = max(best, run)
+        kind, now = games[-1][2] == "W", 0
+        for g in reversed(games):
+            if (g[2] == "W") != kind:
+                break
+            now += 1
+        latest = (f"Won the last {now}" if kind else
+                  f"{now} without a win") if now > 1 else \
+            ("Won the last one" if kind else "Lost the last one")
+        return f"{latest}. Longest winning run: {best}."
+
+    @staticmethod
+    def _stars(team):
+        """(player, what he leads in, figure, line) for the top row."""
+        from .base import player_pos
+
+        def n(p, k):
+            return int(getattr(getattr(p, "stats", None), k, 0) or 0)
+        men = [p for p in getattr(team, "roster", None) or []
+               if player_pos(p) != "G" and n(p, "games_played")]
+        out = []
+        if men:
+            p = max(men, key=lambda p: (n(p, "goals") + n(p, "assists"),
+                                        n(p, "goals")))
+            out.append((p, "Leading scorer",
+                        str(n(p, "goals") + n(p, "assists")),
+                        f"{n(p, 'goals')} goals, {n(p, 'assists')} assists"))
+            p = max(men, key=lambda p: (n(p, "goals"), -n(p, "games_played")))
+            out.append((p, "Most goals", str(n(p, "goals")),
+                        f"{n(p, 'shots')} shots in "
+                        f"{n(p, 'games_played')} games"))
+            backs = [p for p in men if player_pos(p) in ("LD", "RD", "D")]
+            if backs:
+                p = max(backs, key=lambda p: n(p, "goals") + n(p, "assists"))
+                out.append((p, "Top defenceman",
+                            str(n(p, "goals") + n(p, "assists")),
+                            f"{n(p, 'plus_minus'):+d} on the ice"))
+        nets = [p for p in getattr(team, "roster", None) or []
+                if player_pos(p) == "G" and n(p, "games_played")]
+        if nets:
+            p = max(nets, key=lambda p: n(p, "games_played"))
+            pct = float(getattr(p.stats, "save_percentage", 0) or 0)
+            out.append((p, "In goal", f"{pct:.3f}".lstrip("0"),
+                        f"{n(p, 'games_played')} games"))
+        return out
+
+    def _team_tiles(self, team, t):
+        """(label, value) across the top of the Team tab."""
+        from native_ui.main_window import _special_teams_pct
+        gf, ga = (int(getattr(team, k, 0) or 0)
+                  for k in ("goals_for", "goals_against"))
+        games = sum(int(getattr(team, k, 0) or 0)
+                    for k in ("wins", "losses", "ot_losses"))
+        pp = pk = None
+        try:
+            pp, pk = _special_teams_pct(_gm(self.game), team)
+        except Exception:
+            _log.exception("season summary: special teams")
+
+        def each(n):
+            return f"{n / games:.2f}" if games else "None yet"
+
+        def pct(v):
+            return f"{v:.1f}%" if v is not None else "None yet"
+        place = (f"{t['position']} of {t['of_teams']}"
+                 if t.get("position") else "Not started")
+        return [("Record", str(t["record"])), ("In the league", place),
+                ("Goals a game", each(gf)), ("Against a game", each(ga)),
+                ("Power play", pct(pp)), ("Penalty kill", pct(pk))]
+
+    def _team_table(self, team):
+        """Every man's season, points first."""
+        from .base import SortItem, decorate_player_row, player_pos
+        men = [p for p in getattr(team, "roster", None) or []
+               if player_pos(p) != "G"]
+
+        def n(p, k):
+            return int(getattr(getattr(p, "stats", None), k, 0) or 0)
+        men.sort(key=lambda p: (-n(p, "goals") - n(p, "assists"),
+                                -n(p, "goals")))
+        table = make_table(
+            ["Player", "Pos", "GP", "G", "A", "Pts", "+/-", "PIM", "Shots"],
+            [220, 56, 52, 52, 52, 56, 56, 56, 64])
+        table._keep_stretch = True
         table.horizontalHeader().setSectionResizeMode(
             0, QHeaderView.Stretch)
-        table.setAlternatingRowColors(True)
-        table.setRowCount(len(script))
-        for i, s in enumerate(script):
-            w = s.get("winner", {})
-            for col, txt in enumerate(
-                    [str(s.get("trophy", "")), str(w.get("name", "")),
-                     str(w.get("team", ""))]):
-                table.setItem(i, col, QTableWidgetItem(txt))
-        self._cer_body_layout.addWidget(table)
-        self._cer_reveal_btn.setVisible(False)
-        self._cer_next_btn.setVisible(False)
-        self._cer_all_btn.setVisible(False)
+        table.setSortingEnabled(False)
+        table.setRowCount(len(men))
+        for i, p in enumerate(men):
+            g, a = n(p, "goals"), n(p, "assists")
+            who = SortItem(str(getattr(p, "full_name", "?")))
+            who.setData(Qt.UserRole + 1, p)
+            table.setItem(i, 0, who)
+            pm = n(p, "plus_minus")
+            for c, (text, key) in enumerate((
+                    (player_pos(p), None), (n(p, "games_played"),) * 2,
+                    (g, g), (a, a), (g + a, g + a), (f"{pm:+d}", pm),
+                    (n(p, "penalty_minutes"),) * 2, (n(p, "shots"),) * 2), 1):
+                item = SortItem(str(text), key)
+                item.setTextAlignment(Qt.AlignCenter)
+                table.setItem(i, c, item)
+            decorate_player_row(table, i, p, 0, pos_col=1)
+        head_like_column(table)
+        table.horizontalHeader().setSortIndicator(-1, Qt.AscendingOrder)
+        table.setSortingEnabled(True)
+        fit_rows(table)
+        table.cellClicked.connect(
+            lambda r, c: self._open_player(
+                table.item(r, 0).data(Qt.UserRole + 1)) if c == 0 else None)
+        return table
 
     # ------------------------------------------------------------------
     def _on_tab_changed(self, idx):
-        name = ["awards", "leaders", "team", "ceremony"][idx]
+        name = ["team", "awards", "leaders"][idx]
         if name not in self._loaded:
             self._loaded[name] = True
             self._load_tab(name)
@@ -780,7 +685,6 @@ class SeasonSummaryScreen(BaseScreen):
             "awards": self._load_awards,
             "leaders": self._load_leaders,
             "team": self._load_team,
-            "ceremony": self._load_ceremony,
         }
         try:
             loaders[name]()
@@ -790,16 +694,16 @@ class SeasonSummaryScreen(BaseScreen):
     def refresh(self):
         self._figures = None
         idx = self._tabs.currentIndex()
-        name = ["awards", "leaders", "team", "ceremony"][idx]
-        d = self._summary() if idx < 3 else None
+        name = ["team", "awards", "leaders"][idx]
+        d = self._summary()
         if d is not None:
             season = d.get("season", "")
             over = d.get("season_over")
             self._subtitle.setText(
                 (f"{season} · " if season else "") +
-                ("Season complete — final results" if over
-                 else "Season in progress — leaders are live, awards "
-                      "finalize at season end"))
+                ("The season is over" if over
+                 else "Season in progress. Awards are voted on after it"))
+            self._ceremony_btn.setVisible(bool(over))
         self._loaded.pop(name, None)
         self._loaded[name] = True
         self._load_tab(name)

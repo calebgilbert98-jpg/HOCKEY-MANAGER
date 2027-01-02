@@ -21,7 +21,10 @@ from PySide6.QtCore import Qt, QTimer
 from native_ui.wording import sentence
 from native_ui.skin import QColor
 
-from .base import BaseScreen, clear_layout, clear_tab_pages
+from .base import (
+    BaseScreen, clear_layout, clear_tab_pages, head_like_column, make_table,
+)
+from .systems_common import fit_rows
 from native_ui.theme import TOKENS, style_text
 from .staff import (
     _safe, _staff_name, _staff_role_value, _staff_role_name,
@@ -97,16 +100,14 @@ def _staff_tabs(s):
         if isinstance(st, dict):
             level = st.get("level", "Secure")
             risk = float(st.get("risk", 0.0) or 0.0)
-            standing.append({"text": "Room standing: %s (%.0f%% "
-                                     "losing-the-room risk)"
-                                     % (level, risk * 100),
+            standing.append({"text": "With the players: %s" % level,
                              "kind": "warn" if risk >= 0.45 else "info"})
     except Exception:
         pass
     try:
         if _staff_role_name(s) == "HEAD_COACH":
             standing.append({
-                "text": "GM trust: %d/100" % int(
+                "text": "Trusts you: %d of 100" % int(
                     getattr(s, "gm_trust", 70) or 70),
                 "kind": "info"})
     except Exception:
@@ -114,18 +115,18 @@ def _staff_tabs(s):
     try:
         eff = getattr(s, "assistant_effect", None)
         if eff:
-            standing.append({"text": "Assistant effectiveness: %.0f"
+            standing.append({"text": "Help from his assistants: %.0f"
                                      % float(eff), "kind": "ok"})
     except Exception:
         pass
     try:
         cn = getattr(s, "control_need", None)
         if cn is not None:
-            standing.append({"text": "Control need: %.0f/100" % float(cn),
+            standing.append({"text": "Wants control: %.0f of 100" % float(cn),
                              "kind": "info"})
     except Exception:
         pass
-    tabs["standing"] = standing or [{"text": "No standing data recorded.",
+    tabs["standing"] = standing or [{"text": "Nothing to say about him yet.",
                                      "kind": "info"}]
     # -- Personality --
     personality = {"style": "", "style_description": "", "lines": []}
@@ -139,10 +140,10 @@ def _staff_tabs(s):
         pass
     ambition_text = {
         "stanley_cup": "Burning to win the Stanley Cup.",
-        "climb": "Climbing -- wants a bigger chair.",
+        "climb": "Wants a bigger job one day.",
         "developer": "Lives to develop young players.",
         "hometown": "Dreams of coaching the hometown team.",
-        "lifer": "A lifer -- happy wherever the game takes him.",
+        "lifer": "Happy wherever the game takes him.",
     }.get(str(getattr(s, "ambition", "") or ""), "")
     if ambition_text:
         personality["lines"].append("Ambition: " + ambition_text)
@@ -152,9 +153,9 @@ def _staff_tabs(s):
     try:
         cn = float(getattr(s, "control_need", 50))
         personality["lines"].append(
-            "Runs the room one way -- needs full control." if cn >= 75
-            else "Comfortable sharing the room with the staff." if cn >= 45
-            else "Collaborative -- delegates freely to assistants.")
+            "Wants to decide everything himself." if cn >= 75
+            else "Shares the work with his staff." if cn >= 45
+            else "Leaves a lot to his assistants.")
     except Exception:
         pass
     try:
@@ -169,7 +170,7 @@ def _staff_tabs(s):
             personality["lines"].append("A demanding disciplinarian.")
         elif mot < 45 and disc < 45:
             personality["lines"].append(
-                "Hands-off -- lets the leaders run the room.")
+                "Lets the leaders run the room.")
     except Exception:
         pass
     tabs["personality"] = personality
@@ -609,10 +610,13 @@ class StaffDetailScreen(BaseScreen):
         clear_tab_pages(self._tabs)  # clear() leaks pages (+124/refresh)
         tabs = _staff_tabs(s)
         # Overview first, like the player card; attributes live there.
-        order = ["overview", "standing", "personality", "record",
-                 "track_record", "analytics"]
-        labels = {"overview": "Overview", "standing": "Standing",
-                  "personality": "Personality", "record": "Record",
+        # A coach's Record holds what he's like and where he stands;
+        # the others have a page for it.
+        about = [] if "record" in tabs else ["about"]
+        tabs["about"] = []
+        order = ["overview", *about, "record", "track_record", "analytics"]
+        labels = {"overview": "Overview", "about": "About him",
+                  "record": "Record",
                   "track_record": "Track Record",
                   "analytics": "Analytics"}
         for k in order:
@@ -713,7 +717,7 @@ class StaffDetailScreen(BaseScreen):
             # Sixth cell: room standing, instead of a void panel.
             card, cl = self._card()
             cl.setSpacing(1)
-            sub_h = QLabel("Room standing")
+            sub_h = QLabel("Where he stands")
             style_text(sub_h, "text_strong", 15, 800,
                        extra="letter-spacing: 1px;"
                              " background: transparent;")
@@ -761,39 +765,9 @@ class StaffDetailScreen(BaseScreen):
         lay.setAlignment(Qt.AlignTop)
         if key == "overview":
             self._render_overview(s, tabs or {}, lay)
-        elif key == "standing":
-            card, cl = self._card()
-            cl.addWidget(self._section_title("Standing"))
-            colors = {"ok": TOKENS["good"],
-                      "warn": TOKENS["danger_light"],
-                      "info": TOKENS["muted2"]}
-            for line in data:
-                lbl = QLabel(f"•  {line['text']}")
-                style_text(lbl, colors.get(line.get('kind'),
-                                           TOKENS["muted2"]), 13)
-                lbl.setWordWrap(True)
-                cl.addWidget(lbl)
-            cl.addStretch()
-            lay.addWidget(card, 1)
-        elif key == "personality":
-            card, cl = self._card()
-            cl.addWidget(self._section_title("Personality"))
-            if data.get("style"):
-                st = QLabel(data["style"])
-                style_text(st, "text_strong", 16, 800)
-                cl.addWidget(st)
-            if data.get("style_description"):
-                sd = QLabel(data["style_description"])
-                style_text(sd, "muted2", 13)
-                sd.setWordWrap(True)
-                cl.addWidget(sd)
-            for line in data.get("lines", []):
-                ll = QLabel(f"•  {line}")
-                style_text(ll, "muted2", 13)
-                ll.setWordWrap(True)
-                cl.addWidget(ll)
-            cl.addStretch()
-            lay.addWidget(card, 1)
+        elif key == "about":
+            self._about_row(lay, tabs or {})
+            self._day_to_day(lay, s)
         elif key == "record":
             # Stats page in player-card language: hero tiles first,
             # then honours + season table.
@@ -815,29 +789,10 @@ class StaffDetailScreen(BaseScreen):
                 (len(seasons), "Seasons", TOKENS["text_strong"]),
                 (cups, "Stanley Cups", TOKENS["gold"]),
             ])
-            card, cl = self._card()
-            cl.addWidget(self._section_title("Career Totals"))
-            totals = data.get("totals") or (
-                "No completed seasons on record yet — the first entry "
-                "lands at season rollover.")
-            tl = QLabel(totals)
-            tl.setWordWrap(True)
-            style_text(tl, "text_soft", 13)
-            cl.addWidget(tl)
-            lay.addWidget(card)
-
-            card2, cl2 = self._card()
-            cl2.addWidget(self._section_title("Honours"))
-            honours = data.get("honours", [])
-            if honours:
-                for hon in honours:
-                    cl2.addWidget(QLabel(f"🏆  {hon}"))
-            else:
-                dim = QLabel("No honours banked yet.")
-                style_text(dim, "muted2")
-                cl2.addWidget(dim)
-            lay.addWidget(card2)
-
+            self._about_row(lay, tabs or {}, data.get("honours", []))
+            now = self._this_season(s)
+            if now:
+                seasons = [now, *seasons]
             if seasons:
                 card3, cl3 = self._card()
                 cl3.addWidget(self._section_title("Season by Season"))
@@ -851,6 +806,7 @@ class StaffDetailScreen(BaseScreen):
                 table.setAlternatingRowColors(True)
                 table.horizontalHeader().setSectionResizeMode(
                     QHeaderView.Stretch)
+                table._keep_stretch = True
                 gold = QColor("#3d3410")
                 for r, se in enumerate(seasons):
                     vals = [se["season"], se["team"], se["role"],
@@ -863,8 +819,11 @@ class StaffDetailScreen(BaseScreen):
                             item.setBackground(gold)
                             item.setForeground(QColor(TOKENS["gold"]))
                         table.setItem(r, c, item)
+                head_like_column(table)
+                fit_rows(table)
                 cl3.addWidget(table)
-                lay.addWidget(card3, 1)
+                lay.addWidget(card3)
+            self._day_to_day(lay, s)
         elif key == "track_record":
             card, cl = self._card()
             cl.addWidget(self._section_title("Scout Track Record"))
@@ -935,6 +894,135 @@ class StaffDetailScreen(BaseScreen):
             lay.addWidget(card, 1)
         lay.addStretch()
         return page
+
+    def _about_row(self, lay, tabs, honours=None):
+        """What he's like, where he stands and what he has won, side by
+        side."""
+        row = QHBoxLayout()
+        row.setSpacing(12)
+        what = tabs.get("personality") or {}
+        cards = [("What he's like",
+                  [what.get("style_description", ""),
+                   *what.get("lines", [])], what.get("style", "")),
+                 ("Where he stands",
+                  [x["text"] for x in tabs.get("standing") or []], "")]
+        if honours is not None:
+            cards.append(("Honours", honours or ["None yet."], ""))
+        for title, lines, strong in cards:
+            card, cl = self._card()
+            cl.addWidget(self._section_title(title))
+            if strong:
+                lab = QLabel(strong)
+                style_text(lab, "text_strong", 16, 800)
+                cl.addWidget(lab)
+            for line in lines:
+                if line:
+                    lab = QLabel(line)
+                    lab.setWordWrap(True)
+                    style_text(lab, "text_soft", 13)
+                    cl.addWidget(lab)
+            cl.addStretch()
+            row.addWidget(card, 1)
+        lay.addLayout(row)
+
+    def _club_of(self, s):
+        """(club, True if it is yours) of this staff member."""
+        gm = getattr(self.game, "game_manager", None) or self.game
+        mine = getattr(gm, "user_team", None)
+        for t in getattr(getattr(gm, "league", None), "teams", None) or []:
+            if any(x is s for x in getattr(t, "staff", None) or []):
+                return t, t is mine
+        return None, False
+
+    def _this_season(self, s):
+        """The season under way as a row of his record."""
+        club, _mine = self._club_of(s)
+        if club is None:
+            return None
+        w, l, o = (int(getattr(club, k, 0) or 0)
+                   for k in ("wins", "losses", "ot_losses"))
+        if not w + l + o:
+            return None
+        return {"season": "This season", "team": club.team_name,
+                "role": _staff_role_value(s), "wl": f"{w}-{l}-{o}",
+                "playoffs": "Under way", "cup": False, "adams": False}
+
+    def _day_to_day(self, lay, s):
+        """Your own coach: how each player takes to him. Anybody else:
+        the men he works with."""
+        from .base import SortItem, decorate_player_row, player_pos
+        club, mine = self._club_of(s)
+        if club is None:
+            return
+        if not (mine and _staff_role_name(s) == "HEAD_COACH"):
+            self._colleagues(lay, club, s)
+            return
+        from .room_tab import _COACH_WORD
+        import reputation_system as rs
+        men = []
+        for p in getattr(club, "roster", None) or []:
+            r = _safe(lambda p=p: rs.player_coach_response(
+                p, s, {"team": club}), {}) or {}
+            word, tone = _COACH_WORD.get(
+                r.get("label", "Neutral"), (r.get("label", ""), "muted"))
+            men.append((p, word, tone, str(r.get("engagement", ""))))
+        men.sort(key=lambda m: (m[2] == "muted", m[1]))
+        card, cl = self._card()
+        cl.addWidget(self._section_title("How the players take to him"))
+        table = make_table(
+            ["Player", "Pos", "With the coach", "What he wants from a coach"],
+            [230, 56, 130, 260], sortable=False)
+        table._keep_stretch = True
+        for c in (0, 3):
+            table.horizontalHeader().setSectionResizeMode(
+                c, QHeaderView.Stretch)
+        table.setRowCount(len(men))
+        for i, (p, word, tone, wants) in enumerate(men):
+            stance = SortItem(word)
+            stance.setForeground(QColor(TOKENS[tone]))
+            for c, item in enumerate((
+                    SortItem(str(getattr(p, "full_name", "?"))),
+                    SortItem(player_pos(p)), stance,
+                    SortItem(wants.capitalize()))):
+                table.setItem(i, c, item)
+            decorate_player_row(table, i, p, 0, pos_col=1)
+        head_like_column(table)
+        fit_rows(table)
+        cl.addWidget(table)
+        lay.addWidget(card)
+
+    def _colleagues(self, lay, club, s):
+        from .base import SortItem, avatar_icon
+        others = [x for x in getattr(club, "staff", None) or [] if x is not s]
+        if not others:
+            return
+        card, cl = self._card()
+        cl.addWidget(self._section_title(f"On the {club.team_name} staff"))
+        table = make_table(["Name", "Job", "Experience", "Years left"],
+                           [230, 230, 100, 100], sortable=False)
+        table._keep_stretch = True
+        for c in (0, 1):
+            table.horizontalHeader().setSectionResizeMode(
+                c, QHeaderView.Stretch)
+        table.setRowCount(len(others))
+        for i, x in enumerate(others):
+            name = SortItem(str(getattr(x, "full_name", "?")))
+            name.setIcon(avatar_icon(x))
+            cells = [name, SortItem(str(_staff_role_value(x))),
+                     SortItem(f"{int(getattr(x, 'experience', 0) or 0)} "
+                              "years"),
+                     SortItem(str(int(getattr(x, "contract_years", 0)
+                                      or 0)))]
+            for c, item in enumerate(cells):
+                if c > 1:
+                    item.setTextAlignment(Qt.AlignCenter)
+                table.setItem(i, c, item)
+        head_like_column(table)
+        fit_rows(table)
+        table.cellClicked.connect(
+            lambda r, c: self.set_staff(others[r]) if c == 0 else None)
+        cl.addWidget(table)
+        lay.addWidget(card)
 
     # --- negotiation ---------------------------------------------------------
     def _show_negotiate(self):

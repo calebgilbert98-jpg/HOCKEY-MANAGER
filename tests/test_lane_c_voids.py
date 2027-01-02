@@ -180,5 +180,8 @@ def test_awards_no_fake_finalists(app):
     game,_t,_r=_game(); scr=AwardsCeremonyScreen(game,_mw()); scr.refresh()
     txt=_texts(scr)
     assert "the finalists are" not in txt.lower()
-    assert "Alpha Centre" in txt  # your own candidates are listed
+    # Your own best men are listed, each a link to his page.
+    from PySide6.QtWidgets import QPushButton
+    assert any("Alpha Centre" in b.text()
+               for b in scr.findChildren(QPushButton))
     assert scr._reveal_btn.isHidden()
