@@ -19,12 +19,12 @@ Game data used (all real, same as the web bridge):
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QDialogButtonBox, QFormLayout, QFrame, QGroupBox,
     QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
-    QMessageBox, QPushButton, QScrollArea, QTabWidget, QTableWidget,
+    QMessageBox, QPushButton, QScrollArea, QSizePolicy, QTabWidget, QTableWidget,
     QTableWidgetItem, QVBoxLayout, QWidget, QMenu, QTextEdit,
 )
 import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QSize, Qt, QTimer
 
 from scouting import (ALL_SCOUT_REGIONS as _ALL_SCOUT_REGIONS,
                       get_scout_region as _get_scout_region)
@@ -1077,18 +1077,18 @@ class ScoutingScreen(BaseScreen):
         return work
 
     def _build_assignment_section(self, layout):
-        assign_box = QGroupBox("Active Assignments")
+        assign_box = QGroupBox("Men being watched")
         self._assign_box = assign_box
         assign_layout = QVBoxLayout(assign_box)
         assign_layout.setSpacing(5)
         assign_layout.setContentsMargins(8, 6, 8, 6)
         assign_btn_row = QHBoxLayout()
-        new_btn = QPushButton("＋ New Assignment")
+        new_btn = QPushButton("Send a scout")
         new_btn.setObjectName("primary-btn")
         new_btn.setCursor(Qt.PointingHandCursor)
         new_btn.clicked.connect(self._new_assignment)
         assign_btn_row.addWidget(new_btn)
-        cancel_btn = QPushButton("Cancel Selected")
+        cancel_btn = QPushButton("Call him back")
         cancel_btn.setToolTip(
             "Cancel the selected assignment (right-click also works). "
             "The scout is freed up; any report filed so far is kept.")
@@ -1105,9 +1105,7 @@ class ScoutingScreen(BaseScreen):
         self._assign_list = QListWidget()
         self._assign_list.setWordWrap(True)
         self._assign_list.setSpacing(1)
-        # Capped: an empty panel is a short, useful list — not a
-        # giant void. Long lists scroll inside the cap.
-        self._assign_list.setMaximumHeight(248)
+        self._assign_list.setMinimumHeight(120)
         self._assign_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         # Right-click a live assignment to cancel it (mainline parity with
         # ProfessionalScoutingView._on_assignment_right_click).
@@ -1118,18 +1116,17 @@ class ScoutingScreen(BaseScreen):
         layout.addWidget(assign_box)
 
     def _build_beats_section(self, layout):
-        beat_box = QGroupBox("Regional Beats")
+        beat_box = QGroupBox("Where your scouts are")
         self._beat_box = beat_box
         beat_layout = QVBoxLayout(beat_box)
         beat_layout.setSpacing(5)
         beat_layout.setContentsMargins(8, 6, 8, 6)
         beat_note = QLabel(
-            "Beat scouts file reports on that region's prospects "
-            "every day.")
+            "A scout with a beat writes up the prospects there every day.")
         style_text(beat_note, "muted2", 11.5)
         beat_layout.addWidget(beat_note)
         beat_btn_row = QHBoxLayout()
-        beat_btn = QPushButton("Assign Regional Beat")
+        beat_btn = QPushButton("Give a scout a beat")
         beat_btn.setCursor(Qt.PointingHandCursor)
         beat_btn.clicked.connect(self._new_beat)
         beat_btn_row.addWidget(beat_btn)
@@ -1138,7 +1135,7 @@ class ScoutingScreen(BaseScreen):
         self._beat_list = QListWidget()
         self._beat_list.setWordWrap(True)
         self._beat_list.setSpacing(1)
-        self._beat_list.setMaximumHeight(248)
+        self._beat_list.setMinimumHeight(120)
         self._beat_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         beat_layout.addWidget(self._beat_list)
         layout.addWidget(beat_box)
@@ -1151,19 +1148,19 @@ class ScoutingScreen(BaseScreen):
         "Refresh suggestions" button that asks the user's scouts for new
         value tips (trade_market.refresh_scout_suggestions).
         """
-        sugg_box = QGroupBox("Scout Suggestions")
+        sugg_box = QGroupBox("Trade tips from your scouts")
         self._suggest_box = sugg_box
         sugg_layout = QVBoxLayout(sugg_box)
         sugg_layout.setSpacing(5)
         sugg_layout.setContentsMargins(8, 6, 8, 6)
         sugg_note = QLabel(
-            "Trade-target tips from your scouts — Refresh asks for "
-            "new value tips.")
+            "Men at other clubs they think are worth more than their "
+            "price. They have one look a day.")
         style_text(sugg_note, "muted2", 11.5)
         sugg_note.setWordWrap(True)
         sugg_layout.addWidget(sugg_note)
         sugg_btn_row = QHBoxLayout()
-        refresh_btn = QPushButton("Refresh Suggestions")
+        refresh_btn = QPushButton("Ask for tips")
         refresh_btn.setCursor(Qt.PointingHandCursor)
         refresh_btn.clicked.connect(self._refresh_suggestions)
         sugg_btn_row.addWidget(refresh_btn)
@@ -1172,7 +1169,7 @@ class ScoutingScreen(BaseScreen):
         self._suggest_list = QListWidget()
         self._suggest_list.setWordWrap(True)
         self._suggest_list.setSpacing(1)
-        self._suggest_list.setMaximumHeight(248)
+        self._suggest_list.setMinimumHeight(120)
         self._suggest_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         sugg_layout.addWidget(self._suggest_list)
         layout.addWidget(sugg_box)
@@ -1198,12 +1195,13 @@ class ScoutingScreen(BaseScreen):
         if n:
             modal.information(
                 self, "Scout Suggestions",
-                f"{n} new suggestion(s) from your scouts.")
+                f"{n} new tip{'' if n == 1 else 's'} from your scouts.")
         else:
             modal.information(
                 self, "Scout Suggestions",
-                "No new suggestions (your scouts found no new "
-                "value, or you have no scouts on staff).")
+                "Nothing new today. They look again tomorrow."
+                if getattr(_user_team(self.game), "staff", None) else
+                "You have no scouts to ask.")
 
     def _populate_suggestions(self):
         """Fill the suggestions list from the unified targets surface."""
@@ -1240,65 +1238,29 @@ class ScoutingScreen(BaseScreen):
                 continue
         if getattr(self, "_suggest_box", None) is not None:
             self._suggest_box.setTitle(
-                f"Scout Suggestions ({len(entries)})")
+                "Trade tips from your scouts"
+                + (f" ({len(entries)})" if entries else ""))
         if not entries:
             self._suggest_list.addItem(
-                "No suggestions yet — hit Refresh Suggestions and "
-                "your scouts will flag trade targets they rate above "
-                "the market.")
-            self._suggest_list.addItem(
-                "Tips are graded against what happens later, so a "
-                "scout who keeps calling value earns trust.")
-            try:
-                team = _user_team(self.game)
-                staff = safe_call(
-                    lambda: list(getattr(team, "staff", None) or []), [],
-                    context="scouting/empty_suggest")
-                scouts = [x for x in staff if "scout" in str(
-                    getattr(getattr(x, "role", None), "value",
-                            getattr(x, "role", "") or "")).lower()]
-                if scouts:
-                    best = max(scouts, key=lambda x: int(
-                        getattr(x, "judging_player_ability", 0) or 0))
-                    self._suggest_list.addItem(
-                        f"Sharpest eye on staff: "
-                        f"{getattr(best, 'full_name', '?')} "
-                        f"(ability {int(getattr(best, 'judging_player_ability', 0) or 0)}, "
-                        f"potential {int(getattr(best, 'judging_player_potential', 0) or 0)}).")
-                    self._suggest_list.addItem(
-                        f"{len(scouts)} scouts on staff; assignments "
-                        f"and beats sharpen every estimate they file.")
-                # Fill the panel with the best unscouted targets
-                # instead of leaving a void under four tip rows.
-                team = _user_team(self.game)
-                gm = _resolve_gm(self.game)
-                league = safe_call(lambda: gm.league, None,
-                                   context="scouting/empty_suggest")
-                pool = list(getattr(league, "draft_prospects", None)
-                            or []) if league else []
-                if pool:
-                    self._suggest_list.addItem(
-                        "Top unscouted targets (scout estimates):")
-                    pool.sort(key=lambda p: ovr_estimate(p, team)[1],
-                              reverse=True)
-                    for p in pool[:6]:
-                        from .base import add_people_item
-                        _est, _bel, _h, _x = ovr_estimate(p, team)
-                        add_people_item(
-                            self._suggest_list, QListWidgetItem(
-                                f"{getattr(p, 'full_name', '?')} OVR est. {_est}"),
-                            p, badge="unscouted",
-                            ovr_override=(_bel, _est), team=team)
-            except Exception:
-                pass
+                "No tips yet. Ask, and they name men they rate above "
+                "the market. Each tip is checked against what happens, so "
+                "a scout who keeps being right earns your trust.")
+        # No tips: the reports below take the room.
+        box = getattr(self, "_suggest_box", None)
+        if box is not None:
+            box.setSizePolicy(QSizePolicy.Preferred,
+                              QSizePolicy.Preferred if entries
+                              else QSizePolicy.Maximum)
+        self._suggest_list.setMaximumHeight(16777215 if entries else 76)
+        self._suggest_list.setMinimumHeight(120 if entries else 60)
 
     def _build_reports_section(self, layout):
-        report_box = QGroupBox("Scouting Reports")
+        report_box = QGroupBox("Reports on file")
         self._report_box = report_box
         report_layout = QVBoxLayout(report_box)
         report_layout.setSpacing(5)
         report_layout.setContentsMargins(8, 6, 8, 6)
-        analysis_btn = QPushButton("Advanced Analysis…")
+        analysis_btn = QPushButton("Read the one I picked")
         analysis_btn.setToolTip(
             "Fog-of-war-safe breakdown of the selected report "
             "(or public consensus for an unscouted player).")
@@ -1308,7 +1270,7 @@ class ScoutingScreen(BaseScreen):
         self._report_list = QListWidget()
         self._report_list.setWordWrap(True)
         self._report_list.setSpacing(1)
-        self._report_list.setMaximumHeight(248)
+        self._report_list.setMinimumHeight(120)
         self._report_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         report_layout.addWidget(self._report_list)
         layout.addWidget(report_box)
@@ -1884,11 +1846,11 @@ class ScoutingScreen(BaseScreen):
             self._dept_strip.setText(
                 f"<b>{_humanize(getattr(team, 'team_name', '')) if team else ''} "
                 f"scouting department</b>  ·  {len(scouts)} scouts"
-                f"  ·  avg ability "
-                f"{round(sum(jpas)/len(jpas)) if jpas else '—'}"
-                f"  ·  assignments {assigns}/{_MAX_ACTIVE_ASSIGNMENTS}"
-                f"  ·  reports filed {reports}"
-                f"  ·  draft pool {pool} prospects")
+                f"  ·  they judge at "
+                f"{round(sum(jpas)/len(jpas)) if jpas else '—'} on average"
+                f"  ·  {assigns} men being watched"
+                f"  ·  {reports} reports on file"
+                f"  ·  {pool:,} prospects in the draft")
         except Exception as e:
             print(f"[scouting] dept strip failed: {e}")
         staff = safe_call(lambda: list(getattr(team, "staff", None) or []), [],
@@ -1946,15 +1908,11 @@ class ScoutingScreen(BaseScreen):
                             ovr_override=(_bel, _est), team=team)
         if getattr(self, "_assign_box", None) is not None:
             self._assign_box.setTitle(
-                f"Active Assignments "
-                f"({len(assignments)}/{_MAX_ACTIVE_ASSIGNMENTS})")
+                f"Men being watched ({len(assignments)})")
         if not assignments:
             self._assign_list.addItem(
-                "No active assignments — ＋ New Assignment sends a "
-                "scout; the report builds day by day.")
-            self._assign_list.addItem(
-                "Top scout estimates in the draft pool (ranges, "
-                "not exact ratings) — good first targets:")
+                "Nobody is being watched for you alone. These are the best "
+                "in the draft by what you know so far:")
             try:
                 gm = _resolve_gm(self.game)
                 league = safe_call(lambda: gm.league, None,
@@ -1969,13 +1927,13 @@ class ScoutingScreen(BaseScreen):
                     add_people_item(
                         self._assign_list, QListWidgetItem(
                             f"{getattr(p, 'full_name', '?')} OVR est. {_est}"),
-                        p, badge="target", ovr_override=(_bel, _est), team=team)
+                        p, badge=f"Aged {getattr(p, 'age', '?')}", ovr_override=(_bel, _est), team=team)
             except Exception:
                 pass
         # Communicate the 30-assignment cap up front (D-13).
         n = len(assignments)
         self._cap_label.setText(
-            f"Active assignments: {n} / {_MAX_ACTIVE_ASSIGNMENTS}")
+            f"Room for {_MAX_ACTIVE_ASSIGNMENTS - n} more")
 
     def _refresh_beats(self, staff):
         """Regional beats (from scouts with a region set)."""
@@ -1985,15 +1943,24 @@ class ScoutingScreen(BaseScreen):
             region = _scout_beat(self.game, s)
             if region:
                 sname = getattr(s, "full_name", getattr(s, "name", "?"))
-                self._beat_list.addItem(
-                    f"{_humanize(sname)}: {region}")
+                item = QListWidgetItem(f"{_humanize(sname)}: {region}")
+                self._beat_list.addItem(item)
+                from .history_book import man_row
+                row = man_row(
+                    s, f"{region}. Sees what a man is "
+                    f"{int(getattr(s, 'judging_player_ability', 0) or 0)}, "
+                    "what he will be "
+                    f"{int(getattr(s, 'judging_player_potential', 0) or 0)}",
+                    "text_soft", self._open_scout, 40)
+                item.setForeground(Qt.transparent)
+                item.setSizeHint(QSize(100, 50))
+                self._beat_list.setItemWidget(item, row)
                 beats += 1
         if getattr(self, "_beat_box", None) is not None:
-            self._beat_box.setTitle(f"Regional Beats ({beats})")
+            self._beat_box.setTitle(f"Where your scouts are ({beats})")
         if not beats:
             self._beat_list.addItem(
-                "No beats assigned. Idle scouts, sharpest first — "
-                "Assign Regional Beat puts one to work:")
+                "None of your scouts has a beat. Sharpest first:")
             idle = [s for s in staff if "scout" in str(
                 getattr(getattr(s, "role", None), "value",
                         getattr(s, "role", "") or "")).lower()]
@@ -2046,12 +2013,11 @@ class ScoutingScreen(BaseScreen):
                 self._report_list.addItem(item)
         if getattr(self, "_report_box", None) is not None:
             self._report_box.setTitle(
-                f"Scouting Reports ({len(reports)})")
+                f"Reports on file ({len(reports)})")
         if not reports:
             self._report_list.addItem(
-                "No reports yet — assignments and beats file them "
-                "as viewings accumulate; each viewing narrows the "
-                "estimate range.")
+                "No reports yet. Every time a scout sees a player, the "
+                "range on him gets tighter.")
             try:
                 gm = _resolve_gm(self.game)
                 league = safe_call(lambda: gm.league, None,

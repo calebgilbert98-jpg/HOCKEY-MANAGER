@@ -59,6 +59,7 @@ America/Halifax time.
 - Goalies get their shutouts. In fully simulated games nobody was ever credited with one.
 - A good goalie of 25 or older no longer becomes a free agent as if he had hardly played. His games were never counted.
 - Systems still matter, but tempo, the rush and the forecheck carry less of the scoring, so good players show more. The gap in shots between clubs is smaller.
+- Scouting: the Assignments page shows your scouts with faces, where they are and how good their eye is, and the reports get the room.
 - Stats: the last column of each table is no longer cut off, and Milestones shows who reaches a mark first. Player Database fills the page. Replay lists the goals before you press Play.
 
 ## [0.26.120] - 2027-01-01

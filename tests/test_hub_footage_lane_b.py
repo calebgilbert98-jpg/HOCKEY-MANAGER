@@ -203,7 +203,8 @@ class ScoutingPanelsTest(unittest.TestCase):
         scr._work_tab_widget = scr._build_work_tab()
         for lst in (scr._assign_list, scr._beat_list,
                     scr._suggest_list, scr._report_list):
-            self.assertLessEqual(lst.maximumHeight(), 260)
+            # They share the height now, so none may claim much of it.
+            self.assertLessEqual(lst.minimumHeight(), 260)
         # Empty beats panel is dense/useful: idle scouts + regions,
         # counted title, no snake_case.
         staff = [SimpleNamespace(
