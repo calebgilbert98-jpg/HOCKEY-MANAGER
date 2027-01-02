@@ -2855,10 +2855,11 @@ def ambition_agitation_tick(app):
                         continue
                     # Cup-chasing star, losing team: monthly agitation roll.
                     if random.random() < 0.25:
-                        p.transfer_requested = True
+                        # It builds up first: fallouts.py decides if he asks.
+                        import fallouts
+                        fallouts.push(p, team, 12, "cup", getattr(
+                            app, "current_date", None))
                         fired += 1
-                        _news(app, f"TRADE REQUEST: {_player_label(p)} wants "
-                                   f"out of {tname} -- chasing a Cup.", rumor=False)
                 except Exception:
                     continue
         return fired

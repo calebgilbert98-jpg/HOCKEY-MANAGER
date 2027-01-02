@@ -110,6 +110,7 @@ _ENGINE_ALLOWLIST = [
     "expansion_live",
     "extension_talks",
     "exploit_rulings_pd21",
+    "fallouts",
     "fan_narratives",
     "fan_sentiment",
     "fantasy_draft",

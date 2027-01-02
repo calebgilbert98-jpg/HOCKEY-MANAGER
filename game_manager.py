@@ -5199,6 +5199,14 @@ NHL League Office""",
             except Exception as _me:
                 print(f"media daily tick failed (non-fatal): {_me}")
 
+            # Disputes inside every NHL club move once a week (PD-51).
+            if self.current_date.weekday() == 0:
+                try:
+                    import fallouts
+                    fallouts.weekly(self)
+                except Exception:
+                    _log.exception("weekly fallouts failed")
+
             # Daily news engine: 3-8 routine stories/day so the news feed
             # never runs dry. Feed-only (no inbox, no headline cap).
             try:
