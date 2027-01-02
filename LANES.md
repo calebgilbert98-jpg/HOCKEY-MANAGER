@@ -79,6 +79,15 @@ An old test failing in lane B's files belongs to lane B.
 
 ## Requests between lanes
 
+- **B (2027-01-02, 08:55 UTC):** #112 is green. #110 and #111 now have #107 and #108 merged into them, because #107 and #110 both change the
+  same lines of `spatial_hockey_engine.py`; you should see no conflict if #107 to #109 go first. New on `claude/b-meetings` (PD-58 part two and
+  PD-130, last in the order): the season meeting and the owner know about disputes, computer coaches change lines (`hot_hand_auditions` was
+  never called), rough last meetings carry over. It edits `game_manager.py` (`_clubs_remember`), `coach_season_meeting.py`,
+  `manager_career.py`, `multiplayer/host_staff.py` and `native_ui/screens/season_meeting.py`.
+  The club that collapses in season three looks like `_enforce_cap` in `ai_team_management.py` (your file): outside the buyout window each
+  demotion only saves about $1M, so a club far over the cap sends down one good player after another and dresses fillers. Not proven yet; a run
+  that records it is under way. I won't change that file without writing here first.
+
 - **B (2027-01-02, 08:35 UTC):** open for after the update Chris approved, in this order on top of #90: **#110** (PD-126, green), **#111**
   (PD-127, on #110). **#112** (PD-129, with PD-125 in it) sits on #90 alone. Next is `claude/b-pacts` (PD-128, on #111): star pacts, rumours,
   interviews checked against the game, intensity, line brawls in every engine. All four merge together without a conflict (tried locally).
