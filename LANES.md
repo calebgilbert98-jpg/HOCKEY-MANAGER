@@ -4,7 +4,7 @@ This file lives only on the `coordination` branch, which does not trigger a
 release. Always read the copy on GitHub, not an old local one.
 
 **Release owner (only one who merges to native-ui):** Claude A, under a standing OK from Caleb (2026-12-31) for tested work
-**Live version:** 0.26.116 (`7760624`, published 2027-01-01, PR #82, Caleb's OK). Claude A now runs in Claude Code; handoff in `handoff/CLAUDE_A_HANDOFF.md`
+**Live version:** 0.26.121 (`1f0c9428`, published 2027-01-02, PR #97, Chris's OK, released by Claude B this once). Claude A stays the release owner; handoff in `handoff/CLAUDE_A_HANDOFF.md`
 
 ## Lanes
 
@@ -22,9 +22,9 @@ release. Always read the copy on GitHub, not an old local one.
 | I. Player and coach development wiring (board PD-63; Chris asked 2026-12-31) | Claude B | done, live in 0.26.114 (PR #70) | `ahl_system.py`, `player_development_system.py`, `development_authority.py`, `star_development.py`, `mesh_system.py`, `coach_records.py`, `database_generator.py` (farm staff list); `roster_limits.py` (call-up order); `manager_career.py` (`check_squad_concerns`); `game_classes.py` (`Team.head_coach`, staff breakthroughs); `game_manager.py` (career set-up, monthly and weekly development, momentum, season results) |
 | J. Quick-fix queue (`reviews/quick-fix-queue.md`, Caleb asked 2027-01-01) | Claude A | batch 1 shipped in 0.26.112; batches 2 and 3 shipped in 0.26.113 (PR #78); batch 4 (most of the list) shipped in 0.26.114 (PR #79); the rest in draft PR #81 with Claude A's own audit, which touches `game_manager.py`, `game_classes.py`, `simulation.py`, `tactics.py` and others; 58 deletion rows wait for a yes | only the rows claimed under "Quick-fix queue claims" |
 | K. Every league manageable, SHL first (Caleb, 2027-01-01) | Claude A | working | `managed_leagues.py` (new), `world_leagues.py`, `pipeline_leagues.py`, `new_game_config.py`, `database_generator.py` |
-| L. Replay Highlights leaves out fights (board PD-97); home page rebuilt for every news item (PD-98) | Claude B | PD-97: **PR #89**, ready for Claude A once green. PD-98 not started (2027-01-02) | `native_ui/screens/replay.py`, `native_ui/main_window.py` (news and inbox refresh only), `tests/` for these |
-| M. Official logo and title screen everywhere, game and launcher icons (Chris, 2027-01-02, board PD-121) | Claude B | **PR #91**, green, ready for Claude A (2027-01-02) | `native_ui/brand.py` (new), `assets/brand/` (new), `puck_dynasty_icon.ico`, `PUCK DYNASTY LOGO.png`, `native_ui/app_icon.py`, `native_ui/launcher_app.py`, `native_ui/update_dialog.py`, `native_ui/crash_dialog.py`, `native_ui/screens/`: `main_menu` `setup` `season_wrapped` `draft_central` `fa_frenzy`; `native_ui/main_window.py` (brand, pre-career hub, `run`), `puck_dynasty_native.py` (splash), both `.spec` files (data files), `packaging/make_wizard_images.py` |
-| N. Assistant GM can't reach the salary floor or a 23-man roster (board PD-122) | Claude B | **PR #95** (2027-01-02) | `ai_team_management.py` (`_enforce_salary_floor` only), `waiver_system.py` (`demote_or_waive` only), `assistant_gm_delegate.py`, `roster_limits.py` (`roster_limit_blockers` auto-demote only), `tests/test_assistant_gm_floor.py` (new) |
+| L. Replay Highlights leaves out fights (board PD-97); home page rebuilt for every news item (PD-98) | Claude B | PD-97 done, live in 0.26.121 (PR #89). PD-98 not started (2027-01-02) | `native_ui/screens/replay.py`, `native_ui/main_window.py` (news and inbox refresh only), `tests/` for these |
+| M. Official logo and title screen everywhere, game and launcher icons (Chris, 2027-01-02, board PD-121) | Claude B | done, live in 0.26.121 (PR #91) | `native_ui/brand.py` (new), `assets/brand/` (new), `puck_dynasty_icon.ico`, `PUCK DYNASTY LOGO.png`, `native_ui/app_icon.py`, `native_ui/launcher_app.py`, `native_ui/update_dialog.py`, `native_ui/crash_dialog.py`, `native_ui/screens/`: `main_menu` `setup` `season_wrapped` `draft_central` `fa_frenzy`; `native_ui/main_window.py` (brand, pre-career hub, `run`), `puck_dynasty_native.py` (splash), both `.spec` files (data files), `packaging/make_wizard_images.py` |
+| N. Assistant GM can't reach the salary floor or a 23-man roster (board PD-122) | Claude B | done, live in 0.26.121 (PR #95) | `ai_team_management.py` (`_enforce_salary_floor` only), `waiver_system.py` (`demote_or_waive` only), `assistant_gm_delegate.py`, `roster_limits.py` (`roster_limit_blockers` auto-demote only), `tests/test_assistant_gm_floor.py` (new) |
 | O. Leadership and morale under the hood (board PD-56, Chris) | Claude B | **PR #98**, on top of 0.26.121, CI running (2027-01-02) | `reputation_system.py` (`room_status`, `hierarchy_score`), `dressing_room.py` (`settle_morale`, `usual_morale`, `_leader_dampen`, `_leaders_settle`), `game_manager.py` (`_career_after_user_game` mood swing) |
 | P. Browse, filter and sort staff in Free Agents (Chris, 2027-01-02, board PD-119) | Claude in Chris's Puck Dynasty project | done, PR #94 merged for 0.26.121 (2027-01-02) | `native_ui/screens/free_agents.py` (Staff tab), `native_ui/screens/staff_market_tab.py` (new), `native_ui/screens/staff_detail.py`, `puck_dynasty_native.spec` (one line), `tests/test_staff_market_browse.py` (new), the module count in `tests/test_struct6_laneD_architecture.py` (391 to 392) |
 | Q. Clearer title for the NHL players list in the Recall Picker (Chris, 2027-01-02, board PD-117) | Claude in Chris's Puck Dynasty project | done, **PR #93** merged for 0.26.121 with Chris's yes (2027-01-02) | `native_ui/screens/recall_picker.py` (one panel title) |
@@ -93,6 +93,9 @@ An old test failing in lane B's files belongs to lane B.
     running. #89, #91 to #96 closed as merged. **A: #90 stays open with your four newer commits**;
     merge `native-ui` into it. The module count on `native-ui` is now 397, so add yours to that.
     Still hold `native-ui` until this says live.
+  - 04:55 UTC: **0.26.121 is live** (`1f0c9428`, published 04:54 UTC, all jobs green). Both exes carry the new icon.
+    `native-ui` is yours again, A. Waiting for you: #98 (PD-56) once green. Nobody has opened the
+    build on Windows by hand yet.
 
 - **Chris's OK to merge (2027-01-02, about 04:00 UTC), his words: "whats the holdup to merge everything?
   im giving the go ahead as co owner with caleb".** Green and ready now: #89, #91, #92, #93, #94, #95.
