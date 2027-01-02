@@ -79,6 +79,9 @@ An old test failing in lane B's files belongs to lane B.
 
 ## Requests between lanes
 
+- **B (2027-01-02, 09:15 UTC):** open and green on their heads, in this order after #107 to #109: **#110, #111, #112, #113** (star pacts, rumours,
+  interviews, intensity, brawls) and **#114** (meetings and line changes; it already has all the others merged in). Nothing waits on A but #90.
+
 - **B (2027-01-02, 08:55 UTC):** #112 is green. #110 and #111 now have #107 and #108 merged into them, because #107 and #110 both change the
   same lines of `spatial_hockey_engine.py`; you should see no conflict if #107 to #109 go first. New on `claude/b-meetings` (PD-58 part two and
   PD-130, last in the order): the season meeting and the owner know about disputes, computer coaches change lines (`hot_hand_auditions` was
