@@ -5,6 +5,15 @@ America/Halifax time.
 
 ## [Unreleased]
 
+## [0.26.121] - 2027-01-02
+- New official logo and title screen. The title fills the screen for at least five seconds while the game loads; once it is ready, a key or click moves on. The game, launcher and installer use the new logo and icon.
+- Free Agents: the Staff tab lists everyone on the market. Sort by any column, filter by role, rating, budget and where they are now, and rank by a skill.
+- Your Assistant GM can get you to the salary floor with a full roster. He puts the injured on IR or sends down a low-risk player, signs the cheapest free agent who covers the gap, and tells you what he did.
+- New game setup: choose whether player pages show composite ratings, under Fog of war. It is the same switch as in Settings and changes no results.
+- Replay: Highlights shows fights and penalty shots.
+- Recall Picker: the list of your best NHL players has a clearer title.
+- A staff profile no longer shows someone from another club as your own.
+
 ## [0.26.120] - 2027-01-01
 - Watch shows each club's system. A trap club sends one man after the puck and lines three up across centre ice; both clubs shoot less. It works best with players who read the game and defend well, and it opens up when it is behind in the third.
 - Watch: skill shows. Passes miss by more from poor passers, good hands take in bad ones, sharp readers pick off passes and get to their spot sooner.

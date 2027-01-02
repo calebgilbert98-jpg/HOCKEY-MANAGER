@@ -1,3 +1,13 @@
+What's new in Puck Dynasty 0.26.121
+==================================
+0.26.121 (2027-01-02)
+- A new official logo and title screen, in the game, the launcher and the installer.
+- The Staff tab in Free Agents lists everyone on the market. Sort by any column, filter by role, rating and budget, and rank by a skill.
+- Your Assistant GM can get you to the salary floor with a full roster, and tells you what he did.
+- Choose whether to see composite ratings when you set up a new game.
+- Replay Highlights shows fights and penalty shots.
+- Still a playtest build, not beta.
+
 What's new in Puck Dynasty 0.26.120
 ==================================
 0.26.120 (2027-01-01)
