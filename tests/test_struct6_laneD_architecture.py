@@ -62,6 +62,7 @@ Then 395: room_mood, extension_talks, Morale's Groups and Team Talk tabs and
 the shared conversation view, less the Dressing Room and Clutch pages.
 Then 397: native_ui.brand, the official logo, name and title screen, and the
 Staff tab of Free Agents (staff_market_tab).
+Then 398: fallouts, the disputes inside a club (PD-51).
 
 Packaging beta25/26 attempted local-only and halted on
 execution-risk (VERSION mismatch + tree mutating under concurrent
@@ -93,7 +94,7 @@ class TestBundleClosure(unittest.TestCase):
             closure, allow,
             f"missing={sorted(closure - allow)[:10]} "
             f"extra={sorted(allow - closure)[:10]}")
-        self.assertEqual(len(closure), 397)  # see header census
+        self.assertEqual(len(closure), 398)  # see header census
 
     def test_quarantined_stay_out_and_excluded(self):
         _mods, closure, importers = _census()

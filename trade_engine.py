@@ -722,6 +722,14 @@ def will_waive_ntc(player, from_team, to_team=None, league=None, rng=None,
         except Exception:
             pass
 
+    # -- A friend in that room, or a man he can't stand.
+    if to_team is not None:
+        from reputation_system import who_he_knows
+        _pull, _words = who_he_knows(player, to_team)
+        score += 14 * _pull
+        if _words:
+            notes.append(_words)
+
     # -- Clause strength: NMCs are the hardest to move.
     if kind == "NMC":
         score -= 18

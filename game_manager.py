@@ -1295,7 +1295,12 @@ NHL League Office""",
         # Deterministic from the career seed; records persist in the
         # rivalry ledger wholesale, old saves never reach here.
         try:
-            from reputation_system import seed_gm_respect
+            from reputation_system import (
+                bonds_monthly, seed_gm_respect, seed_reputations)
+            seed_reputations(teams)
+            bonds_monthly([t for t in teams if t.league_name
+                           == "National Hockey League"],
+                          league, "before", months=12)
             n = seed_gm_respect(rivs, teams,
                                 seed=getattr(self, "rng_seed", None))
             if n:
@@ -5194,6 +5199,14 @@ NHL League Office""",
             except Exception as _me:
                 print(f"media daily tick failed (non-fatal): {_me}")
 
+            # Disputes inside every NHL club move once a week (PD-51).
+            if self.current_date.weekday() == 0:
+                try:
+                    import fallouts
+                    fallouts.weekly(self)
+                except Exception:
+                    _log.exception("weekly fallouts failed")
+
             # Daily news engine: 3-8 routine stories/day so the news feed
             # never runs dry. Feed-only (no inbox, no headline cap).
             try:
@@ -7890,16 +7903,8 @@ NHL League Office""",
                 if self.career.board.last_crisis:
                     self.add_news("🏛️ " + self.career.board.last_crisis)
 
-                # Dressing room mood swing
-                for p in (getattr(team, "roster", []) or []):
-                    m = getattr(p, "morale", 70) or 70
-                    h = getattr(p, "happiness", 70) or 70
-                    if user_won:
-                        p.morale = min(100, m + 5)
-                        p.happiness = min(100, h + 3)
-                    else:
-                        p.morale = max(1, m - 5)
-                        p.happiness = max(0, h - 3)
+                # The room takes a result like any other club's does
+                # (dressing_room.settle_morale), leaders included.
 
                 if self.career.board.sacked:
                     self._career_handle_sack()
@@ -12603,6 +12608,7 @@ NHL League Office""",
             "offer_sheet_trade_alt": self._mp_offer_sheet_trade_alt,
             "arbitration_walkaway": self._mp_arbitration_walkaway,
             "media_fine_answer": self._mp_media_fine_answer,
+            "fallout_answer": self._mp_fallout_answer,
             "coach_checkin": self._mp_coach_checkin,
             "emergency_fill": self._mp_emergency_fill,
             "owner_meeting": self._mp_owner_meeting,
@@ -12760,6 +12766,7 @@ NHL League Office""",
                       "answer_ai_offer", "rfa_qualify", "staff_renew",
                       "offer_sheet_match", "offer_sheet_trade_alt",
                       "arbitration_walkaway", "media_fine_answer",
+                      "fallout_answer",
                       "coach_checkin",
                       "emergency_fill", "owner_meeting",
                       "fantasy_draft_pick",
@@ -17071,7 +17078,7 @@ NHL League Office""",
         pick/prospect; the buyer side goes through the real AI evaluation
         (ai_consider_trade + situational context). Returns True on a deal."""
         import random
-        from game_classes import DraftPick, is_human_managed
+        from game_classes import is_human_managed
         if is_human_managed(initiator):
             return False
         iname = getattr(initiator, 'team_name', '')
@@ -17127,48 +17134,29 @@ NHL League Office""",
                   f"a move to {getattr(buyer, 'team_name', '?')} ({_why})")
         if piece is None:
             return False
-        # Buyer's payment: a mid-round pick they own, else a prospect.
-        payment = None
-        try:
-            for yr, picks in getattr(buyer, 'draft_picks', {}).items():
-                for pk in picks:
-                    if (isinstance(pk, DraftPick)
-                            and getattr(pk, 'current_team', '')
-                            == getattr(buyer, 'team_name', '')
-                            and pk.round in (2, 3, 4)):
-                        payment = pk
-                        break
-                if payment:
-                    break
-        except Exception:
-            payment = None
-        if payment is None:
-            prospects = [p for p in getattr(buyer, 'roster', [])
-                         if getattr(p, 'age', 99) <= 23]
-            try:
-                prospects.sort(key=lambda p: te.player_trade_value(
-                    p, perceiver_team=buyer))
-            except Exception:
-                _log.debug("suppressed exception", exc_info=True)
-            payment = prospects[0] if prospects else None
-        if payment is None:
-            return False
+        # The buyer's offer, sized to what the seller thinks he is worth
+        # (it used to be one mid-round pick for the best veteran).
+        import trade_market as tm
+        sit = tsl.situational_context(self, buyer, seller)
+        league = getattr(self, "league", None)
+        payment = tm.build_bid(
+            self, league, buyer, piece, seller,
+            te.franchise_priced_value(piece, seller),
+            at_least=1.05 * tm.seller_floor(seller, piece),
+            allow_retention=False)
         sname = getattr(seller, 'team_name', '')
         bname = getattr(buyer, 'team_name', '')
-        try:
-            sit = tsl.situational_context(self, buyer, seller)
-            # NOTE: user_assets = what the buyer RECEIVES ([piece]),
-            # partner_assets = what the buyer GIVES ([payment]).
-            resp = te.ai_consider_trade(buyer, [piece], [payment],
+        ok = bool(payment) and tm.enough_for_seller(seller, piece, payment)
+        if ok:
+            # user_assets = what the buyer RECEIVES ([piece]),
+            # partner_assets = what the buyer GIVES (payment).
+            resp = te.ai_consider_trade(buyer, [piece], list(payment),
                                         user_team=seller, patience=1.0,
                                         situational=sit)
-        except TypeError:
-            # Older ai_consider_trade without the situational kwarg
-            resp = te.ai_consider_trade(buyer, [piece], [payment],
-                                        user_team=seller, patience=1.0)
-        except Exception:
-            return False
-        if resp.decision != 'accept':
+            ok = resp.decision == 'accept' and tm.resolve_clause_consent(
+                self, league, buyer, seller, list(payment))[0]
+        if not ok:
+            tm._clear_waivers(payment)
             # Deal died: the stamped single-use waiver must not survive it.
             try:
                 if piece is not None and getattr(piece, "contract", None) \
@@ -17178,7 +17166,7 @@ NHL League Office""",
                 _log.debug("suppressed exception", exc_info=True)
             return False
         try:
-            trade = te.execute_trade(seller, buyer, [piece], [payment],
+            trade = te.execute_trade(seller, buyer, [piece], list(payment),
                                      date_str=self.current_date.isoformat(),
                                      league=getattr(self, "league", None))
         except Exception:
@@ -17202,7 +17190,7 @@ NHL League Office""",
         # (Fresh start + steal watch now fire authoritatively inside
         # trade_engine.execute_trade -- every trade path gets them.)
         # Break the news: ticker + inbox.
-        pay_label = te.asset_label(payment)
+        pay_label = ", ".join(te.asset_label(a) for a in payment)
         piece_label = te.asset_label(piece)
         story = (f"TRADE: {bname} acquires {piece_label} from {sname} "
                  f"for {pay_label}.")

@@ -103,7 +103,11 @@ class TestAstZeroTrueReads(unittest.TestCase):
         node = _func("game_manager.py", "_try_ai_ai_deadline_deal")
         seg = ast.get_source_segment(_src("game_manager.py"), node)
         self.assertIn("perceiver_team=seller", seg)
-        self.assertIn("perceiver_team=buyer", seg)
+        # The buyer's offer is built by the market, through the buyer's eye.
+        self.assertIn("tm.build_bid(", seg)
+        bid = ast.get_source_segment(
+            _src("trade_market.py"), _func("trade_market.py", "build_bid"))
+        self.assertIn("perceiver_team=bidder", bid)
         self.assertNotIn("player_trade_value(p)", seg)
 
     def test_headliner_shaping_never_player_prices_picks(self):

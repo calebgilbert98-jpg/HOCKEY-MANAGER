@@ -270,6 +270,31 @@ def seed_player_reputation(player: Any) -> int:
     return player.reputation
 
 
+def seed_reputations(teams: List[Any]) -> int:
+    """Name players who have none: what his ability, years and leadership
+    would have earned him by now, on update_player_reputation's scale.
+    New careers started everyone at 0, a 95-rated star included, so nobody
+    could lead a room before the first season ended. Anyone with a
+    reputation or a history of one is left alone. Returns how many."""
+    named = 0
+    for team in teams or []:
+        for bucket in ("roster", "ahl_roster"):
+            for player in getattr(team, bucket, None) or []:
+                if getattr(player, "reputation", 0) \
+                        or getattr(player, "reputation_history", None):
+                    continue
+                age = int(getattr(player, "age", 25) or 25)
+                leads = float(getattr(player, "leadership", 50) or 50) / 100
+                skill = (float(player.overall_rating()) - 60) / 30
+                earned = (45 * max(0.0, min(1.0, skill))
+                          + leads * (25 if age >= VETERAN_AGE else 10)
+                          + max(0, min(10, age - 20)))
+                player.reputation = max(seed_player_reputation(player),
+                                        min(REPUTATION_MAX, int(earned)))
+                named += 1
+    return named
+
+
 def seed_staff_reputation(staff: Any) -> int:
     """Seed a 0-100 career reputation from staff reputation.
 
@@ -846,6 +871,25 @@ def hierarchy_score(player: Any) -> float:
         return 0.0
 
 
+#: The middle of the league, where neither helps nor hurts: rooms get lost
+#: about as often as they did before leaders and great coaches counted.
+USUAL_LEADERS = 0.6
+USUAL_COACH = 72
+
+
+def leader_strength(roster: List[Any]) -> float:
+    """How well a room is led, 0 to 1: the pull of its leaders, less when
+    they are unhappy themselves. An ordinary NHL room is about 0.6."""
+    leaders = team_hierarchy(roster).get("Team Leaders", []) if roster else []
+    if not leaders:
+        return 0.5
+    pull = sum(hierarchy_score(p) for p in leaders) / len(leaders)
+    happy = sum(float(getattr(p, "happiness", 70) or 70)
+                for p in leaders) / len(leaders)
+    strength = max(0.0, min(1.0, (pull - 50) / 35))
+    return strength * max(0.0, min(1.0, (happy - 35) / 30))
+
+
 def team_hierarchy(roster: List[Any]) -> Dict[str, List[Any]]:
     """FM-style dressing-room hierarchy. Top ~4 by influence lead the room.
 
@@ -1183,9 +1227,24 @@ def room_status(entity: Any, team_context: Optional[Dict[str, Any]] = None,
                         factors.append(("Team leaders tuned out", 0.20))
                     elif lh < 65:
                         factors.append(("Team leaders wavering", 0.10))
+                # Good ones sell his message; a room without any is his
+                # problem alone.
+                led = leader_strength(roster)
+                if led > USUAL_LEADERS:
+                    mitigations.append(("Leaders behind him", round(
+                        (led - USUAL_LEADERS) * 0.7, 3)))
+                else:
+                    factors.append(("Nobody leads the room", round(
+                        (USUAL_LEADERS - led) * 0.3, 3)))
             # 8. Brash accelerant -- public fights burn faster ----------------
             if brash:
                 factors.append(("Brash personality accelerant", 0.10))
+            # Mitigation: a great coach holds a room a good one would lose --
+            voice = sum(float(getattr(entity, a, 60) or 60) for a in (
+                "man_management", "motivating", "leadership")) / 3
+            if voice > USUAL_COACH:
+                mitigations.append(("Commands the room", round(
+                    (voice - USUAL_COACH) / (100 - USUAL_COACH) * 0.4, 3)))
             # Mitigation: banked goodwill -------------------------------------
             if (entity.career_reputation or 0) >= 75:
                 mitigations.append(("Championship goodwill", 0.25))
@@ -1361,6 +1420,10 @@ def room_implications_monthly_tick(app) -> int:
         teams = list(getattr(league, "teams", None) or [])
     except Exception:
         return 0
+    seed_reputations(teams)     # careers begun before new games did this
+    bonds_monthly([t for t in teams if getattr(
+        t, "league_name", "") == "National Hockey League"],
+        league, _now().isoformat()[:7])
     for team in teams:
         try:
             if getattr(team, "league_name",
@@ -4357,8 +4420,85 @@ def nudge_relationship(a: Any, b: Any, delta: int,
         pass
 
 
+def _units(lineup: Any) -> Dict[int, str]:
+    """{id(player): his line or pair}, from either way a lineup is stored
+    (F1_LW and D2_L, or LW1 and D3)."""
+    units: Dict[int, str] = {}
+    slots = sorted((lineup or {}).items(), key=lambda kv: "_" not in str(kv[0]))
+    for slot, man in slots:
+        paired = re.fullmatch(r"([FD])(\d)_(?:LW|C|RW|L|R)", str(slot))
+        flat = re.fullmatch(r"(LW|C|RW|D)(\d)", str(slot))
+        if man is None or not (paired or flat):
+            continue
+        kind, number = (paired or flat).groups()
+        if flat and kind == "D":
+            number = (int(number) + 1) // 2
+        units.setdefault(id(man), f"{kind if kind == 'D' else 'F'}{number}")
+    return units
+
+
+def _where_they_settle(a: Any, b: Any, bond: Dict[str, Any],
+                       unit_of: Dict[int, str]) -> float:
+    """What a pair drifts towards. Most teammates are colleagues, around 0.
+    Shared standing, temper and a line pull up, a clash pulls down, and some
+    people just click or don't: that part is fixed for the pair. Real rifts
+    need more than that, so the low side is flatter."""
+    chance = _r_pair(a, b)
+    unit = unit_of.get(id(a))
+    level = (bond["friendship"] - bond["rivalry"] - 36
+             + chance.gauss(0, 19)
+             + (9 if unit and unit == unit_of.get(id(b)) else 0))
+    if b.id in (getattr(a, "family_ids", None) or ()):
+        return max(level, 75.0)     # brothers
+    return level if level > 0 else level * 0.6
+
+
+def _r_pair(a: Any, b: Any):
+    import random as _r
+    return _r.Random("bond-%s-%s" % tuple(sorted((str(a.id), str(b.id)))))
+
+
+#: Share of a bond or a grudge that is left after a month apart.
+APART_KEEPS = 0.97
+
+
+def bonds_monthly(teams: List[Any], league: Any, month: str,
+                  months: int = 1) -> None:
+    """Once a month: teammates grow closer or fall out, and men who no
+    longer share a room drift back towards strangers."""
+    for team in teams or []:
+        roster = list(getattr(team, "roster", None) or [])
+        here = {p.id for p in roster}
+        for p in roster:
+            bonds = _ensure_relationships(p)
+            family = set(getattr(p, "family_ids", None) or ())
+            for other, value in list(bonds.items()):
+                if other in here or other in family:
+                    continue
+                left = int(value * APART_KEEPS ** months)
+                if abs(left) < 3:
+                    del bonds[other]
+                else:
+                    bonds[other] = left
+        news = evolve_relationships(
+            roster, league, months, lineup=getattr(team, "lineup", None),
+            seed="bonds-%s-%s" % (getattr(team, "team_name", ""), month))
+        if months > 1:
+            continue            # the years before the career: no news
+        for item in news[:3]:
+            one, two = (getattr(item[k], "full_name", "A player")
+                        for k in ("a", "b"))
+            friends = item["kind"] == "friendship"
+            record_team_event(
+                team, "bond",
+                f"{one} and {two} have become close." if friends else
+                f"{one} and {two} are not speaking to each other.",
+                tone="up" if friends else "down")
+
+
 def evolve_relationships(roster: List[Any], league: Any = None,
-                         months: int = 1, seed: Optional[int] = None) -> List[Dict[str, Any]]:
+                         months: int = 1, seed: Any = None,
+                         lineup: Any = None) -> List[Dict[str, Any]]:
     """Monthly roll: friendships and rivalries form and deepen on their own.
     Returns notable new developments for the dynamics feed."""
     import random as _r
@@ -4367,6 +4507,7 @@ def evolve_relationships(roster: List[Any], league: Any = None,
         _ensure_relationships(p)
     tiers = team_hierarchy(roster)
     tier_of = {id(p): t for t, ps in tiers.items() for p in ps}
+    unit_of = _units(lineup)
     league_rivs = list(getattr(league, "rivalries", []) or []) if league else []
     notable: List[Dict[str, Any]] = []
     for i, a in enumerate(roster):
@@ -4374,11 +4515,12 @@ def evolve_relationships(roster: List[Any], league: Any = None,
             try:
                 bl = bond_likelihood(a, b, tier_of)
                 cur = a.relationships.get(b.id, 0)
-                target = bl["friendship"] - bl["rivalry"]
+                target = _where_they_settle(a, b, bl, unit_of)
                 lr = rivalry_between(league_rivs, a, b) if league_rivs else None
                 if lr:
                     target = min(target, -lr["intensity"])
-                rate = 0.12 * months * (1.6 if lr else 1.0)  # bad blood festers fast
+                # Bad blood festers fast.
+                rate = 1 - (1 - 0.12 * (1.6 if lr else 1.0)) ** months
                 step = (target - cur) * rate + rng.uniform(-3, 3)
                 new = max(-100, min(100, round(cur + step)))
                 a.relationships[b.id] = new
@@ -4390,6 +4532,30 @@ def evolve_relationships(roster: List[Any], league: Any = None,
             except Exception:
                 pass
     return notable
+
+
+def who_he_knows(player: Any, team: Any) -> Tuple[float, str]:
+    """(pull, words): how much the men there draw him or put him off, from
+    -1 to 1. One close friend or one real enemy is what counts."""
+    import fallouts
+    past, why = fallouts.what_he_remembers(player, team)
+    if past:                    # he fell out with someone there himself
+        return past, why
+    bonds = getattr(player, "relationships", None) or {}
+    known = [(bonds[p.id], p) for p in getattr(team, "roster", None) or []
+             if p is not player and p.id in bonds]
+    if not known:
+        return 0.0, ""
+    friend = max(known, key=lambda k: k[0])
+    enemy = min(known, key=lambda k: k[0])
+    drawn = max(0, friend[0] - 25) / 75
+    put_off = max(0, -enemy[0] - 25) / 75
+    pull = round(drawn - put_off, 3)
+    if abs(pull) < 0.1:
+        return pull, ""
+    if pull > 0:
+        return pull, f"he is close to {friend[1].full_name} there"
+    return pull, f"he doesn't get on with {enemy[1].full_name} there"
 
 
 def get_friends(player: Any, roster: List[Any], n: int = 3) -> List[Dict[str, Any]]:
@@ -4767,6 +4933,10 @@ def on_player_transfer(rivalries: list, player: Any,
                      f"{len(left)} ambient one(s) left behind.")}
 
 
+#: Ways to leave that the old building remembers on his first night back.
+HOMECOMING_ORIGINS = ("defection", "elimination_defection", "trade_demand")
+
+
 def consume_homecomings(rivalries: list, home_team: Any,
                         away_team: Any) -> List[Dict[str, Any]]:
     """First game back in the old barn after a perceived betrayal. Finds
@@ -4784,8 +4954,7 @@ def consume_homecomings(rivalries: list, home_team: Any,
                 _other = _r["b"] if _r.get("a") == _pk else _r.get("a")
                 if _other != _hk:
                     continue
-                if _r.get("origin") not in ("defection",
-                                            "elimination_defection"):
+                if _r.get("origin") not in HOMECOMING_ORIGINS:
                     continue
                 _r["faced"] = True
                 out.append({"player": _p, "record": _r})
@@ -4823,8 +4992,7 @@ def simmering_hate(rivalries: list, home_team: Any,
                 _other = _r["b"] if _r.get("a") == _pk else _r.get("a")
                 if _other != _hk:
                     continue
-                if _r.get("origin") not in ("defection", "elimination_defection",
-                                            "trade_demand"):
+                if _r.get("origin") not in HOMECOMING_ORIGINS:
                     continue
                 if best is None or _r.get("intensity", 0) > best.get("intensity", 0):
                     best = _r
@@ -5462,8 +5630,7 @@ def game_tension_breakdown(home_team: Any, away_team: Any, rivalries: list,
                     _other = _r["b"] if _r.get("a") == _pk else _r.get("a")
                     if _other != _hk:
                         continue
-                    if _r.get("origin") not in ("defection",
-                                                "elimination_defection"):
+                    if _r.get("origin") not in HOMECOMING_ORIGINS:
                         continue
                     drivers.append({
                         "label": f"Hostile homecoming: {_ename(_p)} returns",
