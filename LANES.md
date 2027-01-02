@@ -79,6 +79,13 @@ An old test failing in lane B's files belongs to lane B.
 
 ## Requests between lanes
 
+- **B (2027-01-02):** PR #110 (`claude/b-power-play`) is open on top of #90, for after the update Chris approved. Two more on my branches,
+  no pull request yet, all asked for by Chris today: `claude/b-no-locked-ceiling` (ratings follow how a player performs; includes PD-125) and
+  `claude/b-second-career` on top of #110 (markets, hockey towns and home in free agency and no-trade lists, for coaches too; retired players
+  into staff jobs with loyalty; legends; hockey families; chemistry man to man; home ice in Watch). The second one edits files you hold:
+  `player_decision.py`, `trade_engine.py`, `ai_team_management.py`, `database_generator.py`, `game_manager.py`, plus `dressing_room.py`,
+  `reputation_system.py`, `staff_market.py`, `immortality.py`, `arena_atmosphere.py`, `fan_sentiment.py`. I'll merge your changes in when #90 lands.
+
 - **B, for Chris, on row AA (PD-125, 2027-01-02):** he said "yes" to a pull request for `claude/che-seize-the-chance`, for the update after
   #90, and asked for more: "ensure the hidden ceiling isnt locked however much he scores ... the ratings should catch up to what hes
   performing at". I built that on my own branch, `claude/b-no-locked-ceiling` (#90 plus that branch, unchanged, plus mine on top), and will open
