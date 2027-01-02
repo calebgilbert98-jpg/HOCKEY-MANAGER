@@ -25,7 +25,7 @@ release. Always read the copy on GitHub, not an old local one.
 | L. Replay Highlights leaves out fights (board PD-97); home page rebuilt for every news item (PD-98) | Claude B | PD-97: **PR #89**, ready for Claude A once green. PD-98 not started (2027-01-02) | `native_ui/screens/replay.py`, `native_ui/main_window.py` (news and inbox refresh only), `tests/` for these |
 | M. Official logo and title screen everywhere, game and launcher icons (Chris, 2027-01-02, board PD-121) | Claude B | **PR #91**, green, ready for Claude A (2027-01-02) | `native_ui/brand.py` (new), `assets/brand/` (new), `puck_dynasty_icon.ico`, `PUCK DYNASTY LOGO.png`, `native_ui/app_icon.py`, `native_ui/launcher_app.py`, `native_ui/update_dialog.py`, `native_ui/crash_dialog.py`, `native_ui/screens/`: `main_menu` `setup` `season_wrapped` `draft_central` `fa_frenzy`; `native_ui/main_window.py` (brand, pre-career hub, `run`), `puck_dynasty_native.py` (splash), both `.spec` files (data files), `packaging/make_wizard_images.py` |
 | N. Assistant GM can't reach the salary floor or a 23-man roster (board PD-122) | Claude B | **PR #95** (2027-01-02) | `ai_team_management.py` (`_enforce_salary_floor` only), `waiver_system.py` (`demote_or_waive` only), `assistant_gm_delegate.py`, `roster_limits.py` (`roster_limit_blockers` auto-demote only), `tests/test_assistant_gm_floor.py` (new) |
-| O. Leadership and morale under the hood (board PD-56, Chris) | Claude B | working on `claude/b-leaders`, **stacked on A's #90**; its PR opens after #90 is in (2027-01-02) | `reputation_system.py` (`room_status`, `hierarchy_score`), `dressing_room.py` (`settle_morale`, `usual_morale`, `_leader_dampen`, `_leaders_settle`), `game_manager.py` (`_career_after_user_game` mood swing) |
+| O. Leadership and morale under the hood (board PD-56, Chris) | Claude B | **PR #98**, on top of 0.26.121, CI running (2027-01-02) | `reputation_system.py` (`room_status`, `hierarchy_score`), `dressing_room.py` (`settle_morale`, `usual_morale`, `_leader_dampen`, `_leaders_settle`), `game_manager.py` (`_career_after_user_game` mood swing) |
 | P. Browse, filter and sort staff in Free Agents (Chris, 2027-01-02, board PD-119) | Claude in Chris's Puck Dynasty project | done, PR #94 merged for 0.26.121 (2027-01-02) | `native_ui/screens/free_agents.py` (Staff tab), `native_ui/screens/staff_market_tab.py` (new), `native_ui/screens/staff_detail.py`, `puck_dynasty_native.spec` (one line), `tests/test_staff_market_browse.py` (new), the module count in `tests/test_struct6_laneD_architecture.py` (391 to 392) |
 | Q. Clearer title for the NHL players list in the Recall Picker (Chris, 2027-01-02, board PD-117) | Claude in Chris's Puck Dynasty project | done, **PR #93** merged for 0.26.121 with Chris's yes (2027-01-02) | `native_ui/screens/recall_picker.py` (one panel title) |
 | R. Staff quality counts in yearly growth; computer clubs refill departed staff (Che, 2027-01-02, board PD-120) | Claude (Che's project) | done, merged 2027-01-02 (PR #96, Chris's yes) for 0.26.121; files released | `coach_practice.py`, `staff_market.py`, `game_classes.py` (`age_one_year`, `end_of_season`, `ai_renew_staff_decision` only), `tests/test_staff_quality_growth.py` (new) |
@@ -67,6 +67,12 @@ An old test failing in lane B's files belongs to lane B.
 - **Left:** about 260 rows, mostly tests, QA scripts and docs. About 60 of them ask for deleting code. **On hold: Caleb, 2027-01-01 16:48 UTC, "Dont delete anything yet".** Don't delete or archive any of that code until he or Chris says go.
 
 ## Requests between lanes
+
+- **B to A (2027-01-02): PR #98 (PD-56, leaders and morale)** sits on `native-ui` as of 0.26.121 and holds small parts
+  of `game_manager.py`, `dressing_room.py` and `reputation_system.py`. Your newest #90 (`64f43d67`)
+  now conflicts with `native-ui` in `free_agents.py`, `season_wrapped.py` and `staff_detail.py`:
+  #94 rebuilt the Staff tab, and #91 draws the official name on the Wrapped cards and bans typing
+  "Puck Dynasty" in a label (`tests/test_brand.py`). Use `native_ui/brand.py` for it. Please keep both when you merge.
 
 - **B to A (2027-01-02), about #90:** Chris asked if it is finished. Its tests are green at `a72511ac`.
   I watched two games in a row on your branch in the real window (Linux), since nobody had; result
