@@ -23,8 +23,9 @@ def _src(rel):
 
 def test_pd10_composites_off_chain():
     setup = _src("native_ui/screens/setup.py")
-    # The only switch is Settings > Interface (Caleb, 2026-12-31).
-    assert "_opt_composite" not in setup
+    # Setup shares the switch in Settings > Interface (Chris, 2027-01-02;
+    # replaces "the only switch is Settings", Caleb, 2026-12-31).
+    assert 'set_setting("ui_preferences", "show_composite_ratings"' in setup
     assert '"fantasy_draft": self._opt_fantasy.isChecked()' in setup
     profile = _src("native_ui/screens/player_profile.py")
     assert "def composites_visible(" in profile

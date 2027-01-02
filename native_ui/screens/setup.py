@@ -1071,6 +1071,14 @@ class SetupScreen(BaseScreen):
         lay.addWidget(self._section_label("Options"))
         self._opt_fog = QCheckBox("Fog of war \u2014 unscouted ratings are estimates\n(scout to sharpen them)")
         self._opt_fog.setChecked(True)
+        # Show or hide only: every engine uses composites either way
+        # (Chris and Caleb, 2026-12-31). It is the same switch as
+        # Settings > Interface, kept there and not in the career.
+        self._opt_composites = QCheckBox(
+            "Composite ratings \u2014 show them on player pages\n"
+            "(display only, results don't change)")
+        self._show_composites_choice()
+        self._opt_composites.clicked.connect(self._keep_composites_choice)
         self._opt_fantasy = QCheckBox("Fantasy draft \u2014 redistribute all players at startup")
         self._opt_cap = QCheckBox("Salary cap \u2014 realistic cap management ($104M)")
         self._opt_cap.setChecked(True)
@@ -1087,7 +1095,8 @@ class SetupScreen(BaseScreen):
                       "GM difficulty: Hard", "GM difficulty: Elite"):
             self._gm_difficulty.addItem(label, label.rsplit(" ", 1)[-1])
         self._gm_difficulty.setCurrentIndex(1)
-        for cb in (self._opt_fog, self._opt_fantasy, self._opt_cap,
+        for cb in (self._opt_fog, self._opt_composites,
+                   self._opt_fantasy, self._opt_cap,
                    self._opt_inj, self._opt_morale):
             cb.setMinimumWidth(0)
             cb.setSizePolicy(QSizePolicy.Ignored,
@@ -1476,14 +1485,24 @@ class SetupScreen(BaseScreen):
         # were dead options promising effects that never happened.
         self._opt_no_pen = QCheckBox(
             "Start without cap penalties — clear real-life dead cap")
-        # No composite ratings anywhere (Caleb, 2026-12-30): no
-        # opt-in checkbox; the setting is forced False below.
         for cb in (self._opt_no_pen,):
             style_text(cb, "accent_pale", 13)
             lay.addWidget(cb)
 
         lay.addStretch(1)
         return self._scroll_wrap(page)
+
+    def _show_composites_choice(self):
+        from .settings import get_show_composite_ratings
+        self._opt_composites.setChecked(get_show_composite_ratings() is True)
+
+    def _keep_composites_choice(self, on):
+        from .settings import set_setting
+        ok, why = set_setting("ui_preferences", "show_composite_ratings", on)
+        if not ok:
+            self._show_composites_choice()
+            modal.warning(self, "Composite ratings",
+                          f"That choice could not be saved. {why}")
 
     def _reset_options(self):
         """Undo preset/mode changes: shipped defaults, no preset."""
@@ -2419,3 +2438,4 @@ class SetupScreen(BaseScreen):
         self._refresh_save_list()
         self._update_start_state()
         self._update_gm_preview()
+        self._show_composites_choice()  # Settings may have changed it
