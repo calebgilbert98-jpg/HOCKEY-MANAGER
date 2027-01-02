@@ -190,6 +190,11 @@ def acceptance_chance(staff: Any, team: Any, salary: int,
             p += ((2 * won + extra) / (2.0 * played) - 0.55) * 0.5
     except Exception:
         pass
+    try:
+        from where_to_live import coach_pull
+        p += 0.18 * coach_pull(staff, team)[0]
+    except Exception:
+        pass
     if promotion:
         p += 0.25
     if str(getattr(staff, "ambition", "") or "") == "lifer":

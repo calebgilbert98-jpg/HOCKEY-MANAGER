@@ -147,6 +147,7 @@ _ENGINE_ALLOWLIST = [
     "line_chemistry",
     "power_play",
     "bad_blood",
+    "where_to_live",
     "manager_career",
     "manager_hub_window",
     "market_value",

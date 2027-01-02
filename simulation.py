@@ -1102,6 +1102,7 @@ class GameSim:
             if isinstance(atmosphere, dict):
                 self._crowd_energy = float(atmosphere.get("energy", 50.0))
                 self._crowd_mood = float(atmosphere.get("mood", 30.0))
+                self.crowd = dict(atmosphere)   # what it does to each man
             from arena_atmosphere import crowd_effects as _ce, roster_avg_age as _raa
             _hm, _am = _ce(self._crowd_energy, self._crowd_mood,
                            away_avg_age=_raa(self.away_team))

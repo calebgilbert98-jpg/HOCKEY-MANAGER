@@ -578,6 +578,9 @@ def standing_shift(player, kind, sim) -> float:
                  + float(getattr(player, "important_matches", 70) or 70)
                  ) / 3.0
         shift += stakes * 0.8 * max(-1.0, min(1.0, (nerve - 70.0) / 20.0))
+    if kind in ("offense", "defense"):
+        from arena_atmosphere import crowd_shift
+        shift += crowd_shift(player, sim)
     if kind in ("physical", "discipline"):
         beef = _personal_feud(player, sim)
         shift += beef * (0.8 if kind == "physical" else -0.8)

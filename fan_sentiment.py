@@ -89,7 +89,11 @@ def sentiment_baseline(team: Any) -> float:
         pct = _recent_win_pct(team)
         if pct is None:
             return 60.0
-        return max(15.0, min(95.0, 60.0 + (pct - 0.5) * 70.0))
+        slope = 70.0
+        if pct < 0.5:           # a hockey town takes losing harder
+            from where_to_live import spotlight
+            slope *= spotlight(team) ** 1.5
+        return max(15.0, min(95.0, 60.0 + (pct - 0.5) * slope))
     except Exception:
         return 60.0
 
@@ -119,6 +123,9 @@ def nudge_fan_sentiment(team: Any, delta: float, reason: str = "",
     """Apply drift-to-today, then a discrete nudge. Returns the new value."""
     try:
         value = get_fan_sentiment(team, current_date)
+        if float(delta or 0.0) < 0.0:
+            from where_to_live import spotlight
+            delta = float(delta) * spotlight(team)
         value = max(0.0, min(100.0, value + float(delta or 0.0)))
         team.fan_sentiment = value
         iso_now = _today_iso(current_date)

@@ -563,6 +563,11 @@ def contract_appeal(player, team, aav: int, years: int, *,
 
     # --- hometown ------------------------------------------------------------
     home_pull, home_reason = _hometown_pull(player, team)
+    try:                        # the next best thing to his own city
+        if home_pull < 0.6 and where_to_live._home(player, team)[0] >= .2:
+            home_pull = 0.6
+    except Exception:
+        pass
     parts["home"] = home_pull
     if home_reason:
         reasons.append(home_reason)

@@ -49,6 +49,16 @@ class FightNight(EventContext):
         self.tension = game_tension(home_team, away_team, self.rivalries,
                                     is_playoff=is_playoff,
                                     series_game=series_game)
+        try:        # the same building full sim plays in
+            from arena_atmosphere import pregame_crowd
+            self.crowd = pregame_crowd(
+                home_team, away_team, is_playoff=is_playoff,
+                series_game=max(1, series_game),
+                rivalry_heat=_ph.rivalry_heat_between(
+                    self.rivalries, home_team, away_team),
+                fan_sentiment=getattr(home_team, "fan_sentiment", None))
+        except Exception:
+            self.crowd = None
         self._temper = _ph.personnel_fight_mult(home_team.roster,
                                                 away_team.roster)
         self._orders(period=1)

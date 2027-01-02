@@ -484,7 +484,12 @@ def record_controversy_event(
     ensure_reputation_fields(entity)
     weight = CONTROVERSY_WEIGHTS.get(event_type, 1.5)
     severity = max(1, min(10, severity))
-    bump = int(round(weight * severity))
+    # The same words are a bigger story in Montreal than in Anaheim.
+    from types import SimpleNamespace
+    from where_to_live import spotlight
+    club = getattr(entity, "team_name", "") or ""
+    bump = int(round(weight * severity * (spotlight(
+        SimpleNamespace(team_name=club)) if club else 1.0)))
 
     entity.controversy = max(0, min(CONTROVERSY_MAX, entity.controversy + bump))
     entity.controversy_history.append({
@@ -3107,6 +3112,16 @@ def coach_job_appeal(coach: Any, team: Any,
     elif ambition == "lifer":
         score -= 8
         reasons.append("Content where he is.")
+
+    # ---- Where he'd live and work, for as much as he cares ----
+    try:
+        from where_to_live import coach_pull
+        _pull, _words = coach_pull(coach, team)
+        score += int(round(14 * _pull))
+        if _words and abs(_pull) >= .15:
+            reasons.append(_words[0].upper() + _words[1:] + ".")
+    except Exception:
+        pass
 
     # ---- Unemployment clock (Muck 2026-10-02) ----
     days_out = _coach_days_unemployed(carousel_entry, date_str)
