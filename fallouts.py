@@ -104,8 +104,10 @@ def _sat_out(player, team_games) -> float:
         pass
     elif ours >= 2 and his == 0:
         weeks += 1
-    elif his or not ours:       # he played, or nobody did: it is summer
+    elif his:
         weeks = max(0.0, weeks - 1)
+    elif not ours:              # summer: he takes the season home with him
+        weeks = max(0.0, weeks - 0.25)
     player.fallout_seen = {"team": team_games, "his": played, "out": weeks}
     return weeks
 
@@ -373,7 +375,7 @@ def _weigh(player, team, club, today):
         star = club["places"].get(id(player), ("F", 99))
         chance = how["press"] * (0.5 if star[1] <= CORE[star[0]] else 0.25)
         if up == PUBLIC:
-            chance *= 0.45      # one or two a season, league-wide (Chris)
+            chance *= 0.6       # a few a year, as in real life (Chris)
         if up == REQUEST:
             chance = 0.15 + 0.5 * (1 - how["forgives"])
         if random.random() >= chance:

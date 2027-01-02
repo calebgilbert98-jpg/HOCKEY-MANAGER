@@ -84,9 +84,9 @@ def test_healthy_weeks_out_count_and_injured_ones_do_not():
     for games in (20, 23, 26, 29):
         out = fallouts._sat_out(p, games)
     assert out == 3
-    for _ in range(3):                  # the season is over: no more games
+    for _ in range(4):                  # summer: it fades, slowly
         out = fallouts._sat_out(p, 29)
-    assert out == 0
+    assert out == 2
     hurt = man(stats=NS(games_played=10), is_injured=True)
     for games in (20, 23, 26, 29):
         assert fallouts._sat_out(hurt, games) == 0
@@ -398,3 +398,17 @@ def test_a_trade_demand_is_remembered_on_his_first_night_back():
     assert len(rs.consume_homecomings(store, old, new)) == 1
     assert not rs.consume_homecomings(store, old, new)
     assert rs.simmering_hate(store, old, new)
+
+
+def test_how_many_depends_on_the_league_not_on_a_quota(monkeypatch):
+    """Chris, 2027-01-02: real-life averages that move with the league."""
+    def blowups(temper, sore):
+        random.seed(8)
+        n = 0
+        for i in range(120):
+            p = man(id=i, controversy=temper, loyalty=40, leadership=40)
+            n += any(s == fallouts.PUBLIC for s, _ in weeks(
+                p, 26, {"scratched": sore}, monkeypatch))
+        return n
+    calm, angry = blowups(10, .5), blowups(70, 1.0)
+    assert angry > calm + 10
