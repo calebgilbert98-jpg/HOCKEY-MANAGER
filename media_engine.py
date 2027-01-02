@@ -1603,6 +1603,18 @@ def _run_coach_availability(league, team, team_name, reporter,
     if ctx.get("big_game"):
         return
 
+    # How the microphones suit him, in this town (second_career).
+    from second_career import media_ease
+    ease = media_ease(coach, team)
+    if not won and abs(ease) >= .15:
+        # He explains a loss and the town gives him a day, or he makes it
+        # worse and it is the story tomorrow.
+        from fan_sentiment import nudge_fan_sentiment
+        nudge_fan_sentiment(team, .5 * ease, "", game_date)
+        if ease < 0:
+            coach.morale = max(1, float(getattr(
+                coach, "morale", 65) or 65) + .8 * ease)
+
     # The Tortorella: stonewalls the scrum, eventually gets fined for it.
     stonewall = controversy / 100.0 * 0.5 + control / 100.0 * 0.5
     if stonewall >= 0.60 and rng.random() < 0.35:
@@ -1647,7 +1659,7 @@ def _run_coach_availability(league, team, team_name, reporter,
 
     # Coach vs stirrer: arguments that escalate across meetings.
     # Nobody's fighting the press in the playoffs -- too much at stake.
-    beef_p = 0.30 * (0.5 if ctx.get("playoffs") else 1.0)
+    beef_p = 0.30 * (0.5 if ctx.get("playoffs") else 1.0) * (1.0 - .7 * ease)
     if (reporter is not None and reporter.archetype == "stirrer"
             and controversy >= 55 and rng.random() < beef_p):
         beef = next((b for b in league.coach_media_beefs

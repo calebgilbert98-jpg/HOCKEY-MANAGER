@@ -3123,6 +3123,16 @@ def coach_job_appeal(coach: Any, team: Any,
     except Exception:
         pass
 
+    # ---- His old club, and a GM he played for ----
+    try:
+        from second_career import belonging
+        _share, _words = belonging(coach, team)
+        score += int(round(22 * _share))
+        if _words:
+            reasons.append(f"He {_words}.")
+    except Exception:
+        pass
+
     # ---- Unemployment clock (Muck 2026-10-02) ----
     days_out = _coach_days_unemployed(carousel_entry, date_str)
     is_stepdown = job_role in ("assistant", "ahl_head")
@@ -4335,8 +4345,12 @@ def coach_fan_appeal(coach: Any,
             reasons.append("Demanding -- respected more than loved")
         vol = getattr(coach, "controversy", 0) or 0
         score -= vol * 0.1
-        if (getattr(coach, "favorite_team", "") or "") == ctx.get("team_name", ""):
-            score += 8
+        from types import SimpleNamespace
+        from second_career import backing
+        ours = backing(coach, SimpleNamespace(
+            team_name=ctx.get("team_name", "")))
+        if (getattr(coach, "favorite_team", "") or "") == ctx.get("team_name", "") or ours >= .3:
+            score += max(8, 26 * ours)
             reasons.append("One of our own")
     except Exception:
         pass
@@ -4555,8 +4569,10 @@ def who_he_knows(player: Any, team: Any) -> Tuple[float, str]:
     bonds = getattr(player, "relationships", None) or {}
     known = [(bonds[p.id], p) for p in getattr(team, "roster", None) or []
              if p is not player and p.id in bonds]
-    if not known:
-        return 0.0, ""
+    from second_career import staff_friend
+    mate, mate_words = staff_friend(player, team)
+    if not known or 100 * mate > max(k[0] for k in known) > -25:
+        return round(mate, 3), mate_words if mate >= .1 else ""
     friend = max(known, key=lambda k: k[0])
     enemy = min(known, key=lambda k: k[0])
     drawn = max(0, friend[0] - 25) / 75

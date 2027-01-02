@@ -262,7 +262,8 @@ def nudge_for_signing(team: Any, player_tier: str = "depth",
 
 
 def nudge_for_coaching_change(team: Any, was_fired: bool = True,
-                               current_date: Any = None) -> float:
+                               current_date: Any = None,
+                               coach: Any = None) -> float:
     """Fan reaction to a coaching change. Never raises.
 
     Firing a coach when fans are furious = relief (+). Firing when fans
@@ -270,6 +271,8 @@ def nudge_for_coaching_change(team: Any, was_fired: bool = True,
     """
     try:
         sentiment = get_fan_sentiment(team, current_date)
+        from second_career import backing
+        ours = backing(coach, team)     # a legend, a local boy
         if was_fired:
             # If fans were furious, firing is relief. If happy, it's anger.
             if sentiment < 30:
@@ -280,9 +283,12 @@ def nudge_for_coaching_change(team: Any, was_fired: bool = True,
                 delta = -8.0  # "Why did you fire a winning coach?!"
             else:
                 delta = -2.0
-            return nudge_fan_sentiment(team, delta, "coach fired", current_date)
+            return nudge_fan_sentiment(team, delta - 7.0 * ours,
+                                       "coach fired", current_date)
         else:
-            return nudge_fan_sentiment(team, 3.0, "new coach hired", current_date)
+            return nudge_fan_sentiment(
+                team, 3.0 + 7.0 * ours, "one of our own behind the bench"
+                if ours >= .4 else "new coach hired", current_date)
     except Exception:
         return DEFAULT_SENTIMENT
 

@@ -1633,6 +1633,8 @@ def integration_of(team: Any, player: Any) -> int:
         played = 0
     base = 25 if clique_of(team, player) is None else 60
     from reputation_system import who_he_knows
+    from second_career import room_voice
+    base += 6 * room_voice(team)        # an assistant GM who was one of them
     return _clamp(base + 15 * who_he_knows(player, team)[0] + played * 8,
                   0, 100)
 
@@ -3919,7 +3921,7 @@ def fire_coach(team: Any, reason: str = "fired",
             pass
     import fan_sentiment
     fan_sentiment.nudge_for_coaching_change(
-        team, was_fired=True, current_date=date_str or None)
+        team, was_fired=True, current_date=date_str or None, coach=coach)
     entry = remember_coach(coach, team, reason=reason, date_str=date_str)
     cname = entry["name"]
     roster = _roster(team)
@@ -4074,7 +4076,9 @@ def hire_coach(team: Any, candidate: Dict[str, Any],
     try:
         team.head_coach = coach
         coach.shelf_weeks = 0
-        coach.gm_trust = 70  # a new voice gets a clean ledger
+        # A new voice gets a clean ledger, unless he knows the GM.
+        from second_career import starting_trust
+        coach.gm_trust = starting_trust(coach, team)
         coach.hire_date = str(date_str)[:10]  # the leash starts now
     except Exception:
         pass
@@ -4932,7 +4936,9 @@ def ai_coach_evaluation(team, date_str="", league=None, app=None, rng=None):
     if _reprieve_cooling_down(dr, date_str):
         out["note"] = "reprieve cooling down"
         return out
-    if trust < _COACH_FIRE_TRUST and gap < -_COACH_FIRE_PACE_GAP:
+    from second_career import leash
+    if trust < _COACH_FIRE_TRUST - leash(coach, team) \
+            and gap < -_COACH_FIRE_PACE_GAP:
         stayed, p, pitch = coach_reprieve_roll(coach, team, rng=rng)
         out["reprieve_p"] = p
         out["pitch"] = pitch
@@ -5024,9 +5030,11 @@ def coach_hot_seat_check(team, date_str="", league=None):
     trust, gap = _apply_coach_trust_drift(coach, team, league, pace, expected)
     protected, why = _coach_is_protected(coach, team, league, date_str,
                                          expectation)
+    from second_career import leash
     hot = (not protected
            and not _reprieve_cooling_down(dr, date_str)
-           and trust < _COACH_FIRE_TRUST and gap < -_COACH_FIRE_PACE_GAP)
+           and trust < _COACH_FIRE_TRUST - leash(coach, team)
+           and gap < -_COACH_FIRE_PACE_GAP)
     if not hot:
         dr["coach_hot_seat"] = None
         dr.pop("coach_hot_seat_surfaced", None)

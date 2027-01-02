@@ -48,6 +48,34 @@ def retire_probability(age: int, goalie: bool) -> float:
     return min(0.95, 0.12 + 0.14 * (age - base))
 
 
+def retire_chance(player: Any, age: int, goalie: bool,
+                  signed: bool = True) -> float:
+    """What the year and the man make of it. Age opens the question; how
+    well he still plays, a Cup he hasn't won or has just won, his health
+    and his drive answer it."""
+    chance = retire_probability(age, goalie)
+    try:
+        level = float(player.overall_rating())
+    except Exception:
+        return chance
+    if not chance:
+        # Nobody called all year: some men of 33 take the hint.
+        if not signed and age >= (35 if goalie else 33) and level < 70:
+            return 0.20
+        return 0.0
+    chance *= max(0.45, min(1.6, 1.0 - (level - 74.0) / 22.0))
+    drive = float(getattr(player, "determination", 70) or 70)
+    chance *= max(0.75, min(1.3, 1.0 + (70.0 - drive) / 90.0))
+    cups = int(getattr(player, "stanley_cups", 0) or 0)
+    if getattr(player, "ambition", "") == "cup" and not cups and level >= 72:
+        chance *= 0.7           # one more try
+    if getattr(player, "is_injured", False):
+        chance *= 1.25
+    if not signed:
+        chance *= 1.3
+    return max(0.0, min(0.95, chance))
+
+
 def snapshot_player(player: Any, team_name: str, year: int) -> Dict[str, Any]:
     """Freeze a career into plain data at retirement."""
     try:
@@ -176,8 +204,18 @@ def process_retirements(league: Any, year: int) -> List[Dict[str, Any]]:
                 age = int(getattr(player, "age", 0) or 0)
                 goalie = _is_goalie(player)
                 if getattr(player, "is_retired", False) or \
-                        random.random() < retire_probability(age, goalie):
+                        random.random() < retire_chance(
+                            player, age, goalie, team is not None):
                     snap = snapshot_player(player, team_name, year)
+                    try:        # where he is a legend, not where he ended
+                        import second_career as _sc
+                        _home, _size = _sc.legend_of(
+                            snap, _sc.clubs_of(player, teams))
+                        if _home:
+                            snap["legend_club"] = _home
+                        player._legend_size = _size
+                    except Exception:
+                        pass
                     _leave_the_game(league, team, player)
                     if not in_nhl and not snap.get("games"):
                         continue
@@ -198,7 +236,12 @@ def process_retirements(league: Any, year: int) -> List[Dict[str, Any]]:
                                 != year:
                             league._veteran_staff_year = year
                             _converted = 0
-                        if _converted < _sm_vet.MAX_VETERAN_CONVERSIONS_PER_YEAR:
+                        # A person's own men are never lost to the cap.
+                        _mine = bool(getattr(team, "is_user_team", False)
+                                     or getattr(team, "is_human_managed",
+                                                False))
+                        if _mine or _converted < \
+                                _sm_vet.MAX_VETERAN_CONVERSIONS_PER_YEAR:
                             try:
                                 player.last_team_name = team_name
                             except Exception:
@@ -215,8 +258,15 @@ def process_retirements(league: Any, year: int) -> List[Dict[str, Any]]:
                                     league.staff_market_news = _box
                                 _box.append(
                                     f"{snap['name']} hangs them up and "
-                                    f"joins the coaching market as a "
-                                    f"{_new_staff.role.value}.")
+                                    f"wants to stay in hockey as "
+                                    f"{_sc.a_role(_new_staff)}.")
+                                if _mine:
+                                    _asks = list(getattr(
+                                        team, "second_career_asks", None)
+                                        or [])
+                                    team.second_career_asks = (_asks + [
+                                        _sc.ask_letter(_new_staff, team,
+                                                       snap)])[-6:]
                     except Exception:
                         pass
             except Exception:

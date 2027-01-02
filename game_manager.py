@@ -10973,6 +10973,7 @@ NHL League Office""",
                 _log.debug("suppressed exception", exc_info=True)
             # Item 9: veterans who retired into the staff market.
             try:
+                self._second_career_mail()
                 _vn = list(getattr(self.league, "staff_market_news",
                                    None) or [])
                 for _msg in _vn:
@@ -14688,6 +14689,19 @@ NHL League Office""",
         except Exception:
             _log.debug("suppressed exception", exc_info=True)
 
+    def _second_career_mail(self):
+        """One of your own has retired and wants to stay in the game."""
+        from game_classes import EmailMessage
+        team = self.user_team
+        letters, team.second_career_asks = (
+            getattr(team, "second_career_asks", None) or []), []
+        for letter in letters:
+            self.send_email_to_user(EmailMessage(
+                sender="Player Relations", sender_type="Staff",
+                subject=letter["subject"], content=letter["text"],
+                date_sent=self.current_date, category="Staff",
+                is_important=True))
+
     def _offseason_immortality(self):
         """Retirements, HOF vote, retired numbers, era arguments. One pass."""
         import immortality as _im
@@ -14717,7 +14731,8 @@ NHL League Office""",
                     continue
                 team = next(
                     (t for t in (getattr(league, "teams", None) or [])
-                     if getattr(t, "team_name", "") == snap.get("team_name")),
+                     if getattr(t, "team_name", "") == (
+                         snap.get("legend_club") or snap.get("team_name"))),
                     None)
                 if team is not None and _im.retire_number(team, snap, year):
                     try:
@@ -17393,7 +17408,8 @@ NHL League Office""",
                 try:
                     import coach_records as _cr2
                     import accolades as _acc2
-                    if _cr2.is_coaching_role(s):
+                    if _cr2.is_coaching_role(s) or \
+                            _cr2.role_display_name(s) == "General Manager":
                         _syr2 = getattr(self.league, "season_year", 0)
                         _slabel2 = _cr2.season_label(_syr2)
                         _cr2.record_staff_season(

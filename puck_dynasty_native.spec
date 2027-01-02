@@ -148,6 +148,7 @@ _ENGINE_ALLOWLIST = [
     "power_play",
     "bad_blood",
     "where_to_live",
+    "second_career",
     "manager_career",
     "manager_hub_window",
     "market_value",

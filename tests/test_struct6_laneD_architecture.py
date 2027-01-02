@@ -78,6 +78,7 @@ Then 413: race_lines, a division race drawn over the season.
 Then 414: league_rank, a player next to the others at his position.
 Then 416: power_play (the men, the setup, the night) and bad_blood (pests).
 Then 417: where_to_live (markets, towns, home and the flag).
+Then 418: second_career (what a player becomes, and who he stays loyal to).
 
 Packaging beta25/26 attempted local-only and halted on
 execution-risk (VERSION mismatch + tree mutating under concurrent
@@ -109,7 +110,7 @@ class TestBundleClosure(unittest.TestCase):
             closure, allow,
             f"missing={sorted(closure - allow)[:10]} "
             f"extra={sorted(allow - closure)[:10]}")
-        self.assertEqual(len(closure), 417)  # see header census
+        self.assertEqual(len(closure), 418)  # see header census
 
     def test_quarantined_stay_out_and_excluded(self):
         _mods, closure, importers = _census()

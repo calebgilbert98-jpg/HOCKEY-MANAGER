@@ -193,6 +193,9 @@ def acceptance_chance(staff: Any, team: Any, salary: int,
     try:
         from where_to_live import coach_pull
         p += 0.18 * coach_pull(staff, team)[0]
+        # His old club, and a GM he played for.
+        from second_career import belonging
+        p += 0.35 * belonging(staff, team)[0]
     except Exception:
         pass
     if promotion:
@@ -304,12 +307,15 @@ def hire_staff(league: Any, team: Any, staff: Any, salary: int,
     staff.assignment = assignment
     staff.current_club = ""
     staff.years_with_team = 0
+    from second_career import gm_respect, starting_trust
+    if gm_respect(staff, team):
+        staff.gm_trust = starting_trust(staff, team)
     if staff not in (getattr(team, "staff", None) or []):
         team.staff.append(staff)
     if _role(staff) == "Head Coach" and assignment == "nhl":
         from fan_sentiment import nudge_for_coaching_change
         nudge_for_coaching_change(team, was_fired=False,
-                                  current_date=current_date)
+                                  current_date=current_date, coach=staff)
     src = {"pool": "free agency", "overseas": "overseas",
            "rival": f"poached from "
                     f"{getattr(employer, 'team_name', 'a rival')}"}.get(
@@ -330,6 +336,11 @@ def _fit(cand: Dict[str, Any], team: Any) -> float:
                     and getattr(s, "coaching_philosophy", "")
                     == getattr(hc, "coaching_philosophy", "")):
                 score += 12
+    except Exception:
+        pass
+    try:                            # they bring their own people home
+        from second_career import belonging
+        score += 14 * belonging(s, team)[0]
     except Exception:
         pass
     if cand["source"] == "rival":
@@ -598,18 +609,8 @@ def veteran_to_staff(player: Any, league: Any,
         if rng.random() >= min(0.75, p):
             return None
         from game_classes import Staff, StaffRole
-        pos = str(getattr(getattr(player, "primary_position", None),
-                          "name", "") or "").upper()
-        if "GOALIE" in pos:
-            role = StaffRole.GOALIE_COACH
-        elif "DEFENSE" in pos:
-            role = rng.choice([StaffRole.ASSISTANT_COACH,
-                               StaffRole.SKILLS_COACH,
-                               StaffRole.ASSISTANT_COACH])
-        else:
-            role = rng.choice([StaffRole.ASSISTANT_COACH,
-                               StaffRole.SKILLS_COACH,
-                               StaffRole.PROFESSIONAL_SCOUT])
+        import second_career
+        role = second_career.choose_role(player, rng)
         iq = int(getattr(player, "hockey_iq", 60) or 60)
         det = int(getattr(player, "determination", 60) or 60)
 
@@ -651,6 +652,7 @@ def veteran_to_staff(player: Any, league: Any,
                     pass
         except Exception:
             pass
+        second_career.remember(staff, player, league)
         pool = getattr(league, "free_agent_staff", None)
         if pool is None:
             pool = []
