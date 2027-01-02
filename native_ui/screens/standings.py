@@ -29,6 +29,10 @@ from native_ui.skin import QColor
 from .base import BaseScreen, clear_layout, team_icon
 from native_ui.dialogs import modal
 from native_ui.theme import TOKENS, style_text
+from native_ui.palette import semantic
+from native_ui.team_colors import abbr, colors, readable_on_dark
+from native_ui.widgets.race_lines import (
+    RaceLines, head_to_head, played, races)
 from managed_leagues import playoff_places, regulation_bonus
 
 
@@ -498,6 +502,9 @@ _TA_COLS = {
     "Advanced Analytics": [("goal_share", "Goal Share%"), ("pythag_pts", "xPts"),
                            ("diff", "+/-"), ("pt_pct", "PT%")],
 }
+#: Figures where a small number is the good one.
+_LESS_IS_BETTER = {"ga", "ga_gp", "team_gaa"}
+
 _DIV_TYPES = ["Standings", "Head-to-Head", "Strength of Schedule",
               "Division vs League"]
 
@@ -535,6 +542,13 @@ def _wash_row(t, row, name):
         it = t.item(row, c)
         if it is not None:
             it.setBackground(bg)
+
+
+def _tint(item, share):
+    """Shade a figure by where it stands among the clubs: 1 best, 0 worst."""
+    tone = QColor(semantic("good" if share >= 0.5 else "bad"))
+    tone.setAlpha(int(64 * abs(share - 0.5) * 2))
+    item.setBackground(tone)
 
 
 def _spread_columns(t):
@@ -912,6 +926,15 @@ class StandingsScreen(BaseScreen):
         t.setColumnCount(len(headers))
         t.setHorizontalHeaderLabels(headers)
         t.setRowCount(len(rows))
+        # Each column is shaded from the best club to the worst, so a page
+        # of figures can be read at a glance.
+        order = {}
+        for key, _label in cols:
+            vals = sorted({r.get(key) for r in rows
+                           if isinstance(r.get(key), (int, float))},
+                          reverse=key in _LESS_IS_BETTER)
+            order[key] = {v: n / (len(vals) - 1) if len(vals) > 1 else 0.5
+                          for n, v in enumerate(vals)}
         for i, r in enumerate(rows):
             head = [QTableWidgetItem(str(i + 1))]
             name_item = _team_cell(r["name"], r.get("is_user"))
@@ -935,7 +958,9 @@ class StandingsScreen(BaseScreen):
                     txt = _fmt_num(v)
                 item = QTableWidgetItem(txt)
                 item.setData(Qt.UserRole, r["name"])
-                item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                item.setTextAlignment(Qt.AlignCenter)
+                if v in order[key] and not r.get("is_user"):
+                    _tint(item, order[key][v])
                 t.setItem(i, 2 + j, item)
         t.resizeColumnsToContents()
         _spread_columns(t)
@@ -1061,13 +1086,14 @@ class StandingsScreen(BaseScreen):
                         self._div_extra, r))
             t.resizeColumnsToContents()
             t.setVisible(True)
-        elif self.div_type == "Head-to-Head":
-            note = ("Head-to-head records aren't kept yet, so this "
-                    "shows goal difference inside the division.")
         self._div_note.setText(note)
+        if self.div_type == "Head-to-Head":
+            self._render_head_to_head(rows, user_team)
+            return
 
         headers = ["#", "Team", "GP", "W", "L", "OTL", "DIFF", "PTS"]
         t = self._div_table
+        t.verticalHeader().setDefaultSectionSize(22)
         t.clear()
         t.setColumnCount(len(headers))
         t.setHorizontalHeaderLabels(headers)
@@ -1086,6 +1112,53 @@ class StandingsScreen(BaseScreen):
                 t.setItem(i, c, item)
             if r.get("is_user"):
                 _wash_row(t, i, r["name"])
+        t.resizeColumnsToContents()
+        _spread_columns(t)
+
+    def _render_head_to_head(self, rows, user_team):
+        """Everyone in the division against everyone else."""
+        div = self.div
+        if div == "All Divisions":
+            div = next((r["division"] for r in rows
+                        if r["name"] == user_team), "") or \
+                (rows[0]["division"] if rows else "")
+        clubs = [r["name"] for r in sorted(rows, key=_nhl_key)
+                 if r["division"] == div]
+        rec = head_to_head(played(getattr(
+            _league(self.game), "schedule", None)), set(clubs))
+
+        def text(row):
+            return "-".join(str(n) for n in (row if row[2] else row[:2]))
+        self._div_note.setText(
+            f"{div}: read across for a club's record against the one on "
+            "top.")
+        t = self._div_table
+        t.clear()
+        t.setColumnCount(3 + len(clubs))
+        t.setHorizontalHeaderLabels(
+            ["#", "Team"] + [abbr(c) for c in clubs] + ["Division"])
+        t.setRowCount(len(clubs))
+        t.verticalHeader().setDefaultSectionSize(44)
+        for i, club in enumerate(clubs):
+            cells = [QTableWidgetItem(str(i + 1)),
+                     _team_cell(club, club == user_team)]
+            total = [0, 0, 0]
+            for other in clubs:
+                row = rec.get((club, other))
+                item = QTableWidgetItem(text(row) if row else "")
+                if row:
+                    total = [x + y for x, y in zip(total, row)]
+                    _tint(item, (row[0] + row[2] / 2) / sum(row))
+                    item.setToolTip(f"{club} against {other}: {text(row)}")
+                elif other != club:
+                    item.setToolTip("They haven't met yet.")
+                cells.append(item)
+            cells.append(QTableWidgetItem(text(total)))
+            for c, item in enumerate(cells):
+                item.setData(Qt.UserRole, club)
+                if c > 1:
+                    item.setTextAlignment(Qt.AlignCenter)
+                t.setItem(i, c, item)
         t.resizeColumnsToContents()
         _spread_columns(t)
 
@@ -1135,7 +1208,7 @@ class StandingsScreen(BaseScreen):
     def _render_grid(self):
         clear_layout(self._grid_layout)
         try:
-            rows, _user = _rich_team_rows(self.game)
+            rows, user = _rich_team_rows(self.game)
         except Exception:
             rows = []
         grid = {}
@@ -1153,7 +1226,39 @@ class StandingsScreen(BaseScreen):
                 n // 2, n % 2)
         for c in range(2):
             self._grid_layout.setColumnStretch(c, 1)
-        self._grid_layout.setRowStretch(len(names) // 2 + 1, 1)
+        home = next((r["division"] for r in rows if r["name"] == user),
+                    names[0])
+        below = (len(names) + 1) // 2
+        race = self._race_card(home, grid.get(home) or [], user)
+        if race is not None:
+            self._grid_layout.addWidget(race, below, 0, 1, 2)
+        self._grid_layout.setRowStretch(below if race else below + 1, 1)
+
+    def _race_card(self, dname, rows, user):
+        """How your division got to where it is, night by night."""
+        lines = races(played(getattr(_league(self.game), "schedule", None)),
+                      [r["name"] for r in rows])
+        if max((len(v) for v in lines.values()), default=0) < 3:
+            return None
+        box = QFrame()
+        box.setObjectName("tile")
+        lay = QVBoxLayout(box)
+        lay.setContentsMargins(14, 10, 14, 10)
+        head = QLabel(f"How the {dname} race went" if dname in _NHL_DIVISIONS
+                      else "How the race went")
+        style_text(head, "text_strong", 15, 700)
+        lay.addWidget(head)
+        say = QLabel("Points above one a game. Climbing means winning.")
+        style_text(say, "muted", 12)
+        lay.addWidget(say)
+        chart = RaceLines()
+        chart.show_race([
+            (r["name"], abbr(r["name"]),
+             QColor(TOKENS["gold"]) if r["name"] == user else QColor(
+                 readable_on_dark(colors(r["name"])["primary"])),
+             lines[r["name"]], r["name"] == user) for r in rows])
+        lay.addWidget(chart, 1)
+        return box
 
     def _division_card(self, dname, rows, most):
         """A division as its race: badge, record, and points as a bar."""

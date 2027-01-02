@@ -66,6 +66,7 @@ COACH_ADJ_PER_GAME = 0.008 # up to +6.4% at 8 winless
 COACH_ADJ_CAP_GAMES = 8
 
 NEW_COACH_GAMES = 10       # bounce window
+NEW_VOICE_EVERY = 41       # a second change inside this many games lifts nobody
 NEW_COACH_PEAK = 0.05      # +5% on day one, linear decay
 
 LEADER_ATTR = 75           # leadership rating that counts as "veteran voice"
@@ -241,6 +242,7 @@ def record_result(home: Any, away: Any, home_won: bool,
                 st["winless"] += 1
             st["form"] = max(-FORM_CAP, min(FORM_CAP, st["form"]))
             # New-coach bounce decays with games coached.
+            st["since_bounce"] = st.get("since_bounce", 99) + 1
             if st["new_coach_games"] > 0:
                 st["new_coach_games"] -= 1
             # Season table.
@@ -319,8 +321,10 @@ def pregame_multiplier(team: Any, opponent: Any,
             known = st["coach_key"] is not None
             st["coach_key"] = ck
             # The first coach we ever see is not a change of coach.
-            if ck is not None and known:
+            if ck is not None and known \
+                    and st.get("since_bounce", 99) >= NEW_VOICE_EVERY:
                 st["new_coach_games"] = NEW_COACH_GAMES
+                st["since_bounce"] = 0
 
         mult = 1.0
 

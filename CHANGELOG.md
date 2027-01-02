@@ -68,6 +68,8 @@ America/Halifax time.
 - Playoffs: the bracket is one picture, West on the left and East on the right with the Cup in the middle. Your series is marked, with your best men and theirs under it.
 - Free agents hear three offers below what they want, then their agent stops listening for three weeks. Staff no longer take a job for a dollar: a very low offer is a flat no, and asking again the next day doesn't re-roll the answer.
 - Offer sheets and the trade block can't be spammed: a player hears three sheets he doesn't like before he stops listening, and clubs look at your block once a day.
+- Standings: Divisions draws your division's race over the whole season, Head-to-Head shows real records, and the stat tables are shaded from best to worst.
+- Firing one coach after another no longer buys a boost each time: a new voice lifts the club at most twice a season.
 - Goalies get their shutouts. In fully simulated games nobody was ever credited with one.
 - A good goalie of 25 or older no longer becomes a free agent as if he had hardly played. His games were never counted.
 - Systems still matter, but tempo, the rush and the forecheck carry less of the scoring, so good players show more. The gap in shots between clubs is smaller.
