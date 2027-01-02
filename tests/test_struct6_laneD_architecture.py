@@ -80,10 +80,10 @@ Then 416: power_play (the men, the setup, the night) and bad_blood (pests).
 Then 417: where_to_live (markets, towns, home and the flag).
 Then 418: second_career (what a player becomes, and who he stays loyal to).
 Then 420: hockey_families and pair_chemistry (who knows whom on the ice).
-Then 422: star_pacts (friends with a plan) and rumour_mill.
-Then 423: locker_room (what is said after a game, checked against it).
-Then 424: game_intensity (one reading of the night for every engine).
-Then 425: line_brawl (who fights whom, and the goalies).
+Then 423: star_pacts (friends with a plan) and rumour_mill.
+Then 424: locker_room (what is said after a game, checked against it).
+Then 425: game_intensity (one reading of the night for every engine).
+Then 426: line_brawl (who fights whom, and the goalies).
 
 Packaging beta25/26 attempted local-only and halted on
 execution-risk (VERSION mismatch + tree mutating under concurrent
@@ -115,7 +115,7 @@ class TestBundleClosure(unittest.TestCase):
             closure, allow,
             f"missing={sorted(closure - allow)[:10]} "
             f"extra={sorted(allow - closure)[:10]}")
-        self.assertEqual(len(closure), 425)  # see header census
+        self.assertEqual(len(closure), 426)  # see header census
 
     def test_quarantined_stay_out_and_excluded(self):
         _mods, closure, importers = _census()
