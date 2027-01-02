@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPushButton,
                                QSizePolicy, QVBoxLayout, QWidget)
 
 from .base import BaseScreen, user_team
+from native_ui.brand import LOGO, BrandMark
 from native_ui.theme import TOKENS, style_text
 
 # Canonical 32 (matches native_ui.team_colors._ABBR / setup grid).
@@ -221,19 +222,17 @@ class MainMenuScreen(BaseScreen):
         lay.setContentsMargins(36, 22, 36, 20)
         lay.setSpacing(4)
         from native_ui.skin import on_dark
-        kicker, title, tag = QLabel(), QLabel(), QLabel()
-        on_dark(kicker, title, tag)
+        kicker, tag = QLabel(), QLabel()
+        on_dark(kicker, tag)
         kicker.setText("FRANCHISE MODE  ·  32 CLUBS  ·  "
                         "ONE CUP")
         style_text(kicker, "accent_light", 12, 800,
                    extra="letter-spacing:4px; background:transparent;")
         kicker.setAlignment(Qt.AlignCenter)
         lay.addWidget(kicker)
-        title.setText("PUCK DYNASTY")
-        style_text(title, "text_strong", 58, 900,
-                   extra="letter-spacing:3px; background:transparent;")
-        title.setAlignment(Qt.AlignCenter)
-        lay.addWidget(title)
+        lay.addStretch(1)
+        lay.addWidget(BrandMark(LOGO, 90, look=None, grow=230), 8,
+                      Qt.AlignHCenter)
         tag.setText("Build a dynasty — one shift, one trade, "
                     "one Cup run at a time.")
         style_text(tag, "accent_pale", 15, None,

@@ -33,6 +33,7 @@ from native_ui.wording import sentence
 from .theme import THEME_QSS, theme_qss, TOKENS, style_text
 from native_ui import hub_theme as _hub_theme
 from native_ui import skin
+from native_ui.brand import LOGO, NAME, BrandMark, pixmap as brand_pixmap
 from native_ui.palette import semantic
 from native_ui.screens.spice import team_disc_icon
 from native_ui.dialogs import modal as _modal
@@ -596,12 +597,10 @@ class TopBar(QWidget):
         layout.setContentsMargins(16, 8, 16, 8)
         layout.setSpacing(8)
 
-        # Brand (never shrink below content: truncated "PUCK DYN." otherwise)
-        brand_box = QVBoxLayout()
-        brand_box.setSpacing(0)
-        brand = QLabel("PUCK DYNASTY")
-        brand.setObjectName("brand")
-        brand.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Preferred)
+        # Brand: the official PD logo
+        brand_box = QHBoxLayout()
+        brand_box.setSpacing(10)
+        brand = BrandMark(LOGO, 38, look="app")
         self._brand = brand
         # Approved menu identity: static HOCKEY MANAGER sub-brand.
         # (Breadcrumb-under-brand replaced it and read as a redundant
@@ -609,7 +608,6 @@ class TopBar(QWidget):
         brand_sub = QLabel("HOCKEY MANAGER")
         brand_sub.setObjectName("brand-sub")
         brand_sub.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Preferred)
-        brand_sub.setToolTip("Puck Dynasty Hockey Manager")
         self._brand_sub = brand_sub
         self.breadcrumb = brand_sub
         brand_box.addWidget(brand)
@@ -4222,7 +4220,8 @@ class HubPage(QWidget):
         except Exception:
             _log.debug("suppressed in _refresh_precareer", exc_info=True)
         self.eyebrow.setText("FRANCHISE")
-        self.team_label.setText("PUCK DYNASTY")
+        self.team_label.setPixmap(brand_pixmap(
+            NAME, 30, self.team_label.devicePixelRatioF()))
         self.record_label.setText("—")
         self.date_pill.setText("No career loaded")
         self.streak_pill.setText("Start or load a career")
@@ -6422,7 +6421,7 @@ class HubPage(QWidget):
             except Exception:
                 _log.debug("suppressed in _fill_ticker", exc_info=True)
         if not items:
-            items = ["Welcome to Puck Dynasty"]
+            items = ["Welcome to the league"]
         self.ticker.setText("   \u2022   ".join(items).upper())
 
         # hide loading indicator; refresh auto-advance status note
@@ -9262,19 +9261,24 @@ def run(game=None, app=None, splash=None):
             print(f"[native] maximise enforce failed: {e}")
     QTimer.singleShot(0, _enforce_maximised)
     QTimer.singleShot(400, _enforce_maximised)
-    window.refresh()
     if splash is not None:
-        try:
-            splash.close()
-            splash.deleteLater()
-        except Exception:
-            _log.debug("suppressed in run", exc_info=True)
+        splash.raise_()         # the title stays up over the new window
+        splash.activateWindow()
+    window.refresh()
     # Launch lands on the approved main menu always (Continue card
     # when a career is loaded), every entry path.
     try:
         window.show_screen("main_menu")
     except Exception as e:
         _nav_error(f"[nav] main menu failed on launch: {e}")
+    if splash is not None:
+        try:
+            splash.wait()
+            splash.close()
+            splash.deleteLater()
+            window.activateWindow()
+        except Exception:
+            _log.debug("suppressed in run", exc_info=True)
     cur = window.stack.currentWidget()
     if cur is not window._screens.get("main_menu"):
         detail = "registered screens: " + ", ".join(

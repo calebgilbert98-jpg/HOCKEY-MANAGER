@@ -179,12 +179,6 @@ QWidget#topbar {
     background-color: #0d1320;
     border-bottom: 2px solid #3B82F6;
 }
-QLabel#brand {
-    color: #ffffff;
-    font-size: 20px;
-    font-weight: 900;
-    letter-spacing: 2px;
-}
 QLabel#brand-sub {
     color: #3B82F6;
     font-size: 11px;

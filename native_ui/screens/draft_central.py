@@ -28,6 +28,7 @@ from PySide6.QtCore import Qt, QTimer
 from .base import (BaseScreen, clear_layout, pos_pill, pill_label,
                    ovr_pill)
 
+from native_ui.brand import NAME, BrandMark
 from native_ui.safe import safe_call
 from native_ui.theme import style_text
 
@@ -44,10 +45,14 @@ class DraftCentralScreen(BaseScreen):
         # Header: kicker + tagline + quick nav buttons (Tkinter: action bar).
         head = QHBoxLayout()
         title_box = QVBoxLayout()
-        self._kicker = QLabel("Puck dynasty · draft preview")
+        self._kicker = QLabel("Draft preview")
         kicker = self._kicker
         style_text(kicker, "muted", 11, None, extra="letter-spacing: 2px;")
-        title_box.addWidget(kicker)
+        brand_row = QHBoxLayout()
+        brand_row.setSpacing(8)
+        brand_row.addWidget(BrandMark(NAME, 13))
+        brand_row.addWidget(kicker, 1)
+        title_box.addLayout(brand_row)
         self._tagline = QLabel("Draft day central")
         style_text(self._tagline, "text", 13)
         self._tagline.setWordWrap(True)
@@ -368,7 +373,7 @@ class DraftCentralScreen(BaseScreen):
             if not active:
                 self._render_preview()
         self._cols.setVisible(active)
-        self._kicker.setText("Puck dynasty · event day" if active
+        self._kicker.setText("Event day" if active
                              else "Draft preview")
         self._btn_trade.setEnabled(active)
         self._btn_trade.setToolTip(
