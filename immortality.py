@@ -54,6 +54,8 @@ def retire_chance(player: Any, age: int, goalie: bool,
     well he still plays, a Cup he hasn't won or has just won, his health
     and his drive answer it."""
     chance = retire_probability(age, goalie)
+    if chance >= 1.0:
+        return 1.0              # certain is certain, whoever he is
     try:
         level = float(player.overall_rating())
     except Exception:
