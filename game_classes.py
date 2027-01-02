@@ -1740,7 +1740,7 @@ class Player:
         # A player whose own play has lifted his ceiling grows like the
         # player he is becoming, for as long as his old grade would have.
         import development_authority as _da
-        if _da.ceiling_lift(self) >= 2.0:
+        if _da.outgrew_his_grade(self):
             import potential_bands as _pb
             now = self.GRADE_DEVELOPMENT.get(
                 _pb.cap_to_grade(self._potential_cap()))

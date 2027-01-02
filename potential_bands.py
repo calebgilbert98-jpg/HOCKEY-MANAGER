@@ -491,9 +491,9 @@ def effective_ceiling(player: Any) -> Optional[float]:
     # What he has done with his chances moves it too, past the band's own
     # edges if he keeps doing it (development_authority.review_player).
     if getattr(player, "moment", None):
-        from development_authority import ceiling_lift
+        from development_authority import ceiling_lift, proven
         eff = min(STAR_PEAK if eff < STAR_PEAK else eff,
-                  eff + ceiling_lift(player))
+                  max(eff + ceiling_lift(player), proven(player)))
     return eff
 
 

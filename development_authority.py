@@ -457,12 +457,89 @@ def _raise_skills(player: Any, story: str, points: float) -> float:
     return done
 
 
+# ---------------------------------------------------------------------------
+# Playing above his rating
+#
+# Chris, 2027-01-02: a 20-year-old who scores 50 is a 50-goal scorer,
+# whatever anybody thought of him. A ceiling is a guess about a player and
+# his own play overrules it: the limits above are for a good month, not for
+# a season. The level he is playing at is read from what others produce at
+# each rating this year, with the luck in his numbers taken off, and his
+# rating moves towards it while he keeps it up.
+# ---------------------------------------------------------------------------
+PROOF_GAMES = 20            # NHL games before a season says anything
+PROOF_SHOTS = 600           # ... or shots faced
+CATCH_UP = 0.15             # share of the gap closed per look, when young
+
+
+def performing_at(player: Any, norms: dict) -> float:
+    """The rating his season so far looks like, luck taken off. 0.0 when
+    it is too early to say."""
+    st = _counts(getattr(player, "stats", None))
+    group = _group(player)
+    if group == "G":
+        sa = st["shots_against"]
+        if sa < PROOF_SHOTS:
+            return 0.0
+        rate = st["saves"] / sa
+        rate -= 1.25 * (max(0.0, rate * (1.0 - rate)) / sa) ** 0.5
+    else:
+        gp, pts = st["games_played"], st["goals"] + st["assists"]
+        if gp < PROOF_GAMES:
+            return 0.0
+        rate = (pts - pts ** 0.5) / gp
+    level, best = 0.0, 0.0
+    for ovr in sorted(norms[group]):
+        # Never easier at a higher rating, whatever a thin year says.
+        best = max(best, norms[group][ovr])
+        if rate < best:
+            break
+        level = float(ovr)
+    return level
+
+
+def proven(player: Any) -> float:
+    """The best level he has shown over an NHL season. His ceiling is
+    never below it."""
+    try:
+        return float(moment_of(player).get("proven", 0.0) or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def outgrew_his_grade(player: Any) -> bool:
+    import potential_bands as pb
+    return (ceiling_lift(player) >= 2.0 or proven(player) >= pb.grade_cap(
+        getattr(player, "true_potential_grade", "")
+        or getattr(player, "potential_grade", "") or "C") + 2.0)
+
+
+def _catch_up(player: Any, m: Dict[str, Any], norms: dict, story: str,
+              age: int) -> float:
+    """Move him towards the level he is playing at. Returns the skill
+    points he gained."""
+    if age > LAST_LIFT_AGE:
+        return 0.0
+    level, now = performing_at(player, norms), overall(player)
+    # Linemates and the power play help some men for a year. It takes more
+    # to rewrite what is known about an older player.
+    margin = 4.0 if age <= 23 else 5.0 if age <= 26 else 7.0
+    if level < now + margin:
+        return 0.0
+    m["proven"] = round(max(proven(player), level), 1)
+    rate = CATCH_UP * (1.0 if age <= 23 else 0.8 if age <= 26
+                       else 0.5 if age <= 29 else 0.3)
+    per_point = 0.9 / max(1, len(player._ovr_attributes()))
+    return _raise_skills(player, story, (level - now) * rate / per_point)
+
+
 def _world_notices(player: Any, m: Dict[str, Any]) -> bool:
     """Scouts raise his grade a rung once his play has earned it."""
     import potential_bands as pb
-    if float(m.get("lift", 0)) - float(m.get("noticed", 0) or 0) < 3.0:
-        return False
     grade = str(getattr(player, "potential_grade", "") or "C").upper()
+    if (float(m.get("lift", 0)) - float(m.get("noticed", 0) or 0) < 3.0
+            and proven(player) < pb.grade_cap(grade) + 3.0):
+        return False
     ladder = list(player.POTENTIAL_LADDER)
     if grade not in ladder or grade == ladder[-1] \
             or pb.grade_cap(grade) >= ceiling(player):
@@ -522,6 +599,21 @@ def review_player(player: Any, norms: dict, chance: str = "",
             m["lift"] = round(float(m.get("lift", 0) or 0) - drop, 2)
             m["season_lift"] = round(m["season_lift"] - drop, 2)
             event = {"kind": "slipped", "skill": 0.0, "lift": -drop}
+    before = overall(player)
+    caught = _catch_up(player, m, norms, story, age)
+    if caught:
+        m["caught_up"] = round(float(m.get("caught_up", 0) or 0) + caught, 1)
+        if event is None or event["kind"] != "seized":
+            # One bad stretch doesn't undo a season like his.
+            if event is not None:
+                m["lift"] = round(m["lift"] - event["lift"], 2)
+                m["season_lift"] = round(m["season_lift"] - event["lift"], 2)
+            event = {"kind": "seized", "skill": 0.0, "lift": 0.0,
+                     "from": before}
+            d, chance = now, "season"
+        event["skill"] += caught
+        event["to"] = overall(player)
+        event["noticed"] = event.get("noticed") or _world_notices(player, m)
     if event is None:
         return None
     event.update(age=age, when=str(when), chance=chance, story=story,
@@ -624,6 +716,8 @@ def moment_line(event: Dict[str, Any]) -> str:
                f"{event['assists']} assist{'s' * (event['assists'] != 1)}")
     how = {"call-up": " after his call-up",
            "big role": " in a bigger role"}.get(event.get("chance"), "")
+    if event.get("chance") == "season":
+        return f"Outplaying everything said about him: {did} in {event['gp']} games."
     lead = "Seized his chance" if event["kind"] == "seized" and how \
         else "Forced his way up" if event["kind"] == "seized" \
         else "Couldn't take his chance" if how else "Lost his way"

@@ -243,3 +243,77 @@ def test_old_saves_have_no_record_and_that_is_fine(age):
     del p.moment
     assert da.ceiling_lift(p) == 0.0 and da.lift_this_season(p) == 0.0
     assert p._potential_cap() == round(pb.effective_ceiling(p))
+
+
+# --- a ceiling is a guess (Chris, 2027-01-02) ------------------------------
+
+def _real_norms():
+    """What ratings give in this game, without a league to read."""
+    return da.league_norms([])
+
+
+def season(p, per_ten, looks=8):
+    norms = _real_norms()
+    for _ in range(looks):
+        play(p, goals=per_ten[0], assists=per_ten[1])
+        da.review_player(p, norms, "")
+    return p
+
+
+def test_a_college_kid_who_scores_50_becomes_a_star():
+    p = man("kid", age=20, level=73, grade="D")
+    before, cap = p.overall_rating(), p._potential_cap()
+    season(p, (6, 5))                       # 48 goals, 40 assists in 80
+    assert before + 6 <= p.overall_rating() <= 92
+    assert p._potential_cap() >= 86 > cap + 10
+    assert p.potential_grade not in ("D", "D+", "C-", "C")
+    # And it goes on in the summer: the gap to his new ceiling is open.
+    assert da.outgrew_his_grade(p)
+
+
+def test_a_66_can_do_it_too_and_a_good_year_is_not_a_great_one():
+    star, good = (man(x, age=21, level=66, grade="C") for x in "ab")
+    start = star.overall_rating()
+    season(star, (6, 5))
+    season(good, (1, 2))                    # 24 points: a nice rookie year
+    assert star.overall_rating() >= start + 7
+    assert good.overall_rating() <= start + 3
+
+
+def test_it_takes_a_season_not_a_hot_week():
+    p = man("hot", age=21, level=66)
+    play(p, goals=8, assists=6)
+    assert da.performing_at(p, _real_norms()) == 0.0
+    da.review_player(p, _real_norms(), "")
+    assert da.proven(p) == 0.0
+
+
+def test_what_he_proved_stays_proved():
+    p = season(man("once", age=22, level=72), (6, 5))
+    cap = p._potential_cap()
+    p.stats, p.age = PlayerStats(), 23
+    for _ in range(4):
+        play(p, goals=0, assists=1)
+        da.review_player(p, _real_norms(), "")
+    assert p._potential_cap() >= cap
+
+
+def test_age_slows_it_and_a_star_playing_like_one_does_not_move():
+    kid, vet = man("k", age=20, level=72), man("v", age=30, level=72)
+    was = kid.overall_rating(), vet.overall_rating()
+    season(kid, (6, 5)), season(vet, (6, 5))
+    assert kid.overall_rating() - was[0] > 1.6 * (
+        vet.overall_rating() - was[1]) > 0
+    star = man("s", age=24, level=90, grade="A+")
+    before = star.overall_rating()
+    season(star, (5, 5))
+    assert star.overall_rating() <= before + 1.5
+
+
+def test_a_goalie_can_prove_it_too():
+    g = man("net", age=24, pos=Pos.GOALIE, level=72)
+    before = g.overall_rating()
+    for _ in range(6):
+        play(g, saves=282, shots=300)
+        da.review_player(g, _real_norms(), "")
+    assert g.overall_rating() > before + 3 and da.proven(g) > 85
