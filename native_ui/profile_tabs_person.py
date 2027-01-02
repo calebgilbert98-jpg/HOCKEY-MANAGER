@@ -34,7 +34,8 @@ class PersonTabs:
               if rs else {})
         amb_labels = {"cup": "Stanley Cup", "money": "Money",
                       "ice_time": "Ice Time", "stability": "Stability",
-                      "home": "Hometown"}
+                      "home": "Hometown",
+                      "good_life": "Good Life"}
         amb = amb_labels.get(safe_call(
             lambda: getattr(p, "ambition", ""), "",
             context='player_profile/_tab_personality') or "", "")

@@ -5666,6 +5666,13 @@ NHL League Office""",
 
         # A GM with a poor name pays up to 6% more.
         from reputation_system import gm_ask_premium
+        # And anyone asks less to live where he wants to (where_to_live).
+        try:
+            from where_to_live import ask_mult
+            _asking *= ask_mult(person, team if team is not None
+                                else self.user_team)
+        except Exception:
+            _log.debug("suppressed exception", exc_info=True)
         return int(_asking * gm_ask_premium(
             team if team is not None else getattr(self, "user_team", None)))
 

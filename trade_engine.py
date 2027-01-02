@@ -464,6 +464,15 @@ def _opportunity_factor(player, to_team):
     return 1.0, ""
 
 
+def _place_factor(player, to_team):
+    """Multiplier + note: would he want to live there (where_to_live)?"""
+    try:
+        from where_to_live import list_mult
+        return list_mult(player, to_team)
+    except Exception:
+        return 1.0, ""
+
+
 def _mntc_block_probability(player, to_team, league=None):
     """Probability (0.05..0.92) this destination sits on the player's
     no-trade list, from hometown, taxes, team situation and opportunity.
@@ -477,7 +486,8 @@ def _mntc_block_probability(player, to_team, league=None):
     for factor in (_hometown_factor(player, to_team),
                    _tax_factor(player, to_team),
                    _situation_factor(player, to_team, league),
-                   _opportunity_factor(player, to_team)):
+                   _opportunity_factor(player, to_team),
+                   _place_factor(player, to_team)):
         try:
             mult, note = factor[0], factor[1]
         except Exception:
@@ -730,7 +740,19 @@ def will_waive_ntc(player, from_team, to_team=None, league=None, rng=None,
         if _words:
             notes.append(_words)
 
-    # -- Clause strength: NMCs are the hardest to move.
+    # -- Where he would live, for as much as he cares about it.
+    if to_team is not None:
+        try:
+            from where_to_live import care, pull
+            _here, _ = pull(player, from_team)
+            _there, _words = pull(player, to_team)
+            score += 110.0 * care(player) * (_there - _here)
+            if _words:
+                notes.append(_words)
+        except Exception:
+            pass
+
+    # -- Clause strength: NMCs are the hardest to waive.
     if kind == "NMC":
         score -= 18
         notes.append("a full no-movement clause is the hardest to waive")
