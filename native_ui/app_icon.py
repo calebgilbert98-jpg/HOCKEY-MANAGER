@@ -61,6 +61,33 @@ def app_icon():
         return None
 
 
+#: Change it with the icon file, so each computer reloads the icon once.
+ICON_ART = "pd-dark-edge-1"
+
+
+def reload_windows_icon():
+    """Windows keeps its own copy of a program's icon, and an update puts
+    the new one at the same path, so the old picture stays on the taskbar
+    and shortcuts. Ask it to look again, once per new icon."""
+    if sys.platform != "win32":
+        return False
+    import ctypes
+
+    import user_paths
+    seen = os.path.join(user_paths.user_data_dir(), "icon_seen.txt")
+    try:
+        with open(seen, encoding="utf-8") as f:
+            if f.read().strip() == ICON_ART:
+                return False
+    except OSError:
+        pass        # first run with this, or the note can't be read
+    # SHCNE_ASSOCCHANGED, SHCNF_IDLIST: redraw every icon.
+    ctypes.windll.shell32.SHChangeNotify(0x08000000, 0, None, None)
+    with open(seen, "w", encoding="utf-8") as f:
+        f.write(ICON_ART)
+    return True
+
+
 def apply_app_identity(app):
     """Name + logo on the QApplication: every window/dialog/taskbar
     entry inherits it unless it sets its own icon."""
@@ -71,6 +98,7 @@ def apply_app_identity(app):
         icon = app_icon()
         if icon is not None:
             app.setWindowIcon(icon)
+        reload_windows_icon()
     except Exception:
         pass
     return app
