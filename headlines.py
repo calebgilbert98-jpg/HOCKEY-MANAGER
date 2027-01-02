@@ -1263,15 +1263,17 @@ def drain_bracket_headlines(app, bracket) -> int:
 # ---------------------------------------------------------------------------
 
 def monthly_trade_request_check(app) -> int:
-    """Roll monthly trade requests using the reputation risk model.
+    """Roll monthly for players who sour on their club, using the
+    reputation risk model. Each one adds heat to his dispute (fallouts.py),
+    which is where a trade request comes from.
 
     Rare by construction: only unhappy/volatile players (risk >= 0.45) roll,
     and the league-wide monthly cap keeps it to a couple of sagas at most.
-    Headlines go out for notable players; depth players just get the flag
-    set for the trade AI to notice later.
-    Returns the number of requests fired.
+    Returns how many soured.
     """
     import random
+
+    import fallouts
     try:
         from reputation_system import trade_request_risk, ensure_reputation_fields
     except Exception:
@@ -1329,10 +1331,9 @@ def monthly_trade_request_check(app) -> int:
                 if risk < 0.45:
                     continue
                 if random.random() < (risk - 0.35) * 0.5 * _risk_mult:
-                    player.transfer_requested = True
+                    # It builds up first: fallouts.py decides if he asks.
+                    fallouts.push(player, team, 20, "unhappy", game_date)
                     fired += 1
-                    if _is_notable(player):
-                        _headline_trade_request(app, game_date, player, team)
             except Exception:
                 continue
         try:

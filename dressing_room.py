@@ -1678,6 +1678,7 @@ def _event_player_names(event: Any):
 def cascade_on_press(team: Any, event: Any,
                      response_choice: str) -> List[str]:
     """Press answers ripple through the room -- individuals AND groups."""
+    import fallouts
     lines: List[str] = []
     roster = _roster(team)
     if not roster:
@@ -1701,10 +1702,12 @@ def cascade_on_press(team: Any, event: Any,
     if rc == "critical" and target is not None:
         _bump(target, -6)
         _clique_bump(target, -3)
+        fallouts.said_in_public(team, target, rc)
         lines.append(f"You hung {_name(target)} out to dry. His group noticed.")
     elif rc == "supportive" and target is not None:
         _bump(target, 4)
         _clique_bump(target, 2)
+        fallouts.said_in_public(team, target, rc)
         lines.append(f"Backing {_name(target)} publicly lifted his corner of the room.")
     elif rc == "confident":
         for p in roster:
@@ -1724,6 +1727,7 @@ def cascade_on_press(team: Any, event: Any,
         if target is not None:
             _bump(target, -4)
             _clique_bump(target, -2)
+            fallouts.said_in_public(team, target, rc)
         for p in roster:
             _bump(p, _leader_dampen(team, p, -1))
         lines.append("A controversial answer always costs someone in the room.")
@@ -1841,6 +1845,11 @@ def talk_taste(team: Any, player: Any, speaker: str = "coach"):
             pull = {t: v - 1 - (heard == "Quit on coach")
                     for t, v in pull.items()}
             words = "Has stopped listening to the coach"
+        import fallouts
+        if any(p is player for p in fallouts.open_ones(
+                team, "coach", fallouts.MEETING)):
+            pull = {t: v - 1 for t, v in pull.items()}
+            words = "At odds with the coach"
     return {t: max(-2, min(2, v)) for t, v in pull.items()}, words
 
 
@@ -1874,7 +1883,8 @@ def give_talk(team: Any, tone: str, context: Dict[str, Any],
         speaker_inf = influence_of(cap) if cap is not None else 50
         speaker_name = _name(cap) if cap is not None else "the captain"
     else:
-        speaker_inf = _coach_influence(team)
+        import fallouts
+        speaker_inf = _coach_influence(team) - fallouts.talk_weight(team)
         speaker_name = "the coach"
 
     fit = talk_fit(tone, score_state, situation, context.get("rival"),
@@ -1929,6 +1939,10 @@ def give_talk(team: Any, tone: str, context: Dict[str, Any],
                 raised = raised or change > 0
         if raised:
             _rs.use_action(team, "talk_lift")
+        if speaker == "captain" and outcome == "landed":
+            import fallouts     # a captain who is heard settles people
+            for p in fallouts.open_ones(team):
+                fallouts.calm(p, 5)
 
     record = {"tone": tone, "speaker": speaker, "speaker_name": speaker_name,
               "outcome": outcome, "boost": boost, "note": note,

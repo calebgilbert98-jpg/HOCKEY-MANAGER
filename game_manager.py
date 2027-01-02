@@ -5202,6 +5202,14 @@ NHL League Office""",
             except Exception as _me:
                 print(f"media daily tick failed (non-fatal): {_me}")
 
+            # Disputes inside every NHL club move once a week (PD-51).
+            if self.current_date.weekday() == 0:
+                try:
+                    import fallouts
+                    fallouts.weekly(self)
+                except Exception:
+                    _log.exception("weekly fallouts failed")
+
             # Daily news engine: 3-8 routine stories/day so the news feed
             # never runs dry. Feed-only (no inbox, no headline cap).
             try:
@@ -12656,6 +12664,7 @@ NHL League Office""",
             "offer_sheet_trade_alt": self._mp_offer_sheet_trade_alt,
             "arbitration_walkaway": self._mp_arbitration_walkaway,
             "media_fine_answer": self._mp_media_fine_answer,
+            "fallout_answer": self._mp_fallout_answer,
             "coach_checkin": self._mp_coach_checkin,
             "emergency_fill": self._mp_emergency_fill,
             "owner_meeting": self._mp_owner_meeting,
@@ -12813,6 +12822,7 @@ NHL League Office""",
                       "answer_ai_offer", "rfa_qualify", "staff_renew",
                       "offer_sheet_match", "offer_sheet_trade_alt",
                       "arbitration_walkaway", "media_fine_answer",
+                      "fallout_answer",
                       "coach_checkin",
                       "emergency_fill", "owner_meeting",
                       "fantasy_draft_pick",
