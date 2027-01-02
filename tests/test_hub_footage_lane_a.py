@@ -251,9 +251,8 @@ def test_breadcrumb_location():
                     go_back=lambda: None, go_forward=lambda: None,
                     show_shortcuts_dialog=lambda: None))
     bar.set_breadcrumb("CLUB", "CAPTAINS")
-    # Approved identity: sub-brand stays HOCKEY MANAGER; breadcrumb
-    # is recorded, not displayed as redundant HUB text.
-    assert bar.breadcrumb.text() == "HOCKEY MANAGER"
+    # The PD logo stands alone (Chris, 2027-01-02); the breadcrumb is
+    # recorded and shown on hover, not as redundant HUB text.
     assert bar._breadcrumb_text == "CLUB › CAPTAINS"
     bar.set_main_menu_mode(True)
     assert bar.save_btn.isHidden()
@@ -351,7 +350,8 @@ def test_launch_lands_on_approved_main_menu():
         btns = [b.text() for b in win.findChildren(QPushButton)]
         for want in ("NEW GAME", "LOAD GAME", "SETTINGS", "MULTIPLAYER"):
             assert any(want in b for b in btns), want
-        assert win.topbar.breadcrumb.text() == "HOCKEY MANAGER"
+        assert not win.topbar._brand.isHidden()     # the PD logo
+        assert not any("HOCKEY MANAGER" in t for t in texts)
         assert not win.topbar.save_btn.isVisible()
         assert not win.topbar.game_btn.isVisible()
     finally:

@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (QApplication, QDialog, QLabel,
                                QHBoxLayout)
 
 from native_ui import updater
+from native_ui.brand import LOGO, BrandMark
 
 try:
     from native_ui.theme import TOKENS as _T
@@ -142,6 +143,7 @@ class UpdateDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(32, 28, 32, 28)
         layout.setSpacing(12)
+        layout.addWidget(BrandMark(LOGO, 52, look=None), 0, Qt.AlignCenter)
         for w in (self._glyph, self._title, self._body, self._reassure,
                   self._status, self._bar):
             layout.addWidget(w)
@@ -174,14 +176,14 @@ class UpdateDialog(QDialog):
     def show_prompt(self, new_version, current_version):
         self._show(
             "prompt", "★", _T["gold"], "A new version is ready",
-            f"Puck Dynasty {new_version} is ready.\n"
+            f"Version {new_version} is ready.\n"
             f"You're on version {current_version}.",
             f"✓ {_SAVES_SAFE}\n"
             "The game restarts by itself when it's done.",
             primary="Update now", secondary=True)
 
     def show_progress(self, percent=None, status="Downloading the update…"):
-        self._show("progress", "", _T["accent"], "Updating Puck Dynasty",
+        self._show("progress", "", _T["accent"], "Updating the game",
                    "", "Your saves stay safe. Please don't close the game.",
                    bar=True, status=status)
         if percent is None:  # size unknown: moving bar, no fake number
@@ -193,8 +195,8 @@ class UpdateDialog(QDialog):
     def show_done(self, version):
         self._show(
             "done", "✓", _T["good"], "You're up to date!",
-            f"Puck Dynasty is now version {version}." if version
-            else "Puck Dynasty is up to date.",
+            f"The game is now version {version}." if version
+            else "The game is up to date.",
             "✓ Your saves are right where you left them.",
             primary="Play")
 

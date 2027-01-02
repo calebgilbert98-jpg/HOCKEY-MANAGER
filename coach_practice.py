@@ -277,6 +277,80 @@ def session_coach(team: Any, player: Any,
     return None, ""
 
 
+# ---------------------------------------------------------------------------
+# A season's teaching: how much the bench behind a player adds to, or takes
+# from, his yearly growth (Player.age_one_year). Measured against the other
+# benches at the same level, so good staffs gain on bad ones and the league
+# as a whole grows no faster than before.
+# ---------------------------------------------------------------------------
+SEASON_TEACHING_PER_POINT = 0.015
+SEASON_TEACHING_MIN, SEASON_TEACHING_MAX = 0.75, 1.25
+_GROUP_ATTR = {"offense": "coaching_forwards",
+               "defense": "coaching_defensemen",
+               "goalie": "coaching_goalies"}
+
+
+def _teaches(coach: Any, group: str, young: bool) -> float:
+    """0-100: how well one coach develops this position and age."""
+    return (_num(coach, _GROUP_ATTR[group]) * 0.40
+            + _num(coach, "player_development") * 0.30
+            + _num(coach, "working_with_youngsters" if young
+                   else "technical_coaching") * 0.30)
+
+
+def bench_teaching(team: Any, level: str, group: str, young: bool) -> float:
+    """0-100: half the bench boss, half the best specialist for the
+    position (goalie coach for goalies, assistants for skaters). An empty
+    chair is covered by the bench boss; no bench at all is worth 50."""
+    staff = [s for s in _staff_list(team)
+             if (_assignment_of(s) == "ahl") == (level == "ahl")]
+    if level != "ahl" and not any("Coach" in _role_of(s) for s in staff):
+        staff = _staff_list(team)      # an AHL club's own, marked "ahl"
+    boss_role = "Head Coach"
+    boss = next((s for s in staff if _role_of(s) == boss_role), None)
+    if boss is None:                   # the farm's boss is an associate
+        boss_role = "Associate Coach"
+        boss = next((s for s in staff if _role_of(s) == boss_role), None)
+    roles = (("Goalie Coach",) if group == "goalie"
+             else ("Assistant Coach", "Associate Coach"))
+    helpers = [_teaches(s, group, young) for s in staff
+               if s is not boss and _role_of(s) in roles]
+    lead = _teaches(boss, group, young) if boss is not None else 50.0
+    return (lead + max(helpers, default=lead)) / 2.0
+
+
+def season_teaching(teams: Any) -> Dict[Tuple, float]:
+    """{(id(team), level, group, young): growth multiplier} for every bench,
+    around 1.0 for the average bench of that league and level."""
+    peers: Dict[Tuple, List[Tuple[int, float]]] = {}
+    for team in teams or []:
+        league = str(getattr(team, "league_name", "") or "")
+        levels = ["nhl"] + (["ahl"] if getattr(team, "ahl_roster", None)
+                            else [])
+        for level in levels:
+            for group in _GROUP_ATTR:
+                for young in (True, False):
+                    peers.setdefault((league, level, group, young), []).append(
+                        (id(team), bench_teaching(team, level, group, young)))
+    out: Dict[Tuple, float] = {}
+    for (_league, level, group, young), rows in peers.items():
+        mean = sum(r for _, r in rows) / len(rows)
+        for tid, rating in rows:
+            out[(tid, level, group, young)] = _clamp(
+                1.0 + (rating - mean) * SEASON_TEACHING_PER_POINT,
+                SEASON_TEACHING_MIN, SEASON_TEACHING_MAX)
+    return out
+
+
+def season_teaching_for(table: Dict[Tuple, float], team: Any, level: str,
+                        player: Any) -> float:
+    """This player's multiplier; 1.0 for anyone without a bench here."""
+    if team is None:
+        return 1.0
+    return table.get((id(team), level, _position_group(player),
+                      _num(player, "age", 26) <= 23), 1.0)
+
+
 def specialty_rating(coach: Any, practice_type: str) -> float:
     """0-100: how well this coach teaches this drill, from the attributes
     that actually teach it (first specialty listed weighs most)."""

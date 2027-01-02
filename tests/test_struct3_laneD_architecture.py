@@ -41,7 +41,8 @@ if ROOT not in sys.path:
 # Embedded tabs / shared row+component helpers (2026-12-29 census):
 # club_finances_tab is a tab inside finances, scout_synthesis_tab
 # inside scouting, tactical_report_tab inside tactics, universe_packs
-# is the Setup-embedded wizard tab, spice/availability_rows are
+# is the Setup-embedded wizard tab, staff_market_tab is the Staff tab
+# of free_agents, spice/availability_rows are
 # shared component/row helpers, lineup_source is the shared
 # Lines/Depth/Watch lineup normalizer. None is a registered screen;
 # each is reachable only through its host screen.
@@ -54,7 +55,8 @@ SCREEN_HELPERS = {"base", "depth_common", "fog_display",
                   "systems_common",
                   "spice", "club_finances_tab", "universe_packs",
                   "scout_synthesis_tab", "availability_rows",
-                  "lineup_source", "tactical_report_tab"}
+                  "lineup_source", "tactical_report_tab",
+                  "staff_market_tab"}
 
 
 class TestScreenRegistryCensus(unittest.TestCase):

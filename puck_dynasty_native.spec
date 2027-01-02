@@ -179,6 +179,7 @@ _ENGINE_ALLOWLIST = [
     "narrative_ledger",
     "native_ui",
     "native_ui.app_icon",
+    "native_ui.brand",
     "native_ui.crash_dialog",
     "native_ui.degraded",
     "native_ui.depth_registration",
@@ -289,6 +290,7 @@ _ENGINE_ALLOWLIST = [
     "native_ui.screens.spice",
     "native_ui.screens.staff",
     "native_ui.screens.staff_detail",
+    "native_ui.screens.staff_market_tab",
     "native_ui.screens.standings",
     "native_ui.screens.stats",
     "native_ui.screens.systems_circumstance",
@@ -483,6 +485,7 @@ a = Analysis(
     datas=[
         ('assets/web_portraits', 'assets/web_portraits'),
         ('assets/puck_dynasty_theme.json', 'assets'),
+        ('assets/brand', 'assets/brand'),
         ('puck_dynasty_icon.ico', '.'),
         ('PUCK DYNASTY LOGO.png', '.'),
         ('VERSION', '.'),

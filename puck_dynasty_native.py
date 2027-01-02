@@ -175,78 +175,17 @@ def _import_run():
 
 
 def _make_splash(app):
-    """Splash shown BEFORE the engine/window build (beta11 lane J).
-
-    Launch used to construct GameManager + MainWindow with no window
-    at all -- ~10s of black screen on the tester rig. Now the first
-    thing on screen is this splash with a live stage line; main()
-    updates it between phases and run() closes it once the real
-    window is up."""
+    """The title screen, shown BEFORE the engine/window build (beta11
+    lane J): launch used to sit ~10s on a black screen. main() updates
+    its stage line between phases; run() gives it its five seconds and
+    closes it once the real window is up."""
     try:
-        from PySide6.QtWidgets import QWidget, QVBoxLayout, QLabel, \
-            QProgressBar
-        from PySide6.QtCore import Qt
-        w = QWidget()
-        w.setWindowTitle("Puck Dynasty")
-        from native_ui.app_icon import app_icon, logo_path
-        _icon = app_icon()
-        if _icon is not None:
-            w.setWindowIcon(_icon)
-        w.setWindowFlags(Qt.Window | Qt.FramelessWindowHint)
-        w.resize(560, 320)
-        w.setStyleSheet("background: #0a0e17; color: #e8edf7;")
-        lay = QVBoxLayout(w)
-        lay.setContentsMargins(40, 36, 40, 36)
-        lay.setSpacing(12)
-        lay.addStretch(1)
-        try:
-            from PySide6.QtGui import QPixmap
-            _logo = QLabel()
-            _pm = QPixmap(logo_path() or "")
-            if not _pm.isNull():
-                _logo.setPixmap(_pm.scaled(
-                    96, 96, Qt.KeepAspectRatio,
-                    Qt.SmoothTransformation))
-                _logo.setAlignment(Qt.AlignCenter)
-                lay.addWidget(_logo)
-        except Exception:
-            pass
-        title = QLabel("PUCK DYNASTY")
-        title.setAlignment(Qt.AlignCenter)
-        title.setStyleSheet(
-            "font-size: 34px; font-weight: 900; letter-spacing: 3px;")
-        lay.addWidget(title)
-        sub = QLabel("HOCKEY MANAGER")
-        sub.setAlignment(Qt.AlignCenter)
-        sub.setStyleSheet(
-            "font-size: 12px; font-weight: 700; letter-spacing: 6px;"
-            " color: #3B82F6;")
-        lay.addWidget(sub)
-        stage = QLabel("Starting\u2026")
-        stage.setAlignment(Qt.AlignCenter)
-        stage.setStyleSheet("font-size: 14px; color: #9aa4b8;")
-        lay.addWidget(stage)
-        bar = QProgressBar()
-        bar.setRange(0, 0)  # indeterminate: animated while we work
-        bar.setMinimumHeight(14)
-        bar.setStyleSheet(
-            "QProgressBar { background: #162032; border: none;"
-            " border-radius: 6px; }"
-            "QProgressBar::chunk { background: #3B82F6;"
-            " border-radius: 6px; }")
-        lay.addWidget(bar)
-        lay.addStretch(1)
-        # Centre on the primary screen.
-        try:
-            geo = app.primaryScreen().availableGeometry()
-            w.move(geo.center().x() - w.width() // 2,
-                   geo.center().y() - w.height() // 2)
-        except Exception:
-            pass
-        w.show()
+        from native_ui.brand import TitleScreen
+        title = TitleScreen()
+        title.setGeometry(app.primaryScreen().geometry())
+        title.showFullScreen()
         app.processEvents()
-        w._stage_label = stage
-        return w
+        return title
     except Exception as e:
         print(f"[launcher] splash failed (continuing): {e}")
         return None
@@ -255,7 +194,7 @@ def _make_splash(app):
 def _splash_stage(app, splash, text):
     try:
         if splash is not None:
-            splash._stage_label.setText(text)
+            splash.set_stage(text)
         app.processEvents()
     except Exception:
         pass
@@ -283,6 +222,8 @@ def main():
         print(f"Game init failed: {e}")
         import traceback
         traceback.print_exc()
+        if splash is not None:
+            splash.close()      # it would cover the message below
         path = None
         try:
             from crash_report import write_crash_report

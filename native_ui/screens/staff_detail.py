@@ -23,6 +23,7 @@ from native_ui.skin import QColor
 
 from .base import (
     BaseScreen, clear_layout, clear_tab_pages, head_like_column, make_table,
+    user_team,
 )
 from .systems_common import fit_rows
 from native_ui.theme import TOKENS, style_text
@@ -485,7 +486,6 @@ class StaffDetailScreen(BaseScreen):
             # Density: never a blank page; default to the head coach
             # (or first staff member) of the user's club.
             try:
-                from .base import user_team
                 team = user_team(self.game)
                 pool = list(getattr(team, "staff", []) or []) if team else []
 
@@ -506,17 +506,32 @@ class StaffDetailScreen(BaseScreen):
         self._fill_header(s)
         self._render_tabs(s)
 
+    def _place_staff(self, s):
+        """Set whose staff this is: (yours, employer or None). People on
+        the market used to show your club and a deal they don't have."""
+        team = user_team(self.game)
+        self._employer = team
+        self._is_ours = True
+        if team is None or any(x is s for x in
+                               getattr(team, "staff", None) or []):
+            return
+        from staff_market import employer_of
+        gm = getattr(self.game, "game_manager", None) or self.game
+        self._employer = employer_of(getattr(gm, "league", None), s)[0]
+        self._is_ours = False
+
     def _fill_header(self, s):
         from native_ui.palette import rating_color
+        self._place_staff(s)
+        self._neg_btn.setVisible(self._is_ours)
         name = _staff_name(s)
         self._name_lbl.setText(name)
 
         # Team-colour identity: neutral panel, club colour accent
         # rule only (same call as the player card).
         try:
-            from .base import user_team
             from native_ui.team_colors import colors as _tc
-            team = user_team(self.game)
+            team = self._employer
             _tname = getattr(team, "team_name", "") or ""
             _c = _tc(_tname)
             self._header_frame.setStyleSheet(
@@ -573,6 +588,11 @@ class StaffDetailScreen(BaseScreen):
         salary = _safe(lambda: getattr(s, "salary", 0), 0) or 0
         cy = _safe(lambda: getattr(s, "contract_years", 0), 0) or 0
         strip = [_staff_role_value(s)]
+        if self._employer is None:
+            from staff_market import ask_of
+            strip.append(f"Not under contract, asks {_fmt_money(ask_of(s))}"
+                         " / yr")
+            salary = cy = 0
         if salary:
             strip.append(f"{_fmt_money(salary)} / yr")
         if cy:
@@ -635,6 +655,11 @@ class StaffDetailScreen(BaseScreen):
         if happy:
             deal.append("Happy here" if happy >= 70 else
                         "Settled" if happy >= 50 else "Not happy here")
+        if self._employer is None:
+            deal = ["No club", "Free to talk to anyone"]
+        elif not self._is_ours:
+            deal = deal[:2] + [
+                "Works for " + str(getattr(self._employer, "team_name", ""))]
         self._about_row(lay, tabs, [("His deal", deal)])
 
         # Attribute groups: dense panels, card bars (40-100 fill,

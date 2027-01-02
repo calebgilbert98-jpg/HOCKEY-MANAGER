@@ -49,6 +49,7 @@ from .contracts import (
     _resolve_gm, _user_team, _user_league, _salary_bounds, _cap_state,
     _clause_info, _offer_extras, submit_offer, NegotiationDialog,
 )
+from .staff_market_tab import StaffMarketTab
 from native_ui.theme import TOKENS, style_text
 
 
@@ -524,10 +525,6 @@ def _frenzy_season_line(p):
 # staff hiring helpers (ported from web_ui/screens/free_agents.py staff tab
 # + the web bridge's hire_staff op -- run synchronously here, no queue)
 # ---------------------------------------------------------------------------
-
-_STAFF_DEPTS = ("Management", "Coaching", "Development", "Scouting",
-                "Medical", "Analytics")
-
 
 def _staff_market(game):
     """Item 9 unified staff market: pool + overseas + approachable
@@ -1441,8 +1438,9 @@ class FreeAgentsScreen(BaseScreen):
     """Free-agent market with 3 tabs: Players, Staff, Market Overview.
 
     Players: position + UFA/RFA pills, sort, player cards with Offer /
-    Analysis buttons and compare checkboxes (max 3). Staff: search +
-    department filter with hire dialog. Market: size/ask/position/top
+    Analysis buttons and compare checkboxes (max 3). Staff: the whole
+    staff market, sortable and filtered (staff_market_tab.py), with the
+    hire dialog. Market: size/ask/position/top
     cards. FA Frenzy banner appears when the market event is live, and
     set_offer_player(pid) opens the offer dialog (the ?offer= deep-link
     equivalent).
@@ -1527,35 +1525,11 @@ class FreeAgentsScreen(BaseScreen):
         return ptab
 
     def _build_staff_tab(self):
-        stab = QWidget()
-        sl = QVBoxLayout(stab)
-        sl.setSpacing(8)
-        sl.setContentsMargins(0, 0, 0, 0)
-        sfilter = QHBoxLayout()
-        self._staff_search = QLineEdit()
-        self._staff_search.setPlaceholderText("Search staff by name…")
-        self._staff_search.textChanged.connect(self._on_staff_filter)
-        sfilter.addWidget(self._staff_search, 1)
-        self._staff_dept = QComboBox()
-        self._staff_dept.addItem("All departments", "All")
-        for dpt in _STAFF_DEPTS:
-            self._staff_dept.addItem(dpt, dpt)
-        self._staff_dept.currentIndexChanged.connect(self._on_staff_filter)
-        sfilter.addWidget(self._staff_dept)
-        sl.addLayout(sfilter)
-        self._staff_budget_lbl = QLabel("")
-        style_text(self._staff_budget_lbl, "muted2", 12)
-        self._staff_budget_lbl.setWordWrap(True)
-        sl.addWidget(self._staff_budget_lbl)
-        self._staff_scroll = QScrollArea()
-        self._staff_scroll.setWidgetResizable(True)
-        self._staff_body = QWidget()
-        self._staff_list = QVBoxLayout(self._staff_body)
-        self._staff_list.setSpacing(8)
-        self._staff_list.setContentsMargins(4, 4, 4, 4)
-        self._staff_scroll.setWidget(self._staff_body)
-        sl.addWidget(self._staff_scroll, 1)
-        return stab
+        self._staff_tab = StaffMarketTab(
+            on_hire=self._open_hire, on_profile=self._open_staff_profile,
+            navigate=self.navigate_to,
+            conflict=lambda s: _staff_conflict(self.game, s))
+        return self._staff_tab
 
     def _build_market_tab(self):
         mtab = QWidget()
@@ -1680,19 +1654,6 @@ class FreeAgentsScreen(BaseScreen):
             rows.sort(key=lambda r: r["overall"], reverse=True)
         return rows
 
-    def _ovr_badge(self, ovr):
-        color = TOKENS["good"] if ovr >= 80 else (TOKENS["warn"] if ovr >= 60
-                                            else TOKENS["danger"])
-        lab = QLabel(str(ovr))
-        lab.setMinimumWidth(52)
-        lab.setAlignment(Qt.AlignCenter)
-        f = lab.font()
-        f.setPointSize(20)
-        f.setBold(True)
-        lab.setFont(f)
-        style_text(lab, color)
-        return lab
-
     def _render_players(self):
         clear_layout(self._fa_list)
         rows = self._filtered_rows()
@@ -1787,67 +1748,19 @@ class FreeAgentsScreen(BaseScreen):
 
     # -- staff tab ------------------------------------------------------
 
-    def _on_staff_filter(self, _v=None):
-        self._render_staff()
-
     def _render_staff(self):
-        try:
-            self._staff_budget_lbl.setText(
-                getattr(self, "_staff_budget_line", ""))
-        except Exception:
-            pass
-        clear_layout(self._staff_list)
-        q = self._staff_search.text().strip().lower()
-        dept = self._staff_dept.currentData()
-        rows = []
-        for s in self._staff_rows:
-            if dept != "All" and s["department"] != dept:
-                continue
-            if q and q not in s["name"].lower():
-                continue
-            rows.append(s)
-        rows = rows[:60]  # paginate (widget-storm class)
-        if not rows:
-            self._staff_list.addWidget(designed_empty_state(
-                "🧢", "No staff on the market",
-                "No free-agent staff match that search. Clear "
-                "the department filter, or check your current "
-                "bench in Staff.",
-                actions=(("Open staff ›",
-                          lambda: self.navigate_to("staff")),
-                         ("Back to hub ›",
-                          lambda: self.navigate_to("hub"))),
-                compact=True))
-        for s in rows:
-            card = QWidget()
-            card.setObjectName("tile")
-            row = QHBoxLayout(card)
-            row.setSpacing(10)
-            row.addWidget(self._ovr_badge(s["overall"]))
-            face = QLabel()
-            face.setPixmap(avatar_icon(s["staff"], size=44).pixmap(44, 44))
-            row.addWidget(face)
-            info = QVBoxLayout()
-            info.setSpacing(2)
-            name = QLabel(s["name"])
-            style_text(name, None, 14, 700)
-            info.addWidget(name)
-            sub = QLabel(f"{s['role']} · {s['department']} · "
-                         f"{s['experience']} yrs exp · Age {s['age']} · "
-                         f"Rep {s.get('reputation', 50)} · "
-                         f"Ask {_fmt_money(s.get('ask', 0))}/yr"
-                         + (f" · {s['source_label']}"
-                            if s.get("source_label") else ""))
-            style_text(sub, "muted2", 12)
-            info.addWidget(sub)
-            row.addLayout(info, 1)
-            hire = QPushButton("Hire")
-            hire.setObjectName("primary-btn")
-            hire.clicked.connect(
-                lambda _c, sr=s: self._open_hire(sr))
-            row.addWidget(hire)
-            self._staff_list.addWidget(card)
-        self._staff_list.addStretch()
+        self._staff_tab.set_data(
+            self._staff_rows,
+            own_staff=getattr(_user_team(self.game), "staff", None),
+            budget_line=getattr(self, "_staff_budget_line", ""),
+            budget_left=getattr(self, "_staff_budget_left", None))
+
+    def _open_staff_profile(self, staff):
+        mw = self.main_window
+        mw.show_screen("staff_detail")
+        scroll = (getattr(mw, "_screens", None) or {}).get("staff_detail")
+        if scroll is not None:
+            scroll.widget().set_staff(staff)
 
     def _open_hire(self, staff_row):
         dlg = HireDialog(self.game, staff_row,
@@ -1989,19 +1902,21 @@ class FreeAgentsScreen(BaseScreen):
                     "Overseas" if _c["source"] == "overseas" else
                     f"Poachable from {_c['employer']} "
                     f"({_c['contract_years']}y left)")
+                _row["source"] = _c["source"]
+                _row["employer"] = _c["employer"]
+                _row["contract_years"] = _c["contract_years"]
                 self._staff_rows.append(_row)
-            self._staff_rows.sort(key=lambda s: s["overall"],
-                                  reverse=True)
             self._staff_budget_line = ""
+            self._staff_budget_left = None
             try:
                 import staff_market as _sm_ui
                 _team = _user_team(self.game)
+                _left = _sm_ui.budget(_team) - _sm_ui.payroll(_team)
                 self._staff_budget_line = (
                     f"Staff budget: ${_sm_ui.payroll(_team):,} payroll "
                     f"of ${_sm_ui.budget(_team):,} "
-                    f"(${_sm_ui.budget(_team) - _sm_ui.payroll(_team):,} "
-                    f"available) · {len(self._staff_rows)} candidates "
-                    f"on the market")
+                    f"(${_left:,} available)")
+                self._staff_budget_left = _left
             except Exception:
                 pass
         except Exception:
@@ -2019,7 +1934,16 @@ class FreeAgentsScreen(BaseScreen):
                   str(getattr(gm, "current_date", "")),
                   hash(tuple((r["id"], r["ask"], r["overall"])
                              for r in self._fa_rows)),
-                  hash(tuple(s["name"] for s in self._staff_rows)))
+                  hash(tuple((s["id"], s["ask"], s["overall"],
+                              s["source_label"])
+                             for s in self._staff_rows)),
+                  # A raise, a release or a move in your own staff
+                  # changes what you can afford and who you compare with.
+                  self._staff_budget_line,
+                  hash(tuple((id(s), getattr(s, "role", None),
+                              getattr(s, "assignment", ""))
+                             for s in (getattr(_user_team(self.game),
+                                               "staff", None) or []))))
         except Exception:
             fp = None
         if fp is not None and fp == self._refresh_fp:
