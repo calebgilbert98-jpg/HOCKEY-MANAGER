@@ -147,7 +147,7 @@ def test_profile_tabs_filled_no_bottom_void(app):
     scr.show()
     expect = {
         "Health": ("MEDICAL STATUS", "MEDICAL READ"),
-        "Analytics": ("LATELY", "ANALYTICS READ"),
+        "Analytics": ("LATELY", "IN SHORT"),
         "Personality": ("STATE OF MIND", "PERSONALITY READ"),
         # Composites are hidden unless switched on in Settings.
         "Scout Report": ("SCOUT READ",),
