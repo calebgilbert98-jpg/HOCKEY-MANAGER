@@ -174,6 +174,72 @@ def remember(team) -> None:
         add(p, mates, 1.0)
 
 
+#: Games a coach gives a line before he changes it again.
+PATIENCE = 8
+#: How close two men have to be for a coach to trade their lines.
+NEAR = 5.0
+
+
+def coach_tries(team) -> str:
+    """After a game, a computer club's coach looks at his lines. Somebody on
+    a tear gets a look higher up (line_chemistry's auditions), and a line
+    that isn't working gets a new man. He goes by what he has seen: pairs
+    who have hardly played together are a guess to him too. A person's
+    lines are never touched. Returns what he did, for the tests."""
+    lineup = getattr(team, "lineup", None)
+    if (getattr(team, "is_user_team", False)
+            or getattr(team, "is_human_managed", False)
+            or not isinstance(lineup, dict)):
+        return ""
+    import line_chemistry as lc
+    coach = lc._resolve_coach(team)
+    lc.hot_hand_auditions(team, lineup, coach)
+    lines = [row for row in (lineup.get("Forwards") or [])[:3]
+             if len(row) == 3 and all(row)]
+    waited = getattr(team, "_since_line_change", PATIENCE) + 1
+    team._since_line_change = waited
+    if len(lines) < 2 or waited < PATIENCE:
+        return ""
+    bends = lc._coach_adaptability(coach)
+    if random.random() > .15 + .35 * bends:
+        return ""
+    eye = float(getattr(coach, "tactical_knowledge", 60) or 60) / 100.0
+
+    def seen(unit):
+        """What it looks like from the bench."""
+        pairs = list(itertools.combinations(unit, 2))
+        return sum(spark(a, b) * min(1.0, games_together(a, b) / 20.0)
+                   for a, b in pairs) / len(pairs) \
+            + random.gauss(0.0, .16 * (1.2 - eye))
+
+    def works(unit):
+        return seen(unit) + .25 * sum(map(lc._form01, unit)) / 3.0
+    marks = [works(row) for row in lines]
+    bad = min(range(len(lines)), key=marks.__getitem__)
+    if marks[bad] > .08:
+        return ""
+    best = None
+    for other in (bad - 1, bad + 1):
+        if not 0 <= other < len(lines):
+            continue
+        for j in range(3):
+            a, b = lines[bad][j], lines[other][j]
+            if abs(a.overall_rating() - b.overall_rating()) > NEAR \
+                    or a.primary_position != b.primary_position:
+                continue
+            mine, his = list(lines[bad]), list(lines[other])
+            mine[j], his[j] = b, a
+            gain = works(mine) + works(his) - marks[bad] - marks[other]
+            if best is None or gain > best[0]:
+                best = (gain, other, j)
+    if best is None or best[0] <= -.05:
+        return ""
+    _gain, other, j = best
+    lines[bad][j], lines[other][j] = lines[other][j], lines[bad][j]
+    team._since_line_change = 0
+    return f"{lines[bad][j].full_name} to line {bad + 1}"
+
+
 def add(player, mates, games) -> None:
     counts = getattr(player, "linemates", None)
     if counts is None:

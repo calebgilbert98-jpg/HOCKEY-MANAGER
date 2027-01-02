@@ -11447,6 +11447,7 @@ NHL League Office""",
                     power_play.coach_decides(_t)
                     import pair_chemistry
                     pair_chemistry.remember(_t)
+                    pair_chemistry.coach_tries(_t)
                     for _k in ('power_play_goals',
                                'power_play_opportunities',
                                'penalty_kill_opportunities',
