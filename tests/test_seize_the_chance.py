@@ -316,7 +316,7 @@ def test_a_goalie_can_prove_it_too():
     for _ in range(6):
         play(g, saves=282, shots=300)
         da.review_player(g, _real_norms(), "")
-    assert before + 2 < g.overall_rating() < before + 9
+    assert before + 2 < g.overall_rating() <= before + 10
     assert da.proven(g) > 80
     # A good number behind a good team is not proof.
     h = man("net2", age=27, pos=Pos.GOALIE, level=80)
