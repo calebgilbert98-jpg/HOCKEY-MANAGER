@@ -181,6 +181,9 @@ class InboxMixin:
         if morale_used is not None:
             _used = max(-3, min(3, morale_used))
             _delta = max(-3, min(3, _used + _delta)) - _used
+        if team is not None:
+            from reputation_system import press_lift
+            _delta = press_lift(team, _delta)
         if _delta and team is not None:
             # Scale with the answers (+-1 each), capped: the old
             # flat +-5 per call paid +5 roster morale per question

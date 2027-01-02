@@ -1062,8 +1062,8 @@ class StandingsScreen(BaseScreen):
             t.resizeColumnsToContents()
             t.setVisible(True)
         elif self.div_type == "Head-to-Head":
-            note = ("Head-to-head records are not tracked by the sim engine; "
-                    "showing intra-division goal differential instead.")
+            note = ("Head-to-head records aren't kept yet, so this "
+                    "shows goal difference inside the division.")
         self._div_note.setText(note)
 
         headers = ["#", "Team", "GP", "W", "L", "OTL", "DIFF", "PTS"]

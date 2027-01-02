@@ -852,6 +852,39 @@ def _deployer_reaction(team, coach, choice, rng):
             "...Alright. You want all in, you get all in.",
         ])
     return text, delta, note, deployer_note, misaligned
+def coach_opinion(team, coach, stage, assessed):
+    """What he says when you ask him first. Costs nothing and tells you
+    how he would like you to answer."""
+    if stage == "expectations":
+        return {
+            "win_cup": "I think we can win it. All of it. I wouldn't say "
+                       "that if I didn't mean it.",
+            "contend": "We belong with the good teams. Get us healthy and "
+                       "we're in the mix.",
+            "playoffs": "We're a playoff team if we do our jobs. Past that, "
+                        "I'd be guessing.",
+            "rebuild": "Honestly? We're not close. I'd rather teach this "
+                       "year than pretend.",
+        }.get(assessed, "Hard to say before I've seen them skate together.")
+    if stage == "rookies":
+        kids = _youngsters(coach)
+        if kids >= 70:
+            return "Play them. You learn more in ten bad shifts than a year "\
+                   "in the minors."
+        if kids <= 35:
+            return "I trust the men I know. Kids cost you games in this "\
+                   "league."
+        return "If a kid wins the job, it's his. I won't hand it to him."
+    if stage == "tactics":
+        return {"attack": "Let me attack. I'm at my best when we go at "
+                          "people.",
+                "defense": "Keep the puck out first. I can teach any group "
+                           "to defend.",
+                }.get(_coach_style(coach), "I can coach most things. Just "
+                      "don't ask for something this group can't skate.")
+    return ""
+
+
 def _closing_line(coach, aligned, rng):
     if aligned:
         pool = [
@@ -897,34 +930,29 @@ def build_mandate(team, draft, season_label):
 
 
 def mandate_summary_lines(mandate, presets):
-    """Plain-language agreement summary (closing screen + read-only view)."""
+    """What you two agreed, in plain words."""
     exp = mandate.get("expectation")
-    pace = expected_pace().get(exp, 0.55)
-    exp_label = _EXPECT_LABELS.get(exp, (exp, ""))[0]
+    lines = [f"Goal: {_EXPECT_LABELS.get(exp, (exp, ''))[0]}"]
     assessed = mandate.get("coach_assessment")
-    lines = [
-        f"Season expectation: {exp_label} (~{pace:.3f} pace)",
-    ]
-    if assessed:
-        a_label = _EXPECT_LABELS.get(assessed, (assessed, ""))[0]
-        align = "aligned" if assessed == exp else "a disagreement carried into camp"
-        lines.append(f"Coach's own read: {a_label} -- {align}")
+    if assessed and assessed != exp:
+        lines.append("He sees it differently: "
+                     f"{_EXPECT_LABELS.get(assessed, (assessed, ''))[0]}")
     stance = mandate.get("rookie_stance")
     if stance:
-        lines.append(f"Rookie ice time: {_ROOKIE_LABELS.get(stance, (stance, ''))[0]}")
+        lines.append("Rookies: "
+                     f"{_ROOKIE_LABELS.get(stance, (stance, ''))[0]}")
     tap = mandate.get("tactical_approach")
     if tap:
-        lines.append(f"Tactical approach: {presets.get(tap, {}).get('name', tap)}")
-    lo = mandate.get("lines_owner")
-    if lo:
-        lines.append(f"Lines: {'GM sets them' if lo == 'gm' else 'Coach runs the bench'}")
-    to = mandate.get("tactics_owner")
-    if to:
-        tactics_label = "GM's direction" if to == "gm" else "Coach's systems"
-        lines.append(f"Tactics: {tactics_label}")
-    if mandate.get("deployer_notes"):
-        lines.append(f"Deployer note: {mandate['deployer_notes']}")
-    lines.append(f"Alignment: {'Aligned' if mandate.get('aligned') else 'Misaligned -- tension carried into camp'}")
+        lines.append(f"Style: {presets.get(tap, {}).get('name', tap)}")
+    for key, word in (("lines_owner", "Lines"), ("tactics_owner", "Tactics")):
+        if mandate.get(key):
+            lines.append(f"{word}: {'you' if mandate[key] == 'gm' else 'him'}")
+    said = {"reassure": "You told him he is still the voice in the room",
+            "expectations": "You told him to run the plan as drawn",
+            "demand": "You told him you need him all in",
+            }.get(mandate.get("deployer_choice"))
+    if said:
+        lines.append(said)
     return lines
 
 

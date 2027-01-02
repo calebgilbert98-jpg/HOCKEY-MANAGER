@@ -672,6 +672,8 @@ def record_finished_game():
         game.watched_game_live = False
         with _watch_lock:
             _watch["done"] = True
+            # After Sim to End the next game ran off at once.
+            _watch.update(pace_pause=False, pace_rate=PRESENT_RATE)
 
 
 def _ensure_live_sim(game):
@@ -1522,6 +1524,7 @@ class WatchScreen(BaseScreen):
 
     def __init__(self, game, main_window, parent=None):
         self._watching = False
+        self._shown_sim = None      # the game this page is set up for
         self._paused = False
         self._finished = False
         self._speed = 1.0  # Lane C clean default (was 2x)
@@ -2003,8 +2006,13 @@ class WatchScreen(BaseScreen):
             print(f"[watch] refresh failed: {e}")
 
     def _attach(self):
-        if not self._watching:
+        with _watch_lock:
+            sim = _watch["sim"]
+        # Per game, not per visit: the second game watched in a session
+        # used to open on the first one's score, feed and dead buttons.
+        if not self._watching or sim is not self._shown_sim:
             self._watching = True
+            self._shown_sim = sim
             self._finished = False
             self._paused = False
             self._fast_forward = False

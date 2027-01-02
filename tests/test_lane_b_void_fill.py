@@ -261,11 +261,11 @@ def test_morale_sparse_tabs_have_room_state(app):
     for idx in range(scr._tabs.count()):
         scr._tabs.setCurrentIndex(idx)
         app.processEvents()
-    assert "Chemistry" in scr._cascade_summary.text()
+    assert scr._groups_table.rowCount() == len(_roster)
     assert "Heat" in scr._rivalry_summary.text() or \
         "Chemistry" in scr._rivalry_summary.text()
     assert "Chemistry" in scr._coach_summary.text()
-    assert "Chemistry" in scr._talk_summary.text()
+    assert scr._talk_table.rowCount() == len(_roster)
     scr.hide()
 
 

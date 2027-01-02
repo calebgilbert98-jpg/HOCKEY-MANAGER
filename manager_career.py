@@ -1093,11 +1093,32 @@ CHAT_ACTIONS = {
 }
 
 
+#: One player at a time, and only a few of them each week.
+CHAT_REST_DAYS = 7
+CHATS_PER_WEEK = 4
+
+
+def chats_left(team, today) -> int:
+    """Private chats you still have time for this week."""
+    import datetime as _dt
+    if not isinstance(today, _dt.date):
+        return CHATS_PER_WEEK
+    used = 0
+    for bucket in ("roster", "ahl_roster"):
+        for p in getattr(team, bucket, None) or ():
+            last = getattr(p, "_last_chat_date", None)
+            if isinstance(last, str):
+                last = _dt.date.fromisoformat(last[:10])
+            used += (isinstance(last, _dt.date)
+                     and 0 <= (today - last).days < 7)
+    return max(0, CHATS_PER_WEEK - used)
+
+
 def chat_with_player(player, action: str, today=None) -> Tuple[str, Dict[str, int]]:
     """Apply a private chat action. Returns (result_text, effects_dict).
 
-    Anti-farming: a player who's been chatted with in the last 3 days
-    tunes out -- "we just talked." Repeated praise goes stale fast.
+    Anti-farming: a player who's been chatted with in the last
+    CHAT_REST_DAYS tunes out -- "we just talked."
     """
     import datetime as _dt
     personality = get_player_personality(player)
@@ -1116,16 +1137,16 @@ def chat_with_player(player, action: str, today=None) -> Tuple[str, Dict[str, in
         if isinstance(_last, str):
             _last = _dt.date.fromisoformat(_last[:10])
         stale = (isinstance(_last, _dt.date)
-                 and (today - _last).days < 3)
+                 and 0 <= (today - _last).days < CHAT_REST_DAYS)
     except Exception:
         stale = False
+    if stale:       # his clock keeps running: asking again doesn't reset it
+        return (f"{name} shrugged -- \"We just talked, coach.\" "
+                f"(Private chats lose their punch when repeated.)"), effects
     try:
         player._last_chat_date = today
     except Exception:
         pass
-    if stale:
-        return (f"{name} shrugged -- \"We just talked, coach.\" "
-                f"(Private chats lose their punch when repeated.)"), effects
 
     if action == "praise":
         dh, dm = 8, 5

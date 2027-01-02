@@ -101,7 +101,8 @@ def test_coach_idle_shows_room(app):
     game,_t,_r=_game(); scr=CoachCheckinScreen(game,_mw()); scr.refresh()
     txt=_texts(scr)
     assert "You and the coach" in txt and "Past check-ins" in txt
-    assert "arms around game 20" in txt
+    assert "comes around game 20" in txt
+    assert scr._men.rowCount() == len(_t.roster)
 
 def test_team_analytics_no_fake_zero(app):
     from native_ui.screens.team_analytics import TeamAnalyticsScreen

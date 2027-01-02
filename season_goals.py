@@ -95,8 +95,14 @@ def available_goal_types(player) -> Dict[str, tuple]:
     return GOALIE_GOALS if is_goalie(player) else SKATER_GOALS
 
 
+#: Lowest target he can be set, as a share of last season. At 60% a goal
+#: was free: the full reward for a worse year than his last.
+GOAL_FLOOR_SHARE = 0.8
+
+
 def _goal_floor(player, goal_type):
-    """Minimum credible target: 60% of last season, else absolute."""
+    """Minimum credible target: GOAL_FLOOR_SHARE of last season, else
+    absolute."""
     absolute = {"goals": 10, "assists": 15, "points": 25, "hits": 60,
                 "blocked_shots": 40, "takeaways": 25,
                 "games_played": 50, "wins": 15, "shutouts": 2,
@@ -107,15 +113,16 @@ def _goal_floor(player, goal_type):
         if last:
             if goal_type == "save_pct" and last < 10:
                 last *= 1000
-            floor = max(floor, int(last * 0.6))
+            floor = max(floor, round(last * GOAL_FLOOR_SHARE))
     except Exception:
         pass
-    return floor
+    # 115 assists last year must not ask for more than the page allows.
+    return min(floor, GOAL_TARGET_RANGES.get(goal_type, (0, floor))[1])
 
 
 def _gaa_ceiling(player):
     """The softest GAA goal he may set (250 = 2.50): a little above last
-    season's, and never worse than 3.50. Lower is better, so the 60% rule
+    season's, and never worse than 3.50. Lower is better, so the floor
     for the other goals has no meaning here."""
     last = _last_season_value(player, "gaa")
     return min(350, int(last * 1.1)) if last else 350
@@ -123,7 +130,7 @@ def _gaa_ceiling(player):
 
 # season_history rows use short keys (game_classes.Player.season_history:
 # gp/g/a/w/so/sv/sa...). The floor used to look up "goals"/"wins", which
-# no row has, so "60% of last season" never applied.
+# no row has, so the share of last season never applied.
 _ROW_KEYS = {"goals": ("g",), "assists": ("a",), "points": ("g", "a"),
              "games_played": ("gp",), "wins": ("w",), "shutouts": ("so",),
              "hits": ("hits",), "blocked_shots": ("blocked_shots", "blk"),
@@ -194,7 +201,7 @@ def set_season_goal(player, goal_type: str, target: int,
         return False, ("Season goals are set in preseason "
                        "(July-October) only.")
     # Difficulty floor: a target far below the player's established
-    # level pays the full reward for nothing. Floor at 60% of last
+    # level pays the full reward for nothing. Floor at 80% of last
     # season's production (or a sane absolute minimum).
     _floor = _goal_floor(player, goal_type)
     if _floor and target < _floor and goal_type != "gaa":
@@ -496,19 +503,22 @@ def auto_set_ai_goals(team, on_date) -> int:
     if forwards:
         top = max(forwards, key=_overall)
         target = int(round(max(35, min(110, (_overall(top) - 55) * 2.7))))
-        n += 1 if set_season_goal(top, "points", target,
+        n += 1 if set_season_goal(top, "points",
+                                  max(target, _goal_floor(top, "points")),
                                   on_date=on_date, team=team)[0] else 0
     if defense:
         # Assists, not points: one-per-type-per-team means the top
         # forward already holds the points goal.
         top = max(defense, key=_overall)
         target = int(round(max(15, min(65, (_overall(top) - 55) * 1.3))))
-        n += 1 if set_season_goal(top, "assists", target,
+        n += 1 if set_season_goal(top, "assists",
+                                  max(target, _goal_floor(top, "assists")),
                                   on_date=on_date, team=team)[0] else 0
     if goalies:
         top = max(goalies, key=_overall)
         target = int(round(max(15, min(42, _overall(top) - 52))))
-        n += 1 if set_season_goal(top, "wins", target,
+        n += 1 if set_season_goal(top, "wins",
+                                  max(target, _goal_floor(top, "wins")),
                                   on_date=on_date, team=team)[0] else 0
     return n
 

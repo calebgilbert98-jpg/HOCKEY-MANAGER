@@ -139,15 +139,17 @@ def test_morale_not_times_ten(career):
         p.morale = 63
     screen = MoraleScreen(gm, main)
     screen.refresh()
-    table = screen.findChildren(QTableWidget)[0]
+    table = screen._response_table      # the Room tab's list
+    assert isinstance(table, QTableWidget)
     heads = [table.horizontalHeaderItem(c).text()
              for c in range(table.columnCount())]
     col = heads.index("Morale")
     assert table.rowCount() >= 20
     assert {table.item(r, col).text()
             for r in range(table.rowCount())} == {"63/100"}
-    assert table.horizontalHeader().sectionResizeMode(col) == \
-        QHeaderView.Stretch
+    # The reason column takes the spare width.
+    assert table.horizontalHeader().sectionResizeMode(
+        heads.index("What's on his mind")) == QHeaderView.Stretch
 
 
 # -- analytics / compare / replay density ---------------------------------

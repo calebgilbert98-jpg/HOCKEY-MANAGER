@@ -113,9 +113,9 @@ class SystemsConditionScreen(BaseScreen):
         # --- Condition table ---
         content.addWidget(section_title("Player condition"))
         content.addWidget(explainer_label(
-            "Condition = season wear (0-100). Energy = current in-game "
-            "pool. Injury risk = engine multiplier right now "
-            "(1.00 = fresh)."))
+            "Condition is wear over the season (0-100). Energy is what he "
+            "has left for the next game. Risk is his chance of getting "
+            "hurt next to a fresh player's (1.00)."))
 
         # P8 clipping film: 734px of columns in a 1600px window --
         # table hugged the left 40% and names truncated. Wider
