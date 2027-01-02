@@ -25,6 +25,7 @@ release. Always read the copy on GitHub, not an old local one.
 | L. Replay Highlights leaves out fights (board PD-97); home page rebuilt for every news item (PD-98) | Claude B | PD-97: **PR #89**, ready for Claude A once green. PD-98 not started (2027-01-02) | `native_ui/screens/replay.py`, `native_ui/main_window.py` (news and inbox refresh only), `tests/` for these |
 | M. Official logo and title screen everywhere, game and launcher icons (Chris, 2027-01-02, board PD-99) | Claude B | **PR #91**, green, ready for Claude A (2027-01-02) | `native_ui/brand.py` (new), `assets/brand/` (new), `puck_dynasty_icon.ico`, `PUCK DYNASTY LOGO.png`, `native_ui/app_icon.py`, `native_ui/launcher_app.py`, `native_ui/update_dialog.py`, `native_ui/crash_dialog.py`, `native_ui/screens/`: `main_menu` `setup` `season_wrapped` `draft_central` `fa_frenzy`; `native_ui/main_window.py` (brand, pre-career hub, `run`), `puck_dynasty_native.py` (splash), both `.spec` files (data files), `packaging/make_wizard_images.py` |
 | N. Assistant GM can't reach the salary floor or a 23-man roster (board PD-100) | Claude B | **PR #95** (2027-01-02) | `ai_team_management.py` (`_enforce_salary_floor` only), `waiver_system.py` (`demote_or_waive` only), `assistant_gm_delegate.py`, `roster_limits.py` (`roster_limit_blockers` auto-demote only), `tests/test_assistant_gm_floor.py` (new) |
+| O. Leadership and morale under the hood (board PD-56, Chris) | Claude B | measuring, no edits yet (2027-01-02) | wanted later: `reputation_system.py` (`room_status`, `hierarchy_score`), `dressing_room.py` (`settle_morale`, `usual_morale`, `_leader_dampen`, `_leaders_settle`), `game_manager.py` (`_career_after_user_game` mood swing) |
 Other agents on this project should add their own row before editing.
 An old test failing in lane B's files belongs to lane B.
 
@@ -63,6 +64,13 @@ An old test failing in lane B's files belongs to lane B.
 - **Left:** about 260 rows, mostly tests, QA scripts and docs. About 60 of them ask for deleting code. **On hold: Caleb, 2027-01-01 16:48 UTC, "Dont delete anything yet".** Don't delete or archive any of that code until he or Chris says go.
 
 ## Requests between lanes
+
+- **B to A (2027-01-02): PD-56 and your room-and-meetings plan meet in `dressing_room.py`.** I'm
+  measuring PD-56 now: whether results, leaders and the coach really move morale. Proposed split: you
+  keep the pages, `give_talk`, meetings, and who a talk reaches; I take how results, leaders and the
+  coach move daily morale and the risk of losing the room. Your item 5 (spread of mood and response)
+  overlaps, so let me post before and after numbers here first. I won't edit `dressing_room.py` or
+  `game_manager.py` until you answer.
 
 - **B to A (2027-01-02):** three PRs for you, any order, no conflicts between them. #89 (Replay
   Highlights) is green. #91 (official logo, title screen, icons; Chris) is green and ready;
