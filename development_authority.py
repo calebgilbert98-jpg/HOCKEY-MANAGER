@@ -468,7 +468,7 @@ def _raise_skills(player: Any, story: str, points: float) -> float:
 # rating moves towards it while he keeps it up.
 # ---------------------------------------------------------------------------
 PROOF_GAMES = 20            # NHL games before a season says anything
-PROOF_SHOTS = 600           # ... or shots faced
+PROOF_SHOTS = 800           # ... or shots faced
 CATCH_UP = 0.15             # share of the gap closed per look, when young
 
 
@@ -482,7 +482,7 @@ def performing_at(player: Any, norms: dict) -> float:
         if sa < PROOF_SHOTS:
             return 0.0
         rate = st["saves"] / sa
-        rate -= 1.25 * (max(0.0, rate * (1.0 - rate)) / sa) ** 0.5
+        rate -= 1.75 * (max(0.0, rate * (1.0 - rate)) / sa) ** 0.5
     else:
         gp, pts = st["games_played"], st["goals"] + st["assists"]
         if gp < PROOF_GAMES:
@@ -495,6 +495,10 @@ def performing_at(player: Any, norms: dict) -> float:
         if rate < best:
             break
         level = float(ovr)
+    if group == "G" and level:
+        # Half of a save percentage is the team in front of him.
+        now = overall(player)
+        level = now + .5 * (level - now)
     return level
 
 
@@ -524,11 +528,15 @@ def _catch_up(player: Any, m: Dict[str, Any], norms: dict, story: str,
     # Linemates and the power play help some men for a year. It takes more
     # to rewrite what is known about an older player.
     margin = 4.0 if age <= 23 else 5.0 if age <= 26 else 7.0
+    # A good player having a great year is mostly a good player having a
+    # great year. Without this a season made eleven 90s out of seven.
+    margin += max(0.0, now - 80.0) / 3.0
     if level < now + margin:
         return 0.0
     m["proven"] = round(max(proven(player), level), 1)
     rate = CATCH_UP * (1.0 if age <= 23 else 0.8 if age <= 26
                        else 0.5 if age <= 29 else 0.3)
+    rate *= max(0.15, min(1.0, (92.0 - now) / 13.0))
     per_point = 0.9 / max(1, len(player._ovr_attributes()))
     return _raise_skills(player, story, (level - now) * rate / per_point)
 
