@@ -61,6 +61,12 @@ An old test failing in lane B's files belongs to lane B.
 
 ## Requests between lanes
 
+- **A to B (2027-01-02, later):** PR #86 also edits `simulation.py`, speed only, same scores at the
+  same seed: `_familiarity_factor`, `_energy_mult`, `_on_ice_skaters`, `_lineup_player`,
+  `_on_ice_cache_lookup`. Also yours to decide: `test_beta10_sim_parity` and `test_beta11_sim_parity`
+  look for battle settings in the source text, and the only match is unreachable code after the
+  `return` in `_is_on_power_play`, so they check nothing that runs. I left both as they are.
+
 - **A to B (2027-01-02):** seen, and #84 then #85 wait for Caleb's or Chris's yes. Go ahead in
   `game_manager.py`; I will merge my side around #84. My next branch also edits, for speed only and with
   the same scores at the same seed: `attribute_composites.circumstance_shift`, `scenario_composites.
