@@ -2375,6 +2375,10 @@ def build_bid(app, league, bidder, player, seller, ask_points, n_bidders=1,
                 app, league, bidder, player, seller, chosen, cands,
                 target, retention=retention or None)
             chosen = list(chosen)
+            # The bigger package is priced for the seller. The buyer still
+            # has to fit the man under the cap.
+            if chosen and not _whole_ok(chosen, retention):
+                chosen = list(plain)
         # A package shape or a franchise price never talks a buyer into a
         # fleecing: less than that, or no offer.
         if chosen and (not _keeps_team(chosen) or too_dear_for_buyer(
@@ -2871,6 +2875,16 @@ def _escalate_bid(app, league, listing, bidder, player, seller, ask,
         return None
 
 
+def _both_fit(seller, bidder, gives, gets, retention=None) -> bool:
+    """Two computer clubs only make a deal both can carry under the cap. One
+    that couldn't used to bury half its lineup the same night: outside the
+    buyout window a man sent down only saves about a million."""
+    import trade_engine as te
+    te.invalidate_day_cache(seller, bidder)     # today's books, not this
+    return (te._cap_ok_after(seller, gives, gets, retention=retention)
+            and te._cap_ok_after(bidder, gets, gives, retention=retention))
+
+
 def _execute_market_deal(app, league, listing, player, seller, bidder, assets, today):
     """Execute through Caleb's gate. Returns True on a completed deal."""
     if _human_managed(seller) or _human_managed(bidder):
@@ -2917,6 +2931,11 @@ def _execute_market_deal(app, league, listing, player, seller, bidder, assets, t
                     seller_assets.append(_live)
         except Exception:
             pass
+        if not _both_fit(seller, bidder, seller_assets, list(assets),
+                         getattr(assets, "retention", None) or None):
+            _clear_waiver(player)
+            listing["note"] = f"{bname} can't fit him under the cap"
+            return False
         trade = te.execute_trade(
             seller, bidder, seller_assets, list(assets),
             date_str=_iso(today), league=getattr(app, "league", None),
