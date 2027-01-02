@@ -1869,6 +1869,73 @@ def in_trouble(player, seller) -> bool:
         fallouts.stage_of(player, seller) or 0) >= fallouts.LEAK
 
 
+#: The men a club is built around: how many of each it would not break up.
+TOP_MEN = {"F": 6, "D": 3, "G": 1}
+
+
+def _group(player) -> str:
+    pos = _pos_code(player)
+    return "G" if pos == "G" else "D" if pos in ("D", "LD", "RD") else "F"
+
+
+def _seen(team, player) -> float:
+    """How good he is, in this club's eyes."""
+    import trade_engine as te
+    return float(te._perceived_ovr(player, team))
+
+
+def _top_men(team) -> dict:
+    """{group: its best, best first}, in the club's own eyes."""
+    groups = {"F": [], "D": [], "G": []}
+    for p in getattr(team, "roster", None) or ():
+        groups[_group(p)].append(p)
+    return {g: sorted(men, key=lambda p: -_seen(team, p))[:TOP_MEN[g]]
+            for g, men in groups.items()}
+
+
+def worth_overpaying(bidder, player) -> bool:
+    """Full price and more is for a difference maker: a man who would walk
+    into the heart of this lineup, clearly better than the last man there,
+    and not one on his last legs (Chris, 2027-01-02)."""
+    if int(getattr(player, "age", 27) or 27) >= 33:
+        return False
+    group = _group(player)
+    men = _top_men(bidder)[group]
+    return len(men) < TOP_MEN[group] or \
+        _seen(bidder, player) >= _seen(bidder, men[-1]) + 2
+
+
+def would_break_up(bidder, player, asset) -> bool:
+    """A club going for it doesn't pay with the team it is going for it
+    with. One of its top men may go only the other way round: a lesser man
+    at the same spot, for a better one."""
+    men = _top_men(bidder)
+    group = next((g for g, top in men.items()
+                  if any(p is asset for p in top)), None)
+    if group is None:
+        return False
+    return group != _group(player) or \
+        _seen(bidder, asset) > _seen(bidder, player) - 2
+
+
+LINEUP = {"F": 12, "D": 6, "G": 1}
+
+
+def lineup_change(team, leaving, coming) -> float:
+    """What a deal does to the men who dress, in rating points a man, in
+    this club's own eyes. Below zero, the team is worse tonight."""
+    def total(men):
+        groups = {"F": [], "D": [], "G": []}
+        for p in men:
+            groups[_group(p)].append(_seen(team, p))
+        return sum(sum(sorted(g, reverse=True)[:LINEUP[k]])
+                   for k, g in groups.items())
+    now = list(getattr(team, "roster", None) or ())
+    gone = {id(p) for p in leaving}
+    after = [p for p in now if id(p) not in gone] + list(coming)
+    return (total(after) - total(now)) / sum(LINEUP.values())
+
+
 def who_is_calling(app, league, bidder, seller, player, rounds=0,
                    n_bidders=1) -> tuple:
     """(share of the full price, kind, words) when a club calls about a man
@@ -1889,10 +1956,11 @@ def who_is_calling(app, league, bidder, seller, player, rounds=0,
     seat = chair.get(getattr(bidder, "team_name", ""))
     if heat >= 40 or regard <= 25:
         share, kind, words = 0.60, "grudge", "He hasn't forgotten you"
-    elif getattr(seat, "hot_seat", False) and tier <= 2:
+    elif getattr(seat, "hot_seat", False) and tier <= 2 \
+            and worth_overpaying(bidder, player):
         share, kind, words = 1.15, "hot seat", \
             "His job is on the line and he wants a star"
-    elif stance == "buyer" and needs:
+    elif stance == "buyer" and needs and worth_overpaying(bidder, player):
         share, kind, words = 1.05, "contender", \
             "He has a hole to fill and a Cup to chase"
     elif regard >= 65:
@@ -2125,6 +2193,13 @@ def build_bid(app, league, bidder, player, seller, ask_points, n_bidders=1,
         if _most > 0:
             target = min(target, _most)
         target = max(target, float(at_least or 0))
+        _going_for_it = _call_stance(app, bidder) in ("buyer", "bubble")
+
+        def _keeps_team(assets):
+            """A club going for it never comes out of a deal weaker."""
+            return not _going_for_it or lineup_change(
+                bidder, [a for a in assets if not isinstance(a, DraftPick)],
+                [player]) >= 0
         # Candidate assets: own tradeable picks (round 1-4), prospects,
         # then roster depth. Never the untouchable core (top-3 by value).
         # Beta9: asset values for this bidder are read repeatedly
@@ -2162,6 +2237,9 @@ def build_bid(app, league, bidder, player, seller, ask_points, n_bidders=1,
                     continue
             vals.sort(key=lambda t: t[0], reverse=True)
             core_ids = {p.id for _v, p in vals[:3]}
+            if _going_for_it:
+                core_ids |= {p.id for _v, p in vals
+                             if would_break_up(bidder, player, p)}
             # D31 (Wave B): the untouchable core is a franchise tier, not a
             # top-3 cutoff -- an UNTOUCHABLE-tier piece (franchise_score 80+,
             # GM-relative) is never offered, however the value list sorts.
@@ -2246,7 +2324,8 @@ def build_bid(app, league, bidder, player, seller, ask_points, n_bidders=1,
         if total < 0.9 * target:
             def _fits(assets):
                 try:
-                    return bool(te._cap_ok_after(bidder, assets, [player]))
+                    return _keeps_team(assets) and bool(
+                        te._cap_ok_after(bidder, assets, [player]))
                 except Exception:
                     return True
             for pool in ([c for c in cands if c[0] != "depth"], cands):
@@ -2298,11 +2377,11 @@ def build_bid(app, league, bidder, player, seller, ask_points, n_bidders=1,
             chosen = list(chosen)
         # A package shape or a franchise price never talks a buyer into a
         # fleecing: less than that, or no offer.
-        if chosen and too_dear_for_buyer(bidder, player, chosen, _desp,
-                                         retention):
+        if chosen and (not _keeps_team(chosen) or too_dear_for_buyer(
+                bidder, player, chosen, _desp, retention)):
             chosen = max((_affordable(
                 bidder, player, offer, target, _desp, retention,
-                lambda c: _whole_ok(c, retention))
+                lambda c: _keeps_team(c) and _whole_ok(c, retention))
                 for offer in (chosen, plain)),
                 key=lambda c: _worth_to(bidder, c))
             if not chosen:
@@ -2777,6 +2856,11 @@ def _escalate_bid(app, league, listing, bidder, player, seller, ask,
                     continue
             except Exception:
                 pass
+            if _call_stance(app, bidder) in ("buyer", "bubble") and (
+                    would_break_up(bidder, player, live) or lineup_change(
+                        bidder, [a for a in base + [live]
+                                 if not te._is_pick(a)], [player]) < 0):
+                continue
             if len(base) >= MAX_BID_ASSETS:
                 break
             base.append(live)
