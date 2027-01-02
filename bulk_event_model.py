@@ -678,6 +678,8 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
                 _ctx.player_fatigue[p.id] = tired
         return _ctx
 
+    import power_play
+    _pp_edge = tuple(power_play.tonight(home_team, away_team).values())
     penalties = []          # {side_idx, expiry, major, culprit}
     pp_sequence_for = None  # side idx currently on a counted PP sequence
     clock, went_to_ot, shootout = 0.0, False, False
@@ -1027,7 +1029,8 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
         p_goal *= 1.0 + max(-0.03, min(0.03, (morale - 70.0) / 1000.0))
         p_goal *= 0.92 + 0.16 * chem
         if a_str == "pp" or pulled:
-            p_goal *= PP_CONVERSION_MULT if a_str == "pp" else 1.25
+            p_goal *= (PP_CONVERSION_MULT * _pp_edge[atk_idx]
+                       if a_str == "pp" else 1.25)
         elif a_str == "sh":
             p_goal *= SH_CONVERSION_MULT
         if en_target:
@@ -1135,6 +1138,7 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
                        "empty_net": kind == "en",
                        "location": location, "grade": grade,
                        "quality": _GRADE_QUALITY[grade]})
+        _circumstance(t, ot).scored(shooter, a_team, d_unit)
         faceoff(t)
         return atk_idx
 

@@ -876,6 +876,10 @@ class DatabaseGenerator:
             _pd_identity.seed_league_identity_fields(main_league)
         except Exception as _e_identity:
             debug_print(f"identity seeding FAILED: {_e_identity}")
+        # After everybody has a character: brothers share some of it.
+        import hockey_families
+        hockey_families.found(main_league)
+        hockey_families.into_the_class(main_league)
 
         return main_league
 

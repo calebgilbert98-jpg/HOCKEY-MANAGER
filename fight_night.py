@@ -49,6 +49,16 @@ class FightNight(EventContext):
         self.tension = game_tension(home_team, away_team, self.rivalries,
                                     is_playoff=is_playoff,
                                     series_game=series_game)
+        try:        # the same building full sim plays in
+            from arena_atmosphere import pregame_crowd
+            self.crowd = pregame_crowd(
+                home_team, away_team, is_playoff=is_playoff,
+                series_game=max(1, series_game),
+                rivalry_heat=_ph.rivalry_heat_between(
+                    self.rivalries, home_team, away_team),
+                fan_sentiment=getattr(home_team, "fan_sentiment", None))
+        except Exception:
+            self.crowd = None
         self._temper = _ph.personnel_fight_mult(home_team.roster,
                                                 away_team.roster)
         self._orders(period=1)
@@ -123,6 +133,8 @@ class FightNight(EventContext):
             _ph.decay_heat(self, seconds)
         if self._receipts:
             _ph.tick_receipts(self)
+        import bad_blood
+        bad_blood.chirp(self, seconds, home_unit, away_unit)
         from reputation_system import fight_probability
         odds = fight_probability(
             self._live_tension(), is_playoff=self.is_playoff,
@@ -141,6 +153,12 @@ class FightNight(EventContext):
                 player, team, _ph.pick_willing_combatant(
                     list(rest), foe=player, sim=self), other)
         return self.fights[before:]
+
+    def scored(self, scorer, team, foes):
+        """A goal, for the engines that keep their own score."""
+        import bad_blood
+        opp = self.away_team if team is self.home_team else self.home_team
+        return bad_blood.goal(self, scorer, team, opp, foes)
 
     def spark(self, team):
         """The lift a won fight gives his bench, on a goal chance."""

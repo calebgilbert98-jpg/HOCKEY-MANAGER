@@ -5202,6 +5202,14 @@ NHL League Office""",
             except Exception as _me:
                 print(f"media daily tick failed (non-fatal): {_me}")
 
+            # Disputes inside every NHL club move once a week (PD-51).
+            if self.current_date.weekday() == 0:
+                try:
+                    import fallouts
+                    fallouts.weekly(self)
+                except Exception:
+                    _log.exception("weekly fallouts failed")
+
             # Daily news engine: 3-8 routine stories/day so the news feed
             # never runs dry. Feed-only (no inbox, no headline cap).
             try:
@@ -5666,6 +5674,13 @@ NHL League Office""",
 
         # A GM with a poor name pays up to 6% more.
         from reputation_system import gm_ask_premium
+        # And anyone asks less to live where he wants to (where_to_live).
+        try:
+            from where_to_live import ask_mult
+            _asking *= ask_mult(person, team if team is not None
+                                else self.user_team)
+        except Exception:
+            _log.debug("suppressed exception", exc_info=True)
         return int(_asking * gm_ask_premium(
             team if team is not None else getattr(self, "user_team", None)))
 
@@ -10966,6 +10981,7 @@ NHL League Office""",
                 _log.debug("suppressed exception", exc_info=True)
             # Item 9: veterans who retired into the staff market.
             try:
+                self._second_career_mail()
                 _vn = list(getattr(self.league, "staff_market_news",
                                    None) or [])
                 for _msg in _vn:
@@ -11418,6 +11434,13 @@ NHL League Office""",
                     if _t is None:
                         continue
                     _ts = _ts_all.get(getattr(_t, 'team_name', '')) or {}
+                    import power_play
+                    power_play.remember(
+                        _t, _ts.get('power_play_goals', 0),
+                        _ts.get('power_play_opportunities', 0))
+                    power_play.coach_decides(_t)
+                    import pair_chemistry
+                    pair_chemistry.remember(_t)
                     for _k in ('power_play_goals',
                                'power_play_opportunities',
                                'penalty_kill_opportunities',
@@ -12635,6 +12658,7 @@ NHL League Office""",
             "offer_sheet_trade_alt": self._mp_offer_sheet_trade_alt,
             "arbitration_walkaway": self._mp_arbitration_walkaway,
             "media_fine_answer": self._mp_media_fine_answer,
+            "fallout_answer": self._mp_fallout_answer,
             "coach_checkin": self._mp_coach_checkin,
             "emergency_fill": self._mp_emergency_fill,
             "owner_meeting": self._mp_owner_meeting,
@@ -12792,6 +12816,7 @@ NHL League Office""",
                       "answer_ai_offer", "rfa_qualify", "staff_renew",
                       "offer_sheet_match", "offer_sheet_trade_alt",
                       "arbitration_walkaway", "media_fine_answer",
+                      "fallout_answer",
                       "coach_checkin",
                       "emergency_fill", "owner_meeting",
                       "fantasy_draft_pick",
@@ -13689,6 +13714,8 @@ NHL League Office""",
                 reentries=reentries)
         league.draft_prospects_year = year
         league.draft_reentries = []
+        import hockey_families
+        hockey_families.class_news(self, league)
 
     def _deal_due_draft_class(self, rollover=False):
         """Finish a completed war-room draft, then deal the next class.
@@ -13806,6 +13833,8 @@ NHL League Office""",
                                       None) or [])
             print(f"Generated {len(self.league.draft_prospects)} draft prospects")
             self.league.draft_prospects_year = year
+            import hockey_families
+            hockey_families.class_news(self, self.league)
             # Re-entries were folded into the class above; clear so they are
             # never double-added in a later draft.
             self.league.draft_reentries = []
@@ -14676,6 +14705,19 @@ NHL League Office""",
         except Exception:
             _log.debug("suppressed exception", exc_info=True)
 
+    def _second_career_mail(self):
+        """One of your own has retired and wants to stay in the game."""
+        from game_classes import EmailMessage
+        team = self.user_team
+        letters, team.second_career_asks = (
+            getattr(team, "second_career_asks", None) or []), []
+        for letter in letters:
+            self.send_email_to_user(EmailMessage(
+                sender="Player Relations", sender_type="Staff",
+                subject=letter["subject"], content=letter["text"],
+                date_sent=self.current_date, category="Staff",
+                is_important=True))
+
     def _offseason_immortality(self):
         """Retirements, HOF vote, retired numbers, era arguments. One pass."""
         import immortality as _im
@@ -14705,7 +14747,8 @@ NHL League Office""",
                     continue
                 team = next(
                     (t for t in (getattr(league, "teams", None) or [])
-                     if getattr(t, "team_name", "") == snap.get("team_name")),
+                     if getattr(t, "team_name", "") == (
+                         snap.get("legend_club") or snap.get("team_name"))),
                     None)
                 if team is not None and _im.retire_number(team, snap, year):
                     try:
@@ -17381,7 +17424,8 @@ NHL League Office""",
                 try:
                     import coach_records as _cr2
                     import accolades as _acc2
-                    if _cr2.is_coaching_role(s):
+                    if _cr2.is_coaching_role(s) or \
+                            _cr2.role_display_name(s) == "General Manager":
                         _syr2 = getattr(self.league, "season_year", 0)
                         _slabel2 = _cr2.season_label(_syr2)
                         _cr2.record_staff_season(
