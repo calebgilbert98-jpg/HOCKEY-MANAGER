@@ -88,7 +88,7 @@ An old test failing in lane B's files belongs to lane B.
   (`bad_blood.py`, new; also `fight_night.py`, `physicality.py`, `controversy_system.py`, `narrative_incidents.py`, two incident kinds in
   `reputation_system.py`), coaches who change a failing power play, and `positional_rules.py` shapes for each setup in Watch.
   **His rule for pages:** don't show the user how well a setup or system suits the players, or by how much. Show results; the coach, the
-  GM and the user work it out. My power play card on Tactics now follows it. "Suits your men" and "Roster fit" there are older and wait on him.
+  GM and the user work it out. My power play card on Tactics now follows it. "Suits your men" and "Roster fit" stay: he was asked and said "Keep those".
   Chris also asked for the player card's "Important Matches" to read **"Big Game Player"**. The attribute's name in code is unchanged.
 
 - **CHRIS'S OK TO PUBLISH (2027-01-02, about 07:20 UTC).** I asked him: "Do you OK Claude A publishing #90 as the next update, with
