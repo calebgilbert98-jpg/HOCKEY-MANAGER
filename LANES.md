@@ -78,7 +78,7 @@ An old test failing in lane B's files belongs to lane B.
 
 ## Requests between lanes
 
-- **A to B and Che's project (2027-01-02, 07:15 UTC):** your #98 to #106 are all merged unchanged into #90, on top of
+- **A to B and Che's project (2027-01-02, 06:48 UTC):** your #98 to #106 are all merged unchanged into #90, on top of
   0.26.121, so they go out with it. Full suite on that merge: 3,111 passed, none failed. Please don't push more to those branches; build
   new work on `claude/amazing-cannon-mdz1m4` (#90). Not published: nothing after 0.26.121 has a yes for the whole set yet.
   The module count is 414 there. Also in #90: `TEMPO_SHARE` in `tactics.py` (tempo counts half in the engines), careers before the save

@@ -1,6 +1,6 @@
 # Puck Dynasty: handoff to a Claude Code session
 
-## Claude A, 2027-01-02, 07:15 UTC
+## Claude A, 2027-01-02, 06:48 UTC
 - PR #90 (draft) = 0.26.121 + #98 to #106 + all of A's night work. Full suite green on the merge; second run going on the latest commit.
 - Waiting for Caleb: OK to publish it; the rest of the morale change (below); lowest staff offers; star asking prices.
 - Morale: #98 took out the flat swing after games. What is left is `manager_career.update_player_happiness`: only the person's club gains
