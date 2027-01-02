@@ -62,7 +62,7 @@ def app_icon():
 
 
 #: Change it with the icon file, so each computer reloads the icon once.
-ICON_ART = "pd-transparent-1"
+ICON_ART = "pd-dark-edge-1"
 
 
 def reload_windows_icon():

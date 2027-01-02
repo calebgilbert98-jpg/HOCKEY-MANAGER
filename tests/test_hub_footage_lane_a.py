@@ -260,6 +260,23 @@ def test_breadcrumb_location():
     assert bar.inbox_btn.isHidden()
 
 
+
+def test_the_logo_is_top_left_on_every_page():
+    """Chris, 2027-01-02: beside back and forward, not only on the menu."""
+    _app()
+    from native_ui.main_window import TopBar
+    bar = TopBar(NS(show_inbox=lambda: None, show_screen=lambda s: None,
+                    show_section=lambda s: None, go_back=lambda: None,
+                    go_forward=lambda: None,
+                    show_shortcuts_dialog=lambda: None))
+    bar.attach(NS(holder=None, fit=lambda w: None))
+    bar._has_career, bar._on_main_menu, bar._page = True, False, "roster"
+    bar._apply_chrome_visibility()
+    assert not bar._brand.isHidden() and not bar.back_btn.isHidden()
+    assert bar.layout().indexOf(bar._brand) < \
+        bar.layout().indexOf(bar.back_btn)
+
+
 # -- hub cycle 1: enum leak / inbox count agreement / pill truncation --
 
 def test_top_prospects_position_is_abbr_not_enum():

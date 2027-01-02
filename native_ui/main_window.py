@@ -597,8 +597,8 @@ class TopBar(QWidget):
         layout.setContentsMargins(16, 8, 16, 8)
         layout.setSpacing(8)
 
-        # Brand: the official PD logo
-        brand = BrandMark(LOGO, 38, look="app")
+        # Brand: the official PD logo, first on every page (Chris)
+        brand = BrandMark(LOGO, 32, look="app")
         self._brand = brand
         layout.addWidget(brand)
         layout.addSpacing(12)
@@ -940,7 +940,6 @@ class TopBar(QWidget):
         holder = getattr(self.sidebar, "holder", None)
         if holder is not None:
             holder.setVisible(side)
-        self._brand.setVisible(not side)
         for part in (self.jump, self.day_label, self.back_btn, self.fwd_btn):
             part.setVisible(side)
         self.page_title.setVisible(not whole and not self._loading)
@@ -992,7 +991,7 @@ class TopBar(QWidget):
         if self.sidebar is not None:
             self.sidebar.fit(w)
             self.jump.setFixedWidth(200 if w < 1280 else 300)
-            self.layout().setContentsMargins(14, 7, 14, 7)
+            self.layout().setContentsMargins(14, 3, 14, 3)
             super().resizeEvent(event)
             return
         narrow = w < 1450
