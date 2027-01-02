@@ -156,7 +156,8 @@ def is_real(league, code: str) -> bool:
     """Do the league's clubs exist in this career, with their own games?
     Then the background copy of the league stands aside."""
     return is_managed(code) and any(
-        t.league_name == code for t in getattr(league, "teams", None) or ())
+        getattr(t, "league_name", "") == code
+        for t in getattr(league, "teams", None) or ())
 
 
 def season_view(league, code: str) -> Dict[str, Any]:
