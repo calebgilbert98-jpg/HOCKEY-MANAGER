@@ -1862,6 +1862,80 @@ def _attach_cap_dump_sweetener(app, league, seller, player, listing, ask):
         return ask
 
 
+def in_trouble(player, seller) -> bool:
+    """The whole league knows he and his club are not getting on."""
+    import fallouts
+    return bool(getattr(player, "transfer_requested", False)) or (
+        fallouts.stage_of(player, seller) or 0) >= fallouts.LEAK
+
+
+def who_is_calling(app, league, bidder, seller, player, rounds=0,
+                   n_bidders=1) -> tuple:
+    """(share of the full price, kind, words) when a club calls about a man
+    in trouble. Each GM reads the same mess his own way (Chris, 2026-12-31);
+    it used to be one discount for everybody. Share 0: he stays out of it."""
+    import reputation_system as rs
+    import trade_engine as te
+    ident = _gm_identity(app, bidder)
+    bold = float(getattr(ident, "aggression", 0.5) or 0.5)
+    calm = float(getattr(ident, "patience", 0.5) or 0.5)
+    regard = rs.gm_gm_respect(league, bidder, seller)
+    heat = rs.gm_gm_heat(league, seller, bidder)
+    tier = _belief_tier_index(player, bidder)       # 0 is the best
+    needs = _pos_code(player) in te.team_needs(bidder)[:2]
+    stance = _call_stance(app, bidder)
+    chair = getattr(getattr(getattr(app, "game_manager", None) or app,
+                            "ai_manager", None), "gm_security", None) or {}
+    seat = chair.get(getattr(bidder, "team_name", ""))
+    if heat >= 40 or regard <= 25:
+        share, kind, words = 0.60, "grudge", "He hasn't forgotten you"
+    elif getattr(seat, "hot_seat", False) and tier <= 2:
+        share, kind, words = 1.15, "hot seat", \
+            "His job is on the line and he wants a star"
+    elif stance == "buyer" and needs:
+        share, kind, words = 1.05, "contender", \
+            "He has a hole to fill and a Cup to chase"
+    elif regard >= 65:
+        share, kind, words = 0.97, "respect", "A fair offer, no games"
+    elif calm >= 0.65 and bold < 0.45:
+        return 0.0, "cautious", "He wants no part of the drama"
+    elif bold >= 0.6:
+        share, kind, words = max(0.55, 0.75 - 0.05 * rounds), "shark", \
+            "He smells blood"
+    else:
+        share, kind, words = 0.85, "plain", ""
+    if n_bidders >= 3:          # nobody steals him with others at the table
+        share = max(share, 0.95)
+    return share, kind, words
+
+
+def _call_stance(app, team) -> str:
+    import trade_storylines as tsl
+    try:
+        return tsl.stance(app, getattr(team, "team_name", "")) or "neutral"
+    except Exception:
+        return "neutral"
+
+
+def _maybe_leak(app, league, listing, bidder, seller, player, today) -> bool:
+    """A GM with a grudge tells the press you are shopping him, once."""
+    import fallouts
+    if listing.get("leaked") or in_trouble(player, seller):
+        return False
+    if who_is_calling(app, league, bidder, seller, player)[1] != "grudge" \
+            or random.random() >= 0.35:
+        return False
+    listing["leaked"] = True
+    fallouts.push(player, seller, 12, "unhappy", today)
+    try:
+        player.happiness = max(0, float(getattr(player, "happiness", 70)) - 4)
+    except (TypeError, ValueError):
+        pass
+    _news(app, f"RUMOR: {getattr(seller, 'team_name', '?')} are shopping "
+               f"{_player_label(player)}, and word got out.", rumor=True)
+    return True
+
+
 #: The least an AI seller takes, as a share of what it thinks he is worth.
 SELLER_FLOOR = 0.85
 
@@ -1945,7 +2019,7 @@ def _fitted_bid(cands, target, value, fits):
 
 
 def build_bid(app, league, bidder, player, seller, ask_points, n_bidders=1,
-              allow_retention=True, at_least=0.0):
+              allow_retention=True, at_least=0.0, rounds=0):
     """Build one opening offer sized to ask x eagerness. Returns a list of
     live asset objects (owned by bidder) or []. Never raises. Read-only
     until the caller executes, except filing the bidder's bounded pro
@@ -2038,6 +2112,18 @@ def build_bid(app, league, bidder, player, seller, ask_points, n_bidders=1,
         if _g_verdict == "closed":
             return []
         target *= _g_tax
+        if in_trouble(player, seller):
+            # His own price for the mess, in place of the flat cut.
+            _share, _kind, _words = who_is_calling(
+                app, league, bidder, seller, player, rounds, _nb)
+            if not _share:
+                return Bid()
+            target = _g_tax * _share * _worth_to(bidder, [player]) \
+                / max(0.5, te._trade_request_mult(player))
+        # He aims at what he can justify, not past it.
+        _most = (1.15 + 0.20 * _desp) * _worth_to(bidder, [player])
+        if _most > 0:
+            target = min(target, _most)
         target = max(target, float(at_least or 0))
         # Candidate assets: own tradeable picks (round 1-4), prospects,
         # then roster depth. Never the untouchable core (top-3 by value).
@@ -2325,7 +2411,9 @@ def _evaluate_round(app, league, market, listing, today, ramp, tick=False,
                                            esc_mult=params.get("esc_mult", 1.0))
                 if assets is None:
                     assets = build_bid(app, league, bidder, player, seller,
-                                       ask, n_bidders=len(bidders))
+                                       ask, n_bidders=len(bidders),
+                                       rounds=int(listing.get("rounds", 0)
+                                                  or 0))
                 if assets and _DAY is not None:
                     _DAY["offers"] += 1
                 if not assets:
@@ -2333,6 +2421,8 @@ def _evaluate_round(app, league, market, listing, today, ramp, tick=False,
                 # User sale: no engine evaluation here -- the best bid goes
                 # to the user as a real negotiation offer.
                 if user_sale:
+                    _maybe_leak(app, league, listing, bidder, seller, player,
+                                today)
                     user_bids.append((bidder, list(assets)))
                     continue
                 # Clause waiver for the piece (mirrors deadline path). The
@@ -2649,8 +2739,14 @@ def _escalate_bid(app, league, listing, bidder, player, seller, ask,
         if random.random() > gate:
             return None  # GM walks from the counter
         # He came up short last time: this offer meets the seller's price.
+        # Nobody raises his own bid to please you, though: that is yours to
+        # haggle over.
+        yours = seller is getattr(app, "user_team", None) \
+            or _human_managed(seller)
         base = build_bid(app, league, bidder, player, seller, ask,
-                         at_least=1.05 * seller_floor(seller, player, listing))
+                         at_least=0.0 if yours else 1.05 * seller_floor(
+                             seller, player, listing),
+                         rounds=int(listing.get("rounds", 0) or 0))
         if not base:
             return None
         base_ids = set()
@@ -3014,8 +3110,14 @@ def _deliver_user_offer(app, league, market, listing, bidder, assets, today):
         _neg = None
         try:
             import trade_negotiation as tneg
-            _neg = tneg.incoming_offer(app, bidder, list(assets),
-                                       player_wanted=player)
+            _own, _words = getattr(app, "user_team", None), ""
+            if _own is not None and in_trouble(player, _own):
+                _words = who_is_calling(
+                    app, league, bidder, _own, player,
+                    int(listing.get("rounds", 0) or 0))[2]
+            _neg = tneg.incoming_offer(
+                app, bidder, list(assets), player_wanted=player,
+                read=_words)
         except Exception as e:
             print(f"user offer deliver failed (non-fatal): {e}")
         try:
