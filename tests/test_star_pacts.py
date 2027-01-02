@@ -139,11 +139,23 @@ def test_some_are_true_some_are_not_and_nobody_says_which(game, three):
     assert {t["says"] for t in told} == {
         "admits", "denies", "laughs", "silent", "angry"}
     for t in told:
-        assert t["text"].startswith("Rumour: ")
+        assert t["text"].startswith("Rumour, from ")
         assert "true" not in t["text"].lower()
+        # What he says is so. Only saying nothing leaves it open.
         assert not (t["says"] == "admits" and not t["true"])
-    assert sum(t["true"] for t in told if t["says"] == "denies") >= 5
-    assert sum(not t["true"] for t in told if t["says"] == "denies") >= 5
+        assert not (t["says"] in ("denies", "laughs") and t["true"])
+    for says in ("silent", "angry"):
+        assert {t["true"] for t in told if t["says"] == says} == {
+            True, False}
+
+
+def test_big_markets_get_more_stories(game):
+    from media_engine import market_of
+    clubs = [market_of(t["team"].team_name)["intensity"]
+             for t in months(game, 60) if not t["true"]]
+    every = [market_of(t.team_name)["intensity"] for t in game.league.teams
+             if t.league_name == "National Hockey League"]
+    assert sum(clubs) / len(clubs) > sum(every) / len(every) + 3
 
 
 def test_the_answer_is_his_own():
@@ -157,7 +169,7 @@ def test_the_answer_is_his_own():
         rng = random.Random(3)
         return sum(rm.answer(man, true, rng) == what
                    for _ in range(400)) / 400
-    assert share(calm, "denies") > 2 * share(hot, "denies")
+    assert share(calm, "denies", False) > 1.5 * share(hot, "denies", False)
     assert share(hot, "angry") > 4 * max(.01, share(calm, "angry"))
     assert share(hot, "admits") > share(calm, "admits")
     assert share(hot, "admits", true=False) == 0

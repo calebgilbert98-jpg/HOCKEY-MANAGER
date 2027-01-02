@@ -1193,7 +1193,9 @@ def cover_game(league: Any, home_team: Any, away_team: Any,
                scores: Tuple[int, int], went_ot: bool,
                game_date: Optional[date] = None,
                rng: Optional[random.Random] = None,
-               tonight_recorded: bool = True) -> List[Dict[str, Any]]:
+               tonight_recorded: bool = True,
+               log: Any = None, team_stats: Any = None
+               ) -> List[Dict[str, Any]]:
     """Cover one finished game. Returns event dicts for the caller to route.
 
     Event kinds: quote, fine, beef, shutdown, narrative_spawn, narrative_poke.
@@ -1211,14 +1213,15 @@ def cover_game(league: Any, home_team: Any, away_team: Any,
     try:
         return _cover_game_inner(league, home_team, away_team, winner, loser,
                                  scores, went_ot, game_date, rng, events,
-                                 tonight_recorded=tonight_recorded)
+                                 tonight_recorded=tonight_recorded,
+                                 log=log, team_stats=team_stats)
     except Exception:
         return events
 
 
 def _cover_game_inner(league, home_team, away_team, winner, loser,
                       scores, went_ot, game_date, rng, events,
-                      tonight_recorded=True):
+                      tonight_recorded=True, log=None, team_stats=None):
     ensure_media_state(league)
     home_name = _team_name(home_team)
     prof = market_of(home_name)
@@ -1249,13 +1252,19 @@ def _cover_game_inner(league, home_team, away_team, winner, loser,
         home_team.media_games_covered = _moment_clock(home_team) + 1
     except Exception:
         pass
-    ctx = {"big_game": big_game, "playoffs": playoffs,
+    import locker_room
+    night = locker_room.read(log, team_stats, home_team, away_team,
+                             scores, went_ot)
+    ctx = {"big_game": big_game, "playoffs": playoffs, "night": night,
            "key_boost": _key_moment_boost(league, home_team, away_team,
                                           game_date)}
 
     # ---- 1. The interview ----
     interviewee = _pick_interviewee(home_team, league, rng,
                                     loser_side=(not home_won and heated_loss))
+    if rng.random() < .6:       # everybody wants the man of the moment
+        interviewee = locker_room.hero(
+            home_team, locker_room.side(night, home_team)) or interviewee
     reporter = None
     if interviewee is not None:
         reporter = _pick_reporter(
@@ -1353,6 +1362,30 @@ def _run_interview(league, team, player, reporter, won: bool,
         })
         return
 
+    import locker_room
+    night = ctx.get("night") or locker_room.read(
+        None, None, team, None, (int(won), int(not won)), False)
+    facts = locker_room.side(night, team)
+    facts["won"] = bool(won)
+
+    # Something happened between him and somebody over there: that's the
+    # question, and what he says is remembered (locker_room).
+    if facts["opp"] is not None and rng.random() < .5:
+        said = locker_room.words_about(
+            player, team, facts["opp"],
+            getattr(league, "rivalries", None), game_date, rng)
+        if said is not None:
+            about = getattr(said["about"], "full_name", "him")
+            events.append({
+                "kind": "quote", "team": _team_name(team),
+                "player": pname, "reporter": reporter.name,
+                "archetype": "neutral", "outcome": "bland",
+                "result": "win" if won else "loss",
+                "heated": said["fired"],
+                "question": f"“What did you make of {about}?”",
+                "quote": said["quote"]})
+            return
+
     # The captain takes the bullet: after a loss, a real leader doesn't
     # let the room get carved up -- he stands in front of it. Whether he
     # does is personality, not luck (see _bullet_likelihood) -- and it
@@ -1395,7 +1428,12 @@ def _run_interview(league, team, player, reporter, won: bool,
     else:
         r = rng.random()
         outcome = "awkward" if r < 0.4 else ("great" if r > 0.92 else "bland")
-    quote = rng.choice(_QUOTES[outcome])
+    big = locker_room.moments(player, facts, team)
+    if big and outcome != "awkward" and rng.random() < .75:
+        quote = rng.choices([q for _w, q in big],
+                            weights=[w for w, _q in big])[0]
+    else:
+        quote = locker_room.stock(_QUOTES, outcome, facts, rng)
     q_pool = (_STIRRER_QUESTIONS if reporter.archetype == "stirrer"
               else _LOYALIST_QUESTIONS if reporter.archetype == "loyalist"
               else _NEUTRAL_QUESTIONS)
@@ -1407,7 +1445,8 @@ def _run_interview(league, team, player, reporter, won: bool,
                               tonight_recorded=tonight_recorded,
                               playoffs=playoffs)
     eligible = [e for e in q_pool
-                if _presser_question_eligible(e, gctx)]
+                if _presser_question_eligible(e, gctx)
+                and locker_room.holds(e["q"], facts)]
     if not eligible:
         eligible = [e for e in q_pool if e.get("when") is None]
     q_pool = eligible or q_pool

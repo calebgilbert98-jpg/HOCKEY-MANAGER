@@ -3,9 +3,11 @@
 
 Chris, 2027-01-02: the media has rumours that may or may not be true, and
 the players can respond. A rumour here starts from something real, or from
-nothing at all, and nobody is told which. The answer comes from the man:
-a blunt one admits it, a smooth one denies it whether it is true or not,
-a hot head takes it personally. So a denial settles nothing.
+nothing at all, and nobody is told which. It is a reporter's story and
+carries his name. What the player says back is his own words, and he means
+them: he only denies what isn't so. If it is so, a blunt man admits it, a
+careful one won't go into it, and a hot head snaps. But a careful man won't
+go into an invented one either, so no answer is not an answer.
 
 What it does is small and it is real: a false story about a hot-headed man
 in a hockey town costs more than a true one about a calm man in a quiet
@@ -67,12 +69,23 @@ def true_stories(league) -> list:
     return out
 
 
+def coverage(team) -> float:
+    """How much is written about a club: many cameras in Toronto, one man
+    with a notebook in Anaheim (media_engine's markets)."""
+    from media_engine import market_of
+    return (market_of(team.team_name)["intensity"] / 60.0) ** 2
+
+
+def _in_the_news(stars, rng):
+    return rng.choices(stars, weights=[coverage(t) for _p, t in stars])[0]
+
+
 def invented(league, rng):
     """One with nothing in it, about somebody it could be true of."""
     stars = _stars(league)
     if len(stars) < 3:
         return None
-    p, team = rng.choice(stars)
+    p, team = _in_the_news(stars, rng)
     kind = rng.choice(("plan", "out", "feud", "wish"))
     if kind == "feud":
         mates = [q for q, t in stars if t is team and q is not p]
@@ -123,9 +136,9 @@ def answer(player, true, rng) -> str:
     weights = {
         "admits": (.9 * blunt * (1.2 - smooth) + .25 * temper) if true
         else 0.0,
-        "denies": .9 * smooth + .2,
-        "laughs": .6 * blunt * (1.0 - temper) * (.5 if true else 1.0),
-        "silent": .8 * (1.1 - blunt),
+        "denies": 0.0 if true else .7 * smooth + .2,
+        "laughs": 0.0 if true else .6 * blunt * (1.0 - temper),
+        "silent": .8 * (1.1 - blunt) + (.9 if true else .35) * smooth,
         "angry": 1.1 * temper * (.8 if true else 1.2),
     }
     return rng.choices(list(weights), weights=list(weights.values()))[0]
@@ -144,9 +157,9 @@ _SAYS = {
         "wish": '"I\'m only thinking about this team."'},
     "laughs": {k: '"I read that too. Who comes up with this stuff?"'
                for k in ("plan", "out", "feud", "wish")},
-    "silent": {k: "He wouldn't talk about it."
+    "silent": {k: "\"I'm not going to get into that.\""
                for k in ("plan", "out", "feud", "wish")},
-    "angry": {k: '"Somebody is making money off a lie. Next question."'
+    "angry": {k: "\"You want to talk about hockey? No? Then we're done.\""
               for k in ("plan", "out", "feud", "wish")},
 }
 
@@ -178,7 +191,8 @@ def monthly(league, rng=None) -> list:
     recent = list(getattr(league, "rumours_told", None) or [])
     for _ in range(A_MONTH):
         true = bool(real) and rng.random() >= INVENTED
-        pick = (rng.choices(real, weights=[r[0] for r in real])[0] if true
+        pick = (rng.choices(real, weights=[
+            r[0] * coverage(r[3]) for r in real])[0] if true
                 else invented(league, rng))
         if pick is None or pick[2].id in seen or pick[4] in recent:
             continue
@@ -188,10 +202,12 @@ def monthly(league, rng=None) -> list:
         story = {"story": pick, "true": true, "says": says}
         _cost(story, team)
         recent.append(words)
-        line = _SAYS[says][kind]
+        from media_engine import _pick_reporter
+        writer = _pick_reporter(team.team_name, league, rng)
+        by = f"{writer.name}, who covers {_town(team)}" if writer \
+            else "a reporter"
         told.append({"player": p, "team": team, "says": says, "true": true,
-                     "text": f"Rumour: {words} "
-                     + (line if says == "silent"
-                        else f"{p.last_name}: {line}")})
+                     "text": f"Rumour, from {by}: {words} Asked about it, "
+                     f"{p.last_name} said: {_SAYS[says][kind]}"})
     league.rumours_told = recent[-KEPT:]
     return told

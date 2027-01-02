@@ -5440,6 +5440,7 @@ INCIDENT_WEIGHTS = {
     "player_injured": 12,
     "controversial_hit": 10,
     "bad_call": 8,            # a missed call / uncalled infraction -- we remember
+    "player_comments": 6,     # called somebody out in the room
     "coach_comments": 8,     # he ran his mouth in the media
     "brawl": 15,
     "fight": 4,               # W5: fights are stored now -- common, but the
@@ -5583,6 +5584,7 @@ INCIDENT_LABELS = {
     "player_injured": "Player injured",
     "controversial_hit": "Controversial hit",
     "coach_comments": "Coach ran his mouth",
+    "player_comments": "Words in the press",
     "brawl": "Brawl",
     "fight": "Fight",
     "statement_goal": "Statement goal",

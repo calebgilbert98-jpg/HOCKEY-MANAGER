@@ -153,6 +153,7 @@ _ENGINE_ALLOWLIST = [
     "pair_chemistry",
     "star_pacts",
     "rumour_mill",
+    "locker_room",
     "manager_career",
     "manager_hub_window",
     "market_value",

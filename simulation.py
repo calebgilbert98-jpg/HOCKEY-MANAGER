@@ -10075,6 +10075,12 @@ class GameSim:
             _mom_observe(self, "goal", scoring_team)
         except Exception:
             pass
+        # Every goal once, empty nets too (the event log leaves those out).
+        self.__dict__.setdefault("goal_ledger", []).append({
+            "type": "goal", "period": self.period,
+            "timestamp": 1200.0 * self.period - float(self.clock),
+            "scorer_id": shooter.id, "home_score": self.home_score,
+            "away_score": self.away_score})
         _physicality.check_statement_goal(self, scoring_team, shooter)
         try:
             import bad_blood

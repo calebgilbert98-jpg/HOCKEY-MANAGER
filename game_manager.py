@@ -6917,7 +6917,9 @@ NHL League Office""",
                             winner, loser, scores, went_ot, game_date,
                             # R13: _process_single_game_result (above) already
                             # recorded tonight in team.recent_results.
-                            tonight_recorded=True)
+                            tonight_recorded=True,
+                            **self._night_on_file(
+                                sim_engine, home_team, away_team))
                         media_engine.route_events(self, _mev, game_date)
                     except Exception:
                         _log.debug("suppressed exception", exc_info=True)
@@ -10506,7 +10508,9 @@ NHL League Office""",
                             winner, loser, scores, went_to_ot, game_date,
                             # R13: _record_game_result runs below, so tonight
                             # is not in team.recent_results yet.
-                            tonight_recorded=False)
+                            tonight_recorded=False,
+                            **self._night_on_file(
+                                full_sim, home_team, away_team))
                         media_engine.route_events(self, _mev, game_date)
                     except Exception:
                         _log.debug("suppressed exception", exc_info=True)
@@ -14695,6 +14699,19 @@ NHL League Office""",
             deliver_season_review(self)
         except Exception:
             _log.debug("suppressed exception", exc_info=True)
+
+    def _night_on_file(self, sim, home_team, away_team):
+        """The goals and totals of a game just played, from any engine."""
+        if sim is not None:
+            return {"log": getattr(sim, "goal_ledger", None)
+                    or getattr(sim, "event_log", None),
+                    "team_stats": getattr(sim, "team_stats", None)}
+        key = (home_team.team_name, away_team.team_name)
+        return {"log": (getattr(self, "_bulk_event_log_by_game", None)
+                        or {}).get(key),
+                "team_stats": (getattr(
+                    self, "_lightweight_stats_by_game", None)
+                    or {}).get(key)}
 
     def _rumour_mill(self):
         """Once a month in the season: who is said to want what, and what
