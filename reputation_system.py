@@ -4537,6 +4537,10 @@ def evolve_relationships(roster: List[Any], league: Any = None,
 def who_he_knows(player: Any, team: Any) -> Tuple[float, str]:
     """(pull, words): how much the men there draw him or put him off, from
     -1 to 1. One close friend or one real enemy is what counts."""
+    import fallouts
+    past, why = fallouts.what_he_remembers(player, team)
+    if past:                    # he fell out with someone there himself
+        return past, why
     bonds = getattr(player, "relationships", None) or {}
     known = [(bonds[p.id], p) for p in getattr(team, "roster", None) or []
              if p is not player and p.id in bonds]
@@ -4929,6 +4933,10 @@ def on_player_transfer(rivalries: list, player: Any,
                      f"{len(left)} ambient one(s) left behind.")}
 
 
+#: Ways to leave that the old building remembers on his first night back.
+HOMECOMING_ORIGINS = ("defection", "elimination_defection", "trade_demand")
+
+
 def consume_homecomings(rivalries: list, home_team: Any,
                         away_team: Any) -> List[Dict[str, Any]]:
     """First game back in the old barn after a perceived betrayal. Finds
@@ -4946,8 +4954,7 @@ def consume_homecomings(rivalries: list, home_team: Any,
                 _other = _r["b"] if _r.get("a") == _pk else _r.get("a")
                 if _other != _hk:
                     continue
-                if _r.get("origin") not in ("defection",
-                                            "elimination_defection"):
+                if _r.get("origin") not in HOMECOMING_ORIGINS:
                     continue
                 _r["faced"] = True
                 out.append({"player": _p, "record": _r})
@@ -4985,8 +4992,7 @@ def simmering_hate(rivalries: list, home_team: Any,
                 _other = _r["b"] if _r.get("a") == _pk else _r.get("a")
                 if _other != _hk:
                     continue
-                if _r.get("origin") not in ("defection", "elimination_defection",
-                                            "trade_demand"):
+                if _r.get("origin") not in HOMECOMING_ORIGINS:
                     continue
                 if best is None or _r.get("intensity", 0) > best.get("intensity", 0):
                     best = _r
@@ -5408,6 +5414,8 @@ INCIDENT_WEIGHTS = {
     "fight": 4,               # W5: fights are stored now -- common, but the
                               # feud remembers each one (decayed like the rest)
     "statement_goal": 6,      # W5: answering a dirty play on the scoresheet
+    "celebration": 5,         # he rubbed it in, and they had a reason to mind
+    "taunt": 11,              # the man they hate, in their faces (bad_blood)
     "unanswered_receipt": 8,  # W5: a retaliation debt never paid -- the
                              # rivalry remembers into the next meeting
 }
@@ -5547,6 +5555,8 @@ INCIDENT_LABELS = {
     "brawl": "Brawl",
     "fight": "Fight",
     "statement_goal": "Statement goal",
+    "celebration": "Rubbed it in",
+    "taunt": "Taunted their bench",
     "unanswered_receipt": "Unanswered receipt",
 }
 
@@ -5624,8 +5634,7 @@ def game_tension_breakdown(home_team: Any, away_team: Any, rivalries: list,
                     _other = _r["b"] if _r.get("a") == _pk else _r.get("a")
                     if _other != _hk:
                         continue
-                    if _r.get("origin") not in ("defection",
-                                                "elimination_defection"):
+                    if _r.get("origin") not in HOMECOMING_ORIGINS:
                         continue
                     drivers.append({
                         "label": f"Hostile homecoming: {_ename(_p)} returns",

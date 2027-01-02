@@ -582,7 +582,8 @@ def maybe_pot_stirring(sim: Any) -> bool:
         inst = pick_instigator(_on_ice_skaters(sim, team))
         if inst is None:
             continue
-        t = instigation_tendency(inst)
+        from bad_blood import pest
+        t = pest(inst)
         mult = 1.0
         try:
             from reputation_system import get_rivalry_heat
@@ -609,20 +610,18 @@ def maybe_pot_stirring(sim: Any) -> bool:
     return False
 
 
+#: So the usual man bites as often as the old coin did.
+BAIT = 2.2
+
+
 def _resolve_stirring(sim: Any, inst: Any, team: Any, opp: Any) -> None:
     iname = getattr(inst, "full_name", "The agitator")
     tname, oname = _team_name(team), _team_name(opp)
     targets = _on_ice_skaters(sim, opp)
     target = None
     if targets:
-        def _rep(p):
-            try:
-                from reputation_system import league_perception
-                return league_perception(p)
-            except Exception:
-                return 60.0
-        weights = [0.3 + _rep(p) / 100.0 for p in targets]
-        target = random.choices(targets, weights=weights, k=1)[0]
+        from bad_blood import pick_target
+        target = pick_target(sim, targets, inst)
     if target is None:
         return
     tname2 = getattr(target, "full_name", "his man")
@@ -630,6 +629,13 @@ def _resolve_stirring(sim: Any, inst: Any, team: Any, opp: Any) -> None:
              "is all over"]
     _log(sim, f"{iname} {random.choice(verbs)} {tname2} -- the refs are watching.",
          team=oname, kind_detail="stirring")
+    # A hot head bites. A calm one leaves the pest to talk to himself.
+    from bad_blood import hot_head, rattle, takes_bait
+    if random.random() >= BAIT * takes_bait(sim, target, inst):
+        _log(sim, f"{tname2} won't bite.", team=oname,
+             kind_detail="stirring")
+        return
+    rattle(sim, target, inst, .45 + .35 * hot_head(target))
     roll = random.random()
     detail = f"retaliation after {iname}'s agitation"
     if roll < 0.65:

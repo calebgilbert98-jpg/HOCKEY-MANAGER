@@ -123,6 +123,8 @@ class FightNight(EventContext):
             _ph.decay_heat(self, seconds)
         if self._receipts:
             _ph.tick_receipts(self)
+        import bad_blood
+        bad_blood.chirp(self, seconds, home_unit, away_unit)
         from reputation_system import fight_probability
         odds = fight_probability(
             self._live_tension(), is_playoff=self.is_playoff,
@@ -141,6 +143,12 @@ class FightNight(EventContext):
                 player, team, _ph.pick_willing_combatant(
                     list(rest), foe=player, sim=self), other)
         return self.fights[before:]
+
+    def scored(self, scorer, team, foes):
+        """A goal, for the engines that keep their own score."""
+        import bad_blood
+        opp = self.away_team if team is self.home_team else self.home_team
+        return bad_blood.goal(self, scorer, team, opp, foes)
 
     def spark(self, team):
         """The lift a won fight gives his bench, on a goal chance."""

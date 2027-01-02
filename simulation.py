@@ -10076,6 +10076,14 @@ class GameSim:
             pass
         _physicality.check_statement_goal(self, scoring_team, shooter)
         try:
+            import bad_blood
+            _opp = (self.away_team if scoring_team is self.home_team
+                    else self.home_team)
+            bad_blood.goal(self, shooter, scoring_team, _opp,
+                           self._get_on_ice(_opp))
+        except Exception:
+            pass
+        try:
             from matchups import record_goal as _mu_goal
             _mu_goal(self, scoring_team)
         except Exception:
@@ -13778,13 +13786,23 @@ class GameSim:
             # worse shots).
             factor *= _att.get("shot_qual", 1.0) / _tx.SHOT_LIFT_DILUTION
             if sit_att == SpecialSituation.POWER_PLAY:
-                factor *= _att["pp"] * (2.0 - _dfn["pk"]) * _st
+                factor *= _att["pp"] * (2.0 - _dfn["pk"]) * _st \
+                    * self._power_play_edge(attacking_team)
             else:
                 factor *= _even
         except Exception:
             pass
 
         return max(0.75, min(1.35, factor))
+
+    def _power_play_edge(self, team):
+        """Tonight's power play: the men, the setup and the night."""
+        edges = getattr(self, "_pp_edges", None)
+        if edges is None:
+            import power_play
+            edges = self._pp_edges = power_play.tonight(
+                self.home_team, self.away_team)
+        return edges["home" if team is self.home_team else "away"]
 
     def _parity_factor(self, attacking_team, defending_team):
         """Parity-engine multiplier for the attacking side, cached per game.
