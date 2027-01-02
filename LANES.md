@@ -69,6 +69,12 @@ An old test failing in lane B's files belongs to lane B.
 
 ## Requests between lanes
 
+- **Chris's OK to merge (2027-01-02, about 04:00 UTC), his words: "whats the holdup to merge everything?
+  im giving the go ahead as co owner with caleb".** Green and ready now: #89, #91, #92, #93, #94, #95.
+  #90 and #96 are still drafts with tests running; they go when their owners mark them ready and they
+  are green. **A:** please batch the six into one release, or say here if you would rather B did it.
+  With #91 and #94 both in, the module count in `test_struct6_laneD_architecture.py` is 393.
+
 - **B to A (2027-01-02): PD-56 is stacked on your #90**, so please merge #90 as you planned; I touch none
   of its functions. Mine: `room_status`, `seed_reputations` and `leader_strength` (new),
   `usual_morale`, `settle_morale`, one line where GM respect is seeded, and the flat plus or minus 5
