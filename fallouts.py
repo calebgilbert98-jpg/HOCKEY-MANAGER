@@ -372,6 +372,8 @@ def _weigh(player, team, club, today):
         # is a story where a depth player isn't.
         star = club["places"].get(id(player), ("F", 99))
         chance = how["press"] * (0.5 if star[1] <= CORE[star[0]] else 0.25)
+        if up == PUBLIC:
+            chance *= 0.6       # one or two a season, league-wide (Chris)
         if up == REQUEST:
             chance = 0.15 + 0.5 * (1 - how["forgives"])
         if random.random() >= chance:
