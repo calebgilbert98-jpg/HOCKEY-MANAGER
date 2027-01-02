@@ -4534,6 +4534,26 @@ def evolve_relationships(roster: List[Any], league: Any = None,
     return notable
 
 
+def who_he_knows(player: Any, team: Any) -> Tuple[float, str]:
+    """(pull, words): how much the men there draw him or put him off, from
+    -1 to 1. One close friend or one real enemy is what counts."""
+    bonds = getattr(player, "relationships", None) or {}
+    known = [(bonds[p.id], p) for p in getattr(team, "roster", None) or []
+             if p is not player and p.id in bonds]
+    if not known:
+        return 0.0, ""
+    friend = max(known, key=lambda k: k[0])
+    enemy = min(known, key=lambda k: k[0])
+    drawn = max(0, friend[0] - 25) / 75
+    put_off = max(0, -enemy[0] - 25) / 75
+    pull = round(drawn - put_off, 3)
+    if abs(pull) < 0.1:
+        return pull, ""
+    if pull > 0:
+        return pull, f"he is close to {friend[1].full_name} there"
+    return pull, f"he doesn't get on with {enemy[1].full_name} there"
+
+
 def get_friends(player: Any, roster: List[Any], n: int = 3) -> List[Dict[str, Any]]:
     rels = _ensure_relationships(player)
     scored = [(rels.get(p.id, 0), p) for p in roster if p is not player]

@@ -389,10 +389,13 @@ def _score_offer(player, offer, league, app):
             league=league, app=app,
             signing_bonus=int(offer.get("signing_bonus", 0) or 0))
         # Stars weigh who runs the club: at most 0.05 either way.
-        from reputation_system import gm_fa_accept_delta
+        from reputation_system import gm_fa_accept_delta, who_he_knows
         score = float(score or 0.0) + gm_fa_accept_delta(
             offer.get("team"), player)
-        return max(0.0, min(1.0, score)), list(reasons or [])
+        # Who is in the room counts as much as who runs the club.
+        pull, words = who_he_knows(player, offer.get("team"))
+        reasons = list(reasons or []) + ([words] if words else [])
+        return max(0.0, min(1.0, score + 0.05 * pull)), reasons
     except Exception:
         pass
     try:

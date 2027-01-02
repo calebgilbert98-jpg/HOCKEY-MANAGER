@@ -1632,7 +1632,9 @@ def integration_of(team: Any, player: Any) -> int:
     except Exception:
         played = 0
     base = 25 if clique_of(team, player) is None else 60
-    return _clamp(base + played * 8, 0, 100)
+    from reputation_system import who_he_knows
+    return _clamp(base + 15 * who_he_knows(player, team)[0] + played * 8,
+                  0, 100)
 
 
 def _event_player_names(event: Any):

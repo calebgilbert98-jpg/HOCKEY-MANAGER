@@ -98,3 +98,80 @@ def test_a_tournament_bonds_the_men_who_played_it(game):
 
     assert mean(seen[seen["gold"]]) >= 12
     assert all(0 < mean(seen[n]) < 12 for n in seen["rest"])
+
+
+def _man(i, **bonds):
+    return NS(id=i, full_name=f"Man {i}", relationships={
+        int(k[1:]): v for k, v in bonds.items()})
+
+
+def test_a_friend_draws_him_and_an_enemy_puts_him_off():
+    club = NS(roster=[_man(1), _man(2)])
+    pull, words = rs.who_he_knows(_man(9, _1=90), club)
+    assert pull > 0.5 and "close to Man 1" in words
+    pull, words = rs.who_he_knows(_man(9, _2=-80), club)
+    assert pull < -0.5 and "Man 2" in words
+    assert rs.who_he_knows(_man(9, _1=20), club) == (0.0, "")
+    assert rs.who_he_knows(_man(9), club) == (0.0, "")
+
+
+def test_friends_count_in_free_agency_and_trades(clubs, monkeypatch):
+    import player_decision
+    import trade_engine
+    import ufa_consideration as ufa
+    him, club = clubs[0].roster[0], clubs[1]
+    friend = club.roster[0]
+    monkeypatch.setattr(player_decision, "contract_appeal",
+                        lambda *a, **k: (0.5, []))
+    monkeypatch.setattr(trade_engine, "clause_of",
+                        lambda p: ("NTC", "no-trade clause"))
+    offer = {"team": club, "aav": 5_000_000, "years": 3}
+    monkeypatch.setitem(him.relationships, friend.id, 0)
+    plain = ufa._score_offer(him, offer, None, None)[0]
+    monkeypatch.setitem(him.relationships, friend.id, 90)
+    drawn, reasons = ufa._score_offer(him, offer, None, None)
+    assert 0 < drawn - plain <= 0.05
+    assert any(friend.full_name in r for r in reasons)
+
+    def waives(bond):
+        monkeypatch.setitem(him.relationships, friend.id, bond)
+        return sum(trade_engine.will_waive_ntc(
+            him, clubs[0], club, rng=random.Random(i))[0]
+            for i in range(300))
+
+    assert waives(95) > waives(0) > waives(-95)
+
+
+def test_a_friend_helps_a_newcomer_settle(clubs, monkeypatch):
+    import dressing_room as dr
+    club = clubs[2]
+    him, friend = club.roster[0], club.roster[1]
+    monkeypatch.setitem(
+        dr.ensure_dressing_room_fields(club)["arrivals"], dr._pid(him),
+        {"gp_at_arrival": 0, "archetype": "", "how": "trade"})
+    monkeypatch.setattr(dr, "clique_of", lambda *a, **k: None)
+    monkeypatch.setattr(him, "relationships", {})
+    alone = dr.integration_of(club, him)
+    monkeypatch.setattr(him, "relationships", {friend.id: 90})
+    assert dr.integration_of(club, him) > alone
+
+
+def test_a_world_junior_squad_comes_home_closer():
+    import prospect_accolades as pa
+    juniors = [NS(
+        id=i, full_name=f"Kid {i}", age=18, primary_position="CENTER",
+        nationality=("Canada", "Sweden", "Finland", "Germany")[i % 4],
+        prior_nhl_gp=[], reputation=10, leadership=50, controversy=10,
+        potential_grade="B", overall_rating=lambda: 55,
+        farm_season={"league": "OHL", "gp": 60, "games": 60, "g": 20 + i,
+                     "goals": 20 + i, "a": 30, "assists": 30,
+                     "points": 50 + i}) for i in range(20)]
+    pa.roll_prospect_awards(
+        NS(teams=[], get_all_players=lambda: juniors), "2026-27", "2027",
+        rng=random.Random(3))
+    gold = [p for p in juniors if "wjc_gold" in str(vars(p))]
+    assert len(gold) == 3
+    one, two = gold[:2]
+    assert one.relationships[two.id] == 12
+    strangers = [p for p in juniors if p.nationality != one.nationality]
+    assert not any(p.id in one.relationships for p in strangers)

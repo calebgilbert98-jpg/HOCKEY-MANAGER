@@ -803,9 +803,11 @@ def roll_prospect_awards(league: Any, season_label: str,
             nat = str(getattr(p, "nationality", "") or "").lower()
             if nat:
                 nations.setdefault(nat, []).append(p)
+        squads: Dict[str, List[Any]] = {}
         for nat, team in nations.items():
-            nations[nat] = sorted(
-                team, key=lambda p: _impact(p, nhle), reverse=True)[:3]
+            squads[nat] = sorted(
+                team, key=lambda p: _impact(p, nhle), reverse=True)[:20]
+            nations[nat] = squads[nat][:3]
 
         def _w(nat: str) -> float:
             # A nation with one or two known juniors is that much thinner.
@@ -824,6 +826,13 @@ def roll_prospect_awards(league: Any, season_label: str,
                 if medal == "wjc_gold":
                     golds.append(p)
         if golds:
+            # A squad comes home closer, the winners most of all.
+            from reputation_system import nudge_relationship
+            closer = dict(zip(podium, (12, 8, 6)))
+            for nat, squad in squads.items():
+                for i, one in enumerate(squad):
+                    for two in squad[i + 1:]:
+                        nudge_relationship(one, two, closer.get(nat, 4))
             names = ", ".join(_name(g) for g in golds)
             news.append(f"World Junior gold: {names}.")
             mvp = _best(golds, _sk, 1)
