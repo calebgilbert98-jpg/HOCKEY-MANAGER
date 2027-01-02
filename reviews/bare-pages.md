@@ -1,0 +1,86 @@
+# Empty space per page (2027-01-02)
+
+Caleb: no page may be left looking bare; the coach check-in page between
+talks is the standard. Share of the page with nothing on it, 1440x860,
+an October save. Worst first. Tab numbers in brackets.
+
+- 0.93 systems_circumstance
+- 0.91 season_summary/Team [2]
+- 0.89 camp/Camp Ratings [1]
+- 0.86 morale/Injuries (2) [1]
+- 0.86 camp/Scrimmages [2]
+- 0.85 season_summary
+- 0.84 staff_detail/Standing [1]
+- 0.83 news/Fan Buzz (64) [4]
+- 0.82 staff_detail/Personality [2]
+- 0.81 season_summary/Ceremony [3]
+- 0.81 history/Advanced [4]
+- 0.80 staff_detail/Record [3]
+- 0.78 decision_journal/Trade && Draft Audit [1]
+- 0.78 decision_journal
+- 0.77 season_wrapped
+- 0.76 team_analytics/Team [1]
+- 0.76 team_analytics
+- 0.76 records
+- 0.76 analytics/Team [1]
+- 0.75 scouting/Scouting Staff [2]
+- 0.75 free_agents/Market Overview [2]
+- 0.74 news/Journalists (96) [1]
+- 0.74 morale/Rivalries [4]
+- 0.71 systems_clutch
+- 0.68 systems_discipline
+- 0.68 season_summary/Leaders [1]
+- 0.67 season_flow
+- 0.67 morale/Coach hiring [5]
+- 0.67 history/Records [6]
+- 0.66 season_meeting
+- 0.66 deadline
+- 0.65 tactics/Practice [5]
+- 0.65 settings/Sound [3]
+- 0.65 settings
+- 0.65 decision_journal/Homegrown [2]
+- 0.64 trade_block/Interest [1]
+- 0.64 standings/Divisions [3]
+- 0.62 trade_block/Other Teams [2]
+- 0.62 stats/NHL Records [3]
+- 0.62 records/NHL Records [3]
+- 0.62 finances/Management [4]
+- 0.61 settings/Career [4]
+- 0.61 calendar
+- 0.60 staff/Staff Report [2]
+- 0.60 ahl/Prospects [4]
+- 0.59 tactics
+- 0.59 roster/Salary Cap [4]
+- 0.59 ahl/Scores [1]
+- 0.58 systems_condition
+- 0.58 staff/Assistants [3]
+- 0.58 history/Leaders [2]
+- 0.58 finances/Reports [3]
+- 0.57 tactics/Coach [4]
+- 0.57 systems_rivalry
+- 0.56 awards_ceremony
+- 0.55 staff
+- 0.55 replay
+- 0.55 finances/Projections [2]
+- 0.55 ahl/Calder Cup [2]
+- 0.54 tactics/Identity [1]
+- 0.54 systems_deployment
+- 0.54 settings/Simulation [2]
+- 0.54 settings/Interface [1]
+- 0.54 playoffs
+- 0.53 standings/Team Analytics [1]
+- 0.53 manager
+- 0.52 morale/Groups [2]
+- 0.52 fa_frenzy
+- 0.51 tactics/Analyst [3]
+- 0.51 player/Scout Report [4]
+- 0.51 player/Personality [3]
+- 0.51 player/History [6]
+- 0.51 player/Health [1]
+- 0.51 player/Dynamics [5]
+- 0.51 player/Analytics [2]
+- 0.51 player
+- 0.51 media_center/Narratives [2]
+- 0.50 media_center/Fines [3]
+- 0.50 gm_options
+- 0.50 finances/Cap Position [6]
