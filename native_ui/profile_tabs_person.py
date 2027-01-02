@@ -50,8 +50,8 @@ class PersonTabs:
         # State panel: exact internal state is own-club only.
         state, sv = self._panel(
             "State of Mind",
-            "Your room, your numbers." if own else
-            "Internal state isn't scouted — this is the public read.")
+            "" if own else
+            "How he feels isn't scouted: only his own club knows.")
         if own:
             for label, field in (("Morale", "morale"),
                                  ("Happiness", "happiness"),
@@ -93,7 +93,7 @@ class PersonTabs:
         # Character panel (belief bars)
         char, cv = self._panel(
             "Character",
-            "Scout belief for other clubs; exact for your own.")
+            "" if own else "What your scouts believe.")
         for label, field in (("Leadership", "leadership"),
                              ("Determination", "determination"),
                              ("Teamwork", "teamwork"),
@@ -223,11 +223,11 @@ class PersonTabs:
                 context='player_profile/_tab_dynamics')
         self._hero_row(lay, [
             # What goes on in another club's room stays there.
-            ((own and my_tier) or "—", "Room tier", TOKENS["accent_light"]),
-            ((own and fit) or "—", "Coach fit", TOKENS["good"]),
+            ((own and my_tier) or "—", "Place in the room", TOKENS["accent_light"]),
+            ((own and fit) or "—", "With the coach", TOKENS["good"]),
             ((f"{risk:.0%}" if own and isinstance(risk, (int, float))
               else "—"),
-             "Trade-request risk",
+             "Chance he asks out",
              TOKENS["danger"] if isinstance(risk, (int, float))
              and risk >= 0.5 else TOKENS["warn2"]),
             ((f"{chem:.0f}/100" if own and isinstance(chem, (int, float))
@@ -375,7 +375,7 @@ class PersonTabs:
                 if last and last in text:
                     hits.append(text)
             if hits:
-                mv.addWidget(self._section_title("In the Room Feed"))
+                mv.addWidget(self._section_title("Lately in the room"))
                 for h in hits[:5]:
                     mv.addWidget(self._kv("•", h))
         group = safe_call(lambda: rs.player_social_group(p), "",

@@ -398,7 +398,8 @@ class PlayerProfileScreen(PlayTabs, PersonTabs, BaseScreen):
     def _kv(self, k, v):
         lab = QLabel()
         style_text(lab, None, 13, None, extra="background: transparent;")
-        lab.setText(f"<span style='color:{TOKENS['muted']}'>{k}:</span> "
+        mark = "•" if k == "•" else f"{k}:"
+        lab.setText(f"<span style='color:{TOKENS['muted']}'>{mark}</span> "
                     f"<b style='color:{TOKENS['text_strong']}'>{v}</b>")
         lab.setWordWrap(True)
         return lab
@@ -529,8 +530,8 @@ class PlayerProfileScreen(PlayTabs, PersonTabs, BaseScreen):
                    extra="background: transparent;")
         lab.setWordWrap(True)
         v.addWidget(lab)
-        nxt = QLabel(f"Next step: {next_step}")
-        style_text(nxt, "accent_light", 12, 700,
+        nxt = QLabel(next_step[:1].upper() + next_step[1:])
+        style_text(nxt, "muted", 12, None,
                    extra="background: transparent;")
         nxt.setWordWrap(True)
         v.addWidget(nxt)
@@ -1214,7 +1215,7 @@ class PlayerProfileScreen(PlayTabs, PersonTabs, BaseScreen):
                 lambda: getattr(p, "suspension_reason", "") or "", "",
                 context='player_profile/_tab_health'))
             self._kv_rows(mv, [("Suspended",
-                                f"{susp} game(s)" +
+                                f"{susp} game{'' if susp == 1 else 's'}" +
                                 (f" — {reason}" if reason else ""))])
         if own and cond is not None:
             mv.addWidget(AttributeBar("Condition", int(round(cond)),
@@ -1307,7 +1308,7 @@ class PlayerProfileScreen(PlayTabs, PersonTabs, BaseScreen):
                     q, "games_remaining_injured", 0) or 0), 0,
                     context='player_profile/_tab_health')
                 hv.addWidget(self._person_row(
-                    q, f"{n} game(s) out" if n else "out"))
+                    q, f"{n} game{'' if n == 1 else 's'} out" if n else "out"))
         hist_seasons = safe_call(
             lambda: list(getattr(p, "season_history", []) or []), [],
             context='player_profile/_tab_health') or []

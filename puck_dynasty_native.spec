@@ -323,6 +323,7 @@ _ENGINE_ALLOWLIST = [
     "native_ui.widgets.attribute_bar",
     "native_ui.widgets.conversation",
     "native_ui.widgets.league_dots",
+    "native_ui.widgets.league_rank",
     "native_ui.widgets.race_lines",
     "native_ui.widgets.rolling_goals",
     "native_ui.widgets.career_sheet",
