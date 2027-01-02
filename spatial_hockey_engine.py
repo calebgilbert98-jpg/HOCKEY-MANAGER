@@ -144,6 +144,9 @@ class SpatialHockeySim:
     #: GUI thread may add the night to the players' season lines.
     hold_stats = False
     DT = 0.1
+    PASS_ERROR = 0.11        # feet off target per foot beyond 12 (75 hands)
+    REACT_FREE = 0.68        # seconds of read delay the plan cadence covers
+    REACT_SCALE = 1.2
     PLAN_EVERY = 0.75        # plan refresh cadence (reaction lag, perf)
     # Conversion bundle (structural pass4 laneB, qa_struct4_laneB/PREREG;
     # shipped strength = bundle_weak, the only arm in the primary band
@@ -382,6 +385,7 @@ class SpatialHockeySim:
         self._settled_until = {"home":-1.0,"away":-1.0}
         self._prev_plan = {}; self._plans = {}; self._plan_t = 0.0
         self._sense_offset = {}; self._plan_phase = {}
+        self._react = {}         # pid -> (until, old x, old y)
         self._period_dirs = {1: 1.0}
         self._prev_puck_u = {"home":0.0,"away":0.0}
         self._last_regroup = {"home":-99.0,"away":-99.0}
@@ -778,12 +782,29 @@ class SpatialHockeySim:
             self._plan_phase[side] = plan.phase
             for a in men:
                 prof = sense_profile(a.player)
+                # A man who reads the play turns with it; one who doesn't
+                # keeps skating to his old spot for a beat.
+                late = (prof["reaction_lag_s"] - self.REACT_FREE) * self.REACT_SCALE
+                if late > 0.05 and a.role != "G":
+                    self._react[a.pid] = (self.t + late, a.tx, a.ty)
                 sig = prof["anchor_sigma_ft"] * 0.45
                 self._sense_offset[a.pid] = (
                     max(-6.0, min(6.0, self.rng_streams['agents'].gauss(0, sig))),
                     max(-6.0, min(6.0, self.rng_streams['agents'].gauss(0, sig))),
                     prof["puck_side_drift"])
         by_pid = {a.pid: a for a in self.agents if a.on_ice}
+        step_up = None
+        c = self.carrier
+        if c is not None and c.side != side and abs(c.x) < 32.0:
+            # Trap: the man in the wall nearest the puck steps up on it, and
+            # the last man back gives ground instead of being walked.
+            wall = [a for a in men if (plan.assignments.get(a.pid) is not None
+                    and plan.assignments[a.pid].job.startswith("wall_")
+                    and self._dir(side) * (c.x - a.x) > -3.0)]
+            if wall:
+                step_up = min(wall, key=lambda a: math.hypot(a.x-c.x, a.y-c.y))
+                if math.hypot(step_up.x-c.x, step_up.y-c.y) > 13.0:
+                    step_up = None
         for a in men:
             asg = plan.assignments.get(a.pid)
             if asg is None:
@@ -800,7 +821,8 @@ class SpatialHockeySim:
             # Pinch read execution: pinch = close down the wall to the puck;
             # retreat = back to NZ safety. Hold = plan anchor.
             pd = plan.pinch.get(a.pid)
-            if pd is not None and a.role in ("LD", "RD"):
+            if pd is not None and a.role in ("LD", "RD") \
+                    and a.job != "stretch_cover":
                 d = self._dir(side); u_p = d * self.puck_x
                 if pd.action == "pinch" and u_p > 25 and abs(self.puck_y) > 18:
                     tx = self.puck_x - d * 5.0
@@ -808,6 +830,14 @@ class SpatialHockeySim:
                     a.job = "pinch_" + a.job
                 elif pd.action == "retreat" and u_p > 25:
                     tx, ty = d * 14.0, asg.y * 0.5
+            if a is step_up:
+                a.job = "pressure_plus1"; a.priority = 1.2
+                tx = c.x + c.vx * 0.35 - self._dir(side) * 2.0
+                ty = c.y + c.vy * 0.35
+            elif a.job == "safety_weak_d" and c is not None \
+                    and c.side != side:
+                d = self._dir(side)
+                tx = d * max(-62.0, min(d * tx, d * c.x - 24.0))
             # Gap read execution: strong D meets carrier at managed gap.
             if a.job == "gap_strong" and self.carrier is not None \
                     and self.carrier.side != side:
@@ -1531,6 +1561,9 @@ class SpatialHockeySim:
                 # vs a passive (low-aggression) stand the carry is on:
                 # dumping is the cost of not taking the free entry.
                 w *= 0.55 + 0.45 * self.coach[other]["forecheck"]
+                w *= 1.0 + 1.6 * self._trap_grip(c)
+                if self._plays_trap(c.side):
+                    w *= 2.2   # get it deep and get back
                 if self.systems[c.side] is not None and _POSITIONAL and \
                         getattr(self.systems[c.side], "breakout", "") == "bo_direct":
                     w *= 1.5
@@ -1595,6 +1628,9 @@ class SpatialHockeySim:
                     w *= 3.2  # PP entry: carry with numbers
                 if -25 < u < 25 and not lane_closed: w *= 1.45
                 if pressure < 6: w *= 0.55
+                w *= 1.0 - 0.40 * self._trap_grip(c)
+                if u < 25 and self._plays_trap(c.side):
+                    w *= 0.55  # a trap club doesn't gamble off the rush
                 if _mp < 0: w *= 0.30  # PK: clear/outlet, no solo rush
             if late_tied:
                 if name in ("shoot", "cut_middle"):
@@ -1759,7 +1795,7 @@ class SpatialHockeySim:
         legacy 9ft timeout radius now instead of t>2.2. Returns
         True if flight resolved (gain/loose/whistle)."""
         if self._seg_dist(recv.x, recv.y, prev_x, prev_y,
-                          self.puck_x, self.puck_y) < 4.0:
+                          self.puck_x, self.puck_y) < self._reach(recv, 4.0):
             self._pf_swept_gain_count = getattr(
                 self, "_pf_swept_gain_count", 0) + 1
             return self._pf_gain_or_offside(fl, recv)
@@ -1773,7 +1809,7 @@ class SpatialHockeySim:
         if past < 0:
             return False
         if math.hypot(recv.x - self.puck_x,
-                      recv.y - self.puck_y) < 9.0:
+                      recv.y - self.puck_y) < self._reach(recv, 9.0):
             self._pf_plane_gain_count = getattr(
                 self, "_pf_plane_gain_count", 0) + 1
             return self._pf_gain_or_offside(fl, recv)
@@ -1791,12 +1827,69 @@ class SpatialHockeySim:
         self._gain(recv, kind="pass")
         return True
 
+    def _plays_trap(self, side):
+        """A club sitting in the 1-3-1, not one chasing the game late."""
+        return (getattr(self.systems.get(side), "neutral_zone", "")
+                == "nz_trap_131" and self._manpower(side) >= 0
+                and not (self.period >= 3 and self._score_diff(side) < 0))
+
+    def _trap_grip(self, c):
+        """0 = no trap in front of this carrier; about 1 = a set wall of men
+        who read the game; up to 1.5 with the right players, and well under 1
+        with a line that isn't suited to it."""
+        side = "away" if c.side == "home" else "home"
+        if abs(c.x) > 30.0 \
+                or not self._plays_trap(side) \
+                or getattr(self._plans.get(side), "phase", "") != "neutral_defend":
+            return 0.0
+        d = self._dir(c.side)
+        wall = [a for a in self.on_ice(side) if d * (a.x - c.x) > -4.0
+                and d * (a.x - c.x) < 32.0]
+        if len(wall) < 3:
+            return 0.0
+        read = sum(_attr(a.player, "defensive_positioning", "positioning",
+                         "overall") + _attr(a.player, "anticipation",
+                         "hockey_iq", "overall")
+                   for a in wall) / (2.0 * len(wall))
+        return max(0.4, min(1.5, 1.0 + (read - 72.0) * 0.035))
+
+    def _pass_error(self, c, recv, lead):
+        """Where the pass really goes. Hands, pressure and distance decide
+        how far off it is: a short pass is nearly always on the tape, a
+        60-foot one through traffic often isn't."""
+        scale = self.PASS_ERROR
+        if scale <= 0:
+            return lead
+        dist = math.hypot(lead[0] - c.x, lead[1] - c.y)
+        hands = (0.6 * _attr(c.player, "passing", "overall")
+                 + 0.4 * _attr(c.player, "vision", "playmaking", "passing",
+                               "overall")) * c.oop_factor
+        near = min((math.hypot(o.x - c.x, o.y - c.y) for o in
+                    self.on_ice("away" if c.side == "home" else "home")),
+                   default=99.0)
+        skill = max(0.35, min(2.2, 1.0 - (hands - 75.0) * 0.030))
+        sigma = scale * max(0.0, dist - 12.0) * skill
+        if near < 6.0:
+            sigma *= 1.35
+        rng = self.rng_streams["puck"]
+        return (lead[0] + rng.gauss(0.0, sigma),
+                max(-41.0, min(41.0, lead[1] + rng.gauss(0.0, sigma))))
+
+    def _reach(self, a, feet):
+        """Feet of puck ``a`` can handle: soft hands take in a bad pass."""
+        if self.PASS_ERROR <= 0:
+            return feet
+        return feet * max(0.7, min(1.35, 1.0 + (_attr(
+            a.player, "puck_handling", "overall") * a.oop_factor
+            - 69.0) * 0.012))
+
     def _pass_to(self, c, recv):
         if int(getattr(self, "PASSFLIGHT_V3", 0) or 0) >= 1:
             _pf_speed, lead = self._pf_pass_form(c, recv)
         else:
             _pf_speed = 48.0
             lead = (recv.x + recv.vx*0.35, recv.y + recv.vy*0.35)
+        lead = self._pass_error(c, recv, lead)
         self._last_touch = c
         self._last_pass = {"from": c, "to": recv, "t": self.t,
                            "lateral": abs(recv.y - c.y),
@@ -2691,6 +2784,9 @@ class SpatialHockeySim:
                 if d*c.x > 55 and abs(c.y) < 20: rate *= 1.7  # house defence
                 if near.job in ("F1", "F2", "pressure_plus1", "pk_top"):
                     rate *= 0.70 + 0.45 * self.coach[near.side]["forecheck"]
+                grip = self._trap_grip(c)
+                if grip > 0:
+                    rate *= 1.0 + 1.3 * grip
                 if near.job == "F2":
                     rate *= 1.18  # second hunter seals the reverse
                 if abs(c.y) > 28: rate += 0.25       # pinned on the wall
@@ -2885,7 +2981,10 @@ class SpatialHockeySim:
                     return
                 for o in opps:
                     if math.hypot(o.x-self.puck_x, o.y-self.puck_y) < 3.2:
-                        p = 0.10
+                        # A defender who reads the play has his stick there.
+                        p = 0.10 * max(0.4, min(1.9, 1.0 + (_attr(
+                            o.player, "anticipation", "hockey_iq",
+                            "overall") * o.oop_factor - 75.0) * 0.030))
                         if self.t < self._settled_until[recv.side]: p *= 0.7
                         if self.rng_streams['puck'].random() < _dl.hazard_probability(p, dt):
                             self.forced_turnovers[o.side] += 1
@@ -2901,7 +3000,8 @@ class SpatialHockeySim:
                         and self._pf_flight_resolve(fl, recv,
                                                     prev_x, prev_y):
                     return
-                if math.hypot(recv.x-self.puck_x, recv.y-self.puck_y) < 4.0 \
+                _reach = self._reach(recv, 4.0)
+                if math.hypot(recv.x-self.puck_x, recv.y-self.puck_y) < _reach \
                         or fl["t"] > 2.2:
                     if math.hypot(recv.x-self.puck_x, recv.y-self.puck_y) < 9.0:
                         # Offside: receiver was already in the zone when a
@@ -3294,7 +3394,15 @@ class SpatialHockeySim:
                     and a is not self.carrier \
                     and a.job not in ("chase", "chase2"):
                 self._nz3_tagup_target(a)
-            dx, dy = a.tx-a.x, a.ty-a.y; dist = math.hypot(dx, dy)
+            dx, dy = a.tx-a.x, a.ty-a.y
+            late = self._react.get(a.pid)
+            if late is not None:
+                if self.t >= late[0] or a is self.carrier or a.changing \
+                        or a.job in ("chase", "chase2"):
+                    del self._react[a.pid]
+                else:
+                    dx, dy = late[1]-a.x, late[2]-a.y
+            dist = math.hypot(dx, dy)
             skating = a.skating
             vmax = (15.0 + skating*0.13) * (1.0 - a.fatigue*0.28)
             vmax *= 0.85 + 0.18 * a.priority
@@ -3317,6 +3425,7 @@ class SpatialHockeySim:
                                   and 0 < d_a * (b.x - a.x) < 20
                                   and abs(b.y - a.y) < 13 for b in men)
                     vmax *= stand if blocked else 1.0
+                    vmax *= 1.0 - 0.16 * self._trap_grip(a)
             if a.role == "G": vmax = 14.0
             # Structure glide: only the chaser/pressure/carrier skate at
             # full speed; everyone else arrives under control and holds

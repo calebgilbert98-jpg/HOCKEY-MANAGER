@@ -508,6 +508,7 @@ _PRIORITY = {
     "pressure_plus1": 1.2, "carrier": 1.1, "F2": 1.1, "gap_strong": 1.1,
     "net_front": 0.9, "point_strong": 0.85, "point_weak": 0.8,
     "weak_side": 0.9, "F3_high": 0.95, "goalie": 1.0,
+    "stretch_cover": 1.2,
 }
 
 
@@ -608,6 +609,16 @@ def _forecheck_spots(systems: TeamSystems, pu: float, pv: float, s: float,
     the middle-side shoulder, forcing the carrier to the wall -- steering
     straight at the puck is how F1 gets walked)."""
     aggr = sit.aggression
+    if systems.neutral_zone == "nz_trap_131" \
+            and systems.forecheck != "forecheck_212_swarm" \
+            and sit.manpower >= 0 and not sit.goalie_pulled_us:
+        # A trap club doesn't chase a controlled breakout: one man steers it
+        # to a side and the other four are already sitting in the middle.
+        return [_sp("F1", max(44.0, pu - 16), pv * 0.45, _F),
+                _sp("wall_strong_wing", 12, s * 28, _F),
+                _sp("wall_weak_wing", 10, -s * 28, _F),
+                _sp("wall_strong_d", 6, s * 5, _D),
+                _sp("safety_weak_d", -22, -s * 5, _D)]
     f1 = _sp("F1", pu - 3, pv - s * 6, _F)
     if systems.forecheck == "forecheck_212_swarm":
         # 2-1-2: second hunter deep (net-front / weak post seals the
@@ -634,6 +645,29 @@ def _forecheck_spots(systems: TeamSystems, pu: float, pv: float, s: float,
             _sp("point_weak", max(BLUE_U - 4, pu - 58), -s * 14, _D)]
 
 
+def _safety_first(systems: TeamSystems, sit: Situation) -> bool:
+    """A trap club attacks with two and keeps three back, until it is
+    chasing the game in the third."""
+    return (systems.neutral_zone == "nz_trap_131"
+            and systems.forecheck != "forecheck_212_swarm"
+            and sit.manpower == 0 and not sit.goalie_pulled_us
+            and not (sit.score_diff < 0 and sit.period >= 3))
+
+
+def _mark_stretch_man(spots: List[Spot], opps: List[_Rec]) -> List[Spot]:
+    """The last defenceman backs up to stay goal-side of a forward who has
+    slipped in behind him. Without this a stretch pass was a breakaway."""
+    d_spots = [sp for sp in spots if sp[3] == _D]
+    deep = min((o for o in opps if o.is_forward), key=lambda o: o.u, default=None)
+    if not d_spots or deep is None:
+        return spots
+    last = min(d_spots, key=lambda sp: sp[1])
+    if deep.u > last[1] - 3.0:
+        return spots
+    return [("stretch_cover", max(-60.0, deep.u - 7.0), deep.v * 0.75, *sp[3:])
+            if sp is last else sp for sp in spots]
+
+
 def _nz_defend_spots(systems: TeamSystems, pu: float, pv: float, s: float,
                      sit: Situation) -> List[Spot]:
     if sit.manpower < 0:
@@ -646,11 +680,11 @@ def _nz_defend_spots(systems: TeamSystems, pu: float, pv: float, s: float,
         # 1-3-1: centre angles at the red line, wall of three across the
         # neutral zone (both wingers + strong D stepping up), weak D back
         # middle. The carry dies at the wall; the dump-in is conceded.
-        return [_sp("F1", 17, s * 7, _F),
-                _sp("wall_strong_wing", -3, s * 30, _F),
-                _sp("wall_weak_wing", -3, -s * 30, _F),
-                _sp("wall_strong_d", -5, s * 9, _D),
-                _sp("safety_weak_d", -31, -s * 7, _D)]
+        return [_sp("F1", 6, s * 9, _F),
+                _sp("wall_strong_wing", -14, s * 27, _F),
+                _sp("wall_weak_wing", -16, -s * 24, _F),
+                _sp("wall_strong_d", -18, s * 6, _D),
+                _sp("safety_weak_d", -42, -s * 6, _D)]
     if systems.neutral_zone == "nz_counterpress":
         # Counter-press: pinch the walls at the breakout's inception.
         return [_sp("F1", pu - 3, pv - s * 6, _F),
@@ -678,21 +712,21 @@ def _breakout_spots(systems: TeamSystems, pu: float, pv: float, s: float,
     partner D is the reverse / net-front outlet."""
     if systems.breakout == "bo_stretch":
         return [_sp("boards_wing", -50, s * BOARDS_LANE_V, _F),
-                _sp("stretch_wing", -6, -s * 26, _F),
-                _sp("centre_support", -58, s * 6, _F),
+                _sp("stretch_wing", -20, -s * 26, _F),
+                _sp("centre_support", -66, s * 6, _F),
                 _sp("partner_d", -80, -s * 16, _D),
                 _sp("weak_d_outlet", -66, -s * 28, _D)]
     if systems.breakout == "bo_direct":
-        return [_sp("boards_wing", -52, s * BOARDS_LANE_V, _F),
-                _sp("boards_wing_weak", -46, -s * BOARDS_LANE_V, _F),
-                _sp("centre_support", -62, s * 4, _F),
+        return [_sp("boards_wing", -44, s * BOARDS_LANE_V, _F),
+                _sp("boards_wing_weak", -33, -s * 24, _F),
+                _sp("centre_support", -56, s * 4, _F),
                 _sp("partner_d", -81, -s * 14, _D),
                 _sp("weak_d_outlet", -70, -s * 26, _D)]
     # Controlled (default): short support triangle, weak winger cuts to the
     # middle lane so the exit has numbers, not three men on one wall.
-    return [_sp("boards_wing", -51, s * BOARDS_LANE_V, _F),
-            _sp("middle_wing", -42, -s * 15, _F),
-            _sp("centre_support", -66, s * 7, _F),
+    return [_sp("boards_wing", -44, s * BOARDS_LANE_V, _F),
+            _sp("middle_wing", -32, -s * 15, _F),
+            _sp("centre_support", -60, s * 7, _F),
             _sp("partner_d", -82, -s * 13, _D),
             _sp("weak_d_outlet", -72, -s * 27, _D)]
 
@@ -852,6 +886,13 @@ def _shape_spots(phase: str, systems: TeamSystems, pu: float, pv: float,
         # second wave (ledger: PP spent 61% of segment time in own DZ;
         # trailers 35-46 ft back left the carrier alone vs the stand).
         pp = sit.manpower > 0
+        if _safety_first(systems, sit):
+            # Two go, three stay above the puck.
+            return [_sp("lane_strong", min(23.0, base + 14), s * 32, _F),
+                    _sp("lane_weak", min(14.0, base - 4), -s * 28, _F),
+                    _sp("centre_trailer", min(8.0, base - 20), s * 4, _F),
+                    _sp("trail_d_strong", base - 38, s * 16, _D),
+                    _sp("trail_d_weak", base - 48, -s * 12, _D)]
         return [_sp("lane_strong", min(23.0, base + 16 + stretch), s * 32, _F),
                 _sp("lane_weak", min(23.0, base + 12 + stretch), -s * 32, _F),
                 # Trailer 9 ft back (was 14): drop-pass second wave
@@ -871,6 +912,15 @@ def _shape_spots(phase: str, systems: TeamSystems, pu: float, pv: float,
     if pu > BLUE_U:
         # OZ loose: support lane weak-side of the battle, F3 high,
         # D at the points. Nobody else below the dots.
+        if systems.neutral_zone == "nz_trap_131" \
+                and systems.forecheck != "forecheck_212_swarm" \
+                and sit.manpower <= 0 and not sit.goalie_pulled_us:
+            # One man on the puck; the rest are on their way to the wall.
+            # It costs a trap club second chances and saves it odd-man rushes.
+            return [_sp("loose_support", max(32.0, pu - 34), -s * 12, _F),
+                    _sp("F3_high", 32, s * 6, _F),
+                    _sp("point_strong", 24, s * 22, _D),
+                    _sp("point_weak", 14, -s * 12, _D)]
         return [_sp("loose_support", max(38.0, pu - 16), -s * 14, _F),
                 _sp("F3_high", 52, s * 4, _F),
                 _sp("point_strong", 33, s * POINT_V, _D),
@@ -920,6 +970,13 @@ def plan_team(direction: float, skaters: Iterable[Any], puck: Any,
     phase = classify_phase(pu, puck.possession, d * puck.vx,
                            puck.possession_age, sit.manpower)
     recs = _records(skaters, d)
+    # A club that sets up in the neutral zone is set as soon as four men are
+    # back behind the puck; it doesn't keep sprinting to its own net.
+    if phase in ("backcheck", "rush_defend") and abs(pu) <= BLUE_U \
+            and sit.manpower >= 0 \
+            and sys_.neutral_zone in ("nz_trap_131", "nz_counterpress") \
+            and sum(1 for r in recs if r.role != "G" and r.u < pu - 2.0) >= 4:
+        phase = "neutral_defend"
     goalie_rec = next((r for r in recs if r.role == "G"), None)
     recs = [r for r in recs if r.role != "G"]
     opps = _records(opponents, d) if opponents else []
@@ -930,6 +987,8 @@ def plan_team(direction: float, skaters: Iterable[Any], puck: Any,
         if puck.possession == "us" else None
     spots = _shape_spots(phase, sys_, pu, pv, s, sit, opps,
                          carrier.role if carrier else "")
+    if pu > BLUE_U and phase in ("forecheck", "loose"):
+        spots = _mark_stretch_man(spots, opps)
 
     # Loose puck: exactly one chaser per team, chosen by arrival time.
     # Everyone else keeps the zone structure -- the anti-bees rule with a
@@ -1205,7 +1264,7 @@ def breakout_options(direction: float, carrier: Any, teammates: Iterable[Any],
                        "skate behind the net, change the side of attack"))
     chip_score = 4.0 + (16.0 if pressure < 8 else 0.0)
     if sys_.breakout == "bo_direct":
-        chip_score += 7.0
+        chip_score += 4.0
     opts.append(Option("chip_out", round(chip_score, 2), -6.0, s * 34.0, None,
                        "off the glass and out; concede possession, not a goal"))
     if sit.manpower < 0:
@@ -1314,7 +1373,7 @@ def carrier_options(direction: float, carrier: Any, teammates: Iterable[Any],
     if -BLUE_U < c.u < BLUE_U + 18:
         dump = 6.0 + ahead * 3.4 + support * 1.6
         if sys_.breakout == "bo_direct":
-            dump += 5.0
+            dump += 2.5
         if c.u < 0:
             dump -= 16.0               # icing: free faceoff against
         opts.append(Option("dump_in", round(dump, 2), 88.0, s * 30.0, None,

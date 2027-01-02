@@ -4,6 +4,9 @@ All notable changes to Puck Dynasty are documented here. Dates are in
 America/Halifax time.
 
 ## [Unreleased]
+- Watch shows each club's system. A trap club sends one man after the puck and lines three up across centre ice; both clubs shoot less. It works best with players who read the game and defend well, and it opens up when it is behind in the third.
+- Watch: skill shows. Passes miss by more from poor passers, good hands take in bad ones, sharp readers pick off passes and get to their spot sooner.
+- Watch: clubs using the stretch breakout no longer outshoot everyone two to one. Defencemen back up to cover the stretch man, and the other breakouts get out of their own end more easily.
 
 ## [0.26.119] - 2027-01-01
 - Fights happen in quick sims, full sims and watched games by the same rules. Physicality, tired legs, morale and bad blood decide who wins, the winner's bench gets a lift, and both men take five minutes.
