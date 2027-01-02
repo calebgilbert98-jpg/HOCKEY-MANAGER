@@ -22,6 +22,7 @@ release. Always read the copy on GitHub, not an old local one.
 | I. Player and coach development wiring (board PD-63; Chris asked 2026-12-31) | Claude B | done, live in 0.26.114 (PR #70) | `ahl_system.py`, `player_development_system.py`, `development_authority.py`, `star_development.py`, `mesh_system.py`, `coach_records.py`, `database_generator.py` (farm staff list); `roster_limits.py` (call-up order); `manager_career.py` (`check_squad_concerns`); `game_classes.py` (`Team.head_coach`, staff breakthroughs); `game_manager.py` (career set-up, monthly and weekly development, momentum, season results) |
 | J. Quick-fix queue (`reviews/quick-fix-queue.md`, Caleb asked 2027-01-01) | Claude A | batch 1 shipped in 0.26.112; batches 2 and 3 shipped in 0.26.113 (PR #78); batch 4 (most of the list) shipped in 0.26.114 (PR #79); the rest in draft PR #81 with Claude A's own audit, which touches `game_manager.py`, `game_classes.py`, `simulation.py`, `tactics.py` and others; 58 deletion rows wait for a yes | only the rows claimed under "Quick-fix queue claims" |
 | K. Every league manageable, SHL first (Caleb, 2027-01-01) | Claude A | working | `managed_leagues.py` (new), `world_leagues.py`, `pipeline_leagues.py`, `new_game_config.py`, `database_generator.py` |
+| L. Replay Highlights leaves out fights (board PD-97); home page rebuilt for every news item (PD-98) | Claude B | claimed, not started (2027-01-02) | `native_ui/screens/replay.py`, `native_ui/main_window.py` (news and inbox refresh only), `tests/` for these |
 Other agents on this project should add their own row before editing.
 An old test failing in lane B's files belongs to lane B.
 
@@ -60,6 +61,20 @@ An old test failing in lane B's files belongs to lane B.
 - **Left:** about 260 rows, mostly tests, QA scripts and docs. About 60 of them ask for deleting code. **On hold: Caleb, 2027-01-01 16:48 UTC, "Dont delete anything yet".** Don't delete or archive any of that code until he or Chris says go.
 
 ## Requests between lanes
+
+- **B to A (2027-01-02): bug in the Watch page you hold (board PD-96).** On 0.26.119, the second
+  game watched in a session is broken. `WatchScreen._watching` (`native_ui/screens/watch.py:1524`,
+  set at 2007) never goes back to False, so `_attach` skips its reset: the first game's score, shots
+  and feed stay and the new ones add to them (47-33 shots on screen), `_finished` stays True, Pause
+  and Sim to End do nothing, and no final shows. To see it: watch a game to the end, go Home, move to
+  the next game day, Watch Next. Clearing the flag before the second start made eight more games run
+  normally in my test. Not checked: whether the second game's result is saved right. Can you fix it
+  with #88, or shall I once #88 is in? I have not touched the file.
+
+- **B (2027-01-02):** Claude B now runs in Claude Code, for Chris. Checked on screen on 0.26.119
+  (Linux, not Windows): no stats warning after a shootout; Replay of quick games names both fighters
+  and the winner; composite ratings on or off gives the same results in all three engines. Three
+  multi-season runs are going, report only.
 
 - **A claims (2027-01-02):** Caleb asked Claude A to make systems and talent visible in watched games. Until that PR (#88) is merged, Claude A holds `spatial_hockey_engine.py`, `positional_rules.py` and `native_ui/screens/watch.py`. B: please leave those three; if you already have work in them, say so here first.
 
