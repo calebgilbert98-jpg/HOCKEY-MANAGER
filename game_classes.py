@@ -1737,6 +1737,19 @@ class Player:
         # schedule (faster, earlier peak), not a grinder's.
         g = ((getattr(self, "true_potential_grade", "") or
               self.potential_grade) or "C").strip().upper()
+        # A player whose own play has lifted his ceiling grows like the
+        # player he is becoming, for as long as his old grade would have.
+        import development_authority as _da
+        if _da.outgrew_his_grade(self):
+            import potential_bands as _pb
+            now = self.GRADE_DEVELOPMENT.get(
+                _pb.cap_to_grade(self._potential_cap()))
+            was = self.GRADE_DEVELOPMENT.get(g)
+            if now and was:
+                return {"development_speed": max(
+                            now["development_speed"],
+                            was["development_speed"]),
+                        "peak_age": max(now["peak_age"], was["peak_age"])}
         return self.GRADE_DEVELOPMENT.get(g,
                self.GRADE_DEVELOPMENT.get(g[:1], {"development_speed": 0.8,
                                                  "peak_age": 28}))
@@ -1926,6 +1939,13 @@ class Player:
             goalie_shift = 2
         peak_age = dev["peak_age"] + peak_shift + goalie_shift
         band_age = self.age - goalie_shift
+        # A season of seized chances keeps him growing past his usual peak.
+        try:
+            if (_da_eos.lift_this_season(self) >= 2.0
+                    and self.age - goalie_shift <= 31):
+                peak_age = max(peak_age, self.age)
+        except Exception:
+            pass
 
         # Development closes a fraction of the gap to the player's ceiling
         # each year: prospects surge, established players refine slowly.
@@ -4502,7 +4522,8 @@ class EmailMessage:
 _DECISION_MAIL = frozenset({
     "staff_renewal", "trade_offer", "trade_counter", "rfa_qualifying",
     "offer_sheet_trade_alt", "offer_sheet_match", "contract_counter",
-    "buyout_window", "arbitration_walkaway", "media_fine_response"})
+    "buyout_window", "arbitration_walkaway", "media_fine_response",
+    "fallout"})
 
 
 def _awaits_decision(msg):

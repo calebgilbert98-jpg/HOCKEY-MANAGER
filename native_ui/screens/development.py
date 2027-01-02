@@ -88,6 +88,21 @@ class DevelopmentScreen(BaseScreen):
         self._pipeline_lay.setContentsMargins(0, 0, 0, 0)
         self._pipeline_lay.setSpacing(8)
         self._content.addWidget(self._pipeline_host)
+        # Who has a chance in front of him, and who took it.
+        self._chance_host = QGroupBox()
+        self._chance_host.setProperty("untitled", "true")
+        chance_lay = QVBoxLayout(self._chance_host)
+        chance_lay.setSpacing(8)
+        head = QLabel("Taking their chance")
+        head.setObjectName("panel-title")
+        chance_lay.addWidget(head)
+        chance_lay.addWidget(self._dim(
+            "Playing above his level makes a player better and lifts his "
+            "potential, most of all after a call-up or in a bigger role. "
+            "Judged against what players with his rating produce, about "
+            "every 10 games.", 12))
+        self._chance_list = self._list_widget(self._chance_host)
+        self._content.addWidget(self._chance_host)
         cols = QHBoxLayout()
         cols.setSpacing(12)
         self._col_left = QVBoxLayout()
@@ -1657,6 +1672,47 @@ class DevelopmentScreen(BaseScreen):
             self._prospects_list.addWidget(w)
 
     # ------------------------------------------------------------------
+    # section: who is taking his chance
+    # ------------------------------------------------------------------
+    def _refresh_chances(self):
+        self._clear(self._chance_list)
+        import development_authority as _da
+        _gm, team = self._gm_team()
+        roster, ahl, _prospects = self._squads()
+        rows = []
+        for p in list(roster) + list(ahl):
+            m = _da.moment_of(p)
+            if not m.get("log"):
+                continue
+            e = m["log"][-1]
+            # This season's, or last season's while the summer lasts.
+            if int(getattr(p, "age", 0) or 0) - int(e.get("age", 0)) > 1:
+                continue
+            rows.append((str(e.get("when") or ""), p, e))
+        rows.sort(key=lambda r: r[0], reverse=True)
+        for _when, p, e in rows[:6]:
+            line = QLabel(f"{getattr(p, 'full_name', '?')} "
+                          f"({self._ovr(p)} OVR): {_da.moment_line(e)}"
+                          + (" Potential raised." if e.get("noticed") else ""))
+            line.setWordWrap(True)
+            style_text(line, "danger" if e["kind"] == "slipped" else "good", 13)
+            self._chance_list.addWidget(line)
+        waiting = _da.club_chances(team) if team is not None else []
+        for p, chance, gp, runs, pts in waiting[:8]:
+            goalie = getattr(getattr(p, "primary_position", None),
+                             "name", "") == "GOALIE"
+            got = ("" if goalie else
+                   f", {pts} point{'s' * (pts != 1)}")
+            self._chance_list.addWidget(self._dim(
+                f"{getattr(p, 'full_name', '?')} ({self._ovr(p)} OVR): "
+                f"{'called up' if chance == 'call-up' else 'playing a bigger role than his rating'}"
+                f", {min(gp, runs)} of {runs} games into this look{got}.", 13))
+        if not rows and not waiting:
+            self._chance_list.addWidget(self._dim(
+                "Nobody has one yet. Call a player up, or play him above "
+                "his usual spot, and his next stretch shows here.", 13))
+
+    # ------------------------------------------------------------------
     # section: development authority ledger (Item 9)
     # ------------------------------------------------------------------
     def _refresh_authority(self):
@@ -1748,6 +1804,7 @@ class DevelopmentScreen(BaseScreen):
             self._render_pos_fam()
             self._refresh_offseason()
             self._refresh_analytics()
+            self._refresh_chances()
             self._refresh_authority()
             self._refresh_prospects()
             young = [p for p, _sq in self._all_players

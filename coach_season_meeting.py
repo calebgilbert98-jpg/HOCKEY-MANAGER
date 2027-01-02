@@ -1300,6 +1300,12 @@ def resolve_ai_season_meeting(team: Any, league: Any = None,
         approach = matching_identity(team)
         notes = _ai_deployer_notes(team, coach, expectation, assessment,
                                    lines_owner, tactics_owner, stance)
+        try:
+            import room_talk
+            room_talk.ai_settle(team, coach, getattr(
+                league, "current_date", None))
+        except Exception:
+            pass
         return store_mandate(team, {
             "season": int(season_year),
             "expectation": expectation,

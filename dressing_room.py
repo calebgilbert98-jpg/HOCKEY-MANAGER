@@ -1633,6 +1633,8 @@ def integration_of(team: Any, player: Any) -> int:
         played = 0
     base = 25 if clique_of(team, player) is None else 60
     from reputation_system import who_he_knows
+    from second_career import room_voice
+    base += 6 * room_voice(team)        # an assistant GM who was one of them
     return _clamp(base + 15 * who_he_knows(player, team)[0] + played * 8,
                   0, 100)
 
@@ -1676,6 +1678,7 @@ def _event_player_names(event: Any):
 def cascade_on_press(team: Any, event: Any,
                      response_choice: str) -> List[str]:
     """Press answers ripple through the room -- individuals AND groups."""
+    import fallouts
     lines: List[str] = []
     roster = _roster(team)
     if not roster:
@@ -1699,10 +1702,12 @@ def cascade_on_press(team: Any, event: Any,
     if rc == "critical" and target is not None:
         _bump(target, -6)
         _clique_bump(target, -3)
+        fallouts.said_in_public(team, target, rc)
         lines.append(f"You hung {_name(target)} out to dry. His group noticed.")
     elif rc == "supportive" and target is not None:
         _bump(target, 4)
         _clique_bump(target, 2)
+        fallouts.said_in_public(team, target, rc)
         lines.append(f"Backing {_name(target)} publicly lifted his corner of the room.")
     elif rc == "confident":
         for p in roster:
@@ -1722,6 +1727,7 @@ def cascade_on_press(team: Any, event: Any,
         if target is not None:
             _bump(target, -4)
             _clique_bump(target, -2)
+            fallouts.said_in_public(team, target, rc)
         for p in roster:
             _bump(p, _leader_dampen(team, p, -1))
         lines.append("A controversial answer always costs someone in the room.")
@@ -1839,6 +1845,11 @@ def talk_taste(team: Any, player: Any, speaker: str = "coach"):
             pull = {t: v - 1 - (heard == "Quit on coach")
                     for t, v in pull.items()}
             words = "Has stopped listening to the coach"
+        import fallouts
+        if any(p is player for p in fallouts.open_ones(
+                team, "coach", fallouts.MEETING)):
+            pull = {t: v - 1 for t, v in pull.items()}
+            words = "At odds with the coach"
     return {t: max(-2, min(2, v)) for t, v in pull.items()}, words
 
 
@@ -1872,7 +1883,8 @@ def give_talk(team: Any, tone: str, context: Dict[str, Any],
         speaker_inf = influence_of(cap) if cap is not None else 50
         speaker_name = _name(cap) if cap is not None else "the captain"
     else:
-        speaker_inf = _coach_influence(team)
+        import fallouts
+        speaker_inf = _coach_influence(team) - fallouts.talk_weight(team)
         speaker_name = "the coach"
 
     fit = talk_fit(tone, score_state, situation, context.get("rival"),
@@ -1927,6 +1939,10 @@ def give_talk(team: Any, tone: str, context: Dict[str, Any],
                 raised = raised or change > 0
         if raised:
             _rs.use_action(team, "talk_lift")
+        if speaker == "captain" and outcome == "landed":
+            import fallouts     # a captain who is heard settles people
+            for p in fallouts.open_ones(team):
+                fallouts.calm(p, 5)
 
     record = {"tone": tone, "speaker": speaker, "speaker_name": speaker_name,
               "outcome": outcome, "boost": boost, "note": note,
@@ -3919,7 +3935,7 @@ def fire_coach(team: Any, reason: str = "fired",
             pass
     import fan_sentiment
     fan_sentiment.nudge_for_coaching_change(
-        team, was_fired=True, current_date=date_str or None)
+        team, was_fired=True, current_date=date_str or None, coach=coach)
     entry = remember_coach(coach, team, reason=reason, date_str=date_str)
     cname = entry["name"]
     roster = _roster(team)
@@ -4074,7 +4090,9 @@ def hire_coach(team: Any, candidate: Dict[str, Any],
     try:
         team.head_coach = coach
         coach.shelf_weeks = 0
-        coach.gm_trust = 70  # a new voice gets a clean ledger
+        # A new voice gets a clean ledger, unless he knows the GM.
+        from second_career import starting_trust
+        coach.gm_trust = starting_trust(coach, team)
         coach.hire_date = str(date_str)[:10]  # the leash starts now
     except Exception:
         pass
@@ -4932,7 +4950,9 @@ def ai_coach_evaluation(team, date_str="", league=None, app=None, rng=None):
     if _reprieve_cooling_down(dr, date_str):
         out["note"] = "reprieve cooling down"
         return out
-    if trust < _COACH_FIRE_TRUST and gap < -_COACH_FIRE_PACE_GAP:
+    from second_career import leash
+    if trust < _COACH_FIRE_TRUST - leash(coach, team) \
+            and gap < -_COACH_FIRE_PACE_GAP:
         stayed, p, pitch = coach_reprieve_roll(coach, team, rng=rng)
         out["reprieve_p"] = p
         out["pitch"] = pitch
@@ -5024,9 +5044,11 @@ def coach_hot_seat_check(team, date_str="", league=None):
     trust, gap = _apply_coach_trust_drift(coach, team, league, pace, expected)
     protected, why = _coach_is_protected(coach, team, league, date_str,
                                          expectation)
+    from second_career import leash
     hot = (not protected
            and not _reprieve_cooling_down(dr, date_str)
-           and trust < _COACH_FIRE_TRUST and gap < -_COACH_FIRE_PACE_GAP)
+           and trust < _COACH_FIRE_TRUST - leash(coach, team)
+           and gap < -_COACH_FIRE_PACE_GAP)
     if not hot:
         dr["coach_hot_seat"] = None
         dr.pop("coach_hot_seat_surfaced", None)

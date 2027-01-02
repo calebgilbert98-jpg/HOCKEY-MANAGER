@@ -179,7 +179,8 @@ def _fmt_salary(v):
 
 AMBITION_LABELS = {"cup": "Stanley Cup", "money": "Money",
                    "ice_time": "Ice Time", "stability": "Stability",
-                   "home": "Hometown"}
+                   "home": "Hometown",
+                   "good_life": "Good Life"}
 PERSONALITY_LABELS = ("Model professional", "Even-keeled", "Emotional",
                       "Fiery", "Volatile")
 ARCHETYPE_NAMES = (

@@ -34,7 +34,8 @@ class PersonTabs:
               if rs else {})
         amb_labels = {"cup": "Stanley Cup", "money": "Money",
                       "ice_time": "Ice Time", "stability": "Stability",
-                      "home": "Hometown"}
+                      "home": "Hometown",
+                      "good_life": "Good Life"}
         amb = amb_labels.get(safe_call(
             lambda: getattr(p, "ambition", ""), "",
             context='player_profile/_tab_personality') or "", "")
@@ -90,6 +91,10 @@ class PersonTabs:
         self._finish_panel(sv, "Results, his role and ice time move his "
                                "morale. Loyalty is how hard he is to lure "
                                "away.")
+        import hockey_families as _families
+        _kin = safe_call(lambda: _families.family_lines(
+            p, getattr(self.game, "league", None)), [],
+            context="player_profile/family") or []
         # Character panel (belief bars)
         char, cv = self._panel(
             "Character",
@@ -103,12 +108,14 @@ class PersonTabs:
                              ("Coachability", "coachability"),
                              ("Adaptability", "adaptability"),
                              ("Consistency", "consistency"),
-                             ("Big Games", "important_matches"),
+                             ("Big Game Player", "important_matches"),
                              ("Confidence", "confidence"),
                              ("Focus", "focus")):
             bar = self._belief_bar(p, label, field)
             if bar is not None:
                 cv.addWidget(bar)
+        if _kin:
+            self._kv_rows(cv, [tuple(line.split(": ", 1)) for line in _kin])
         traits = [str(t).replace("_", " ").title() for t in (safe_call(
             lambda: list(getattr(p, "traits", []) or []), [],
             context='player_profile/_tab_personality') or [])]

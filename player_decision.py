@@ -39,8 +39,10 @@ AMBITION_ICE = "ice_time"       # wants a bigger role / top-six minutes
 AMBITION_STABILITY = "stability"  # loyal lifer: stay, security, comfort
 AMBITION_HOME = "home"          # wants to play at/near home
 
+AMBITION_LIFE = "good_life"     # he made it: sunshine, low tax, paid well
+
 AMBITIONS = (AMBITION_CUP, AMBITION_MONEY, AMBITION_ICE,
-             AMBITION_STABILITY, AMBITION_HOME)
+             AMBITION_STABILITY, AMBITION_HOME, AMBITION_LIFE)
 
 # Per-ambition weights over the appeal factors. Each row sums ~1.0; the
 # bad-blood cost is subtractive on top (a veto, not a preference).
@@ -55,6 +57,8 @@ _WEIGHTS = {
                              home=0.05, people=0.15),
     AMBITION_HOME:      dict(money=0.20, cup=0.10, ice=0.10, stay=0.15,
                              home=0.30, people=0.10),
+    AMBITION_LIFE:      dict(money=0.42, cup=0.05, ice=0.10, stay=0.18,
+                             home=0.10, people=0.15),
 }
 
 
@@ -109,6 +113,11 @@ def _roll_ambition(player, rng=None) -> str:
         w = {AMBITION_CUP: 34.0, AMBITION_STABILITY: 24.0,
              AMBITION_MONEY: 16.0, AMBITION_HOME: 16.0,
              AMBITION_ICE: 10.0}
+    # Some already live their dream and want a good life with it. The
+    # driven ones hardly ever do.
+    drive = float(_stat(player, "determination", 70))
+    w[AMBITION_LIFE] = (3.0 if age <= 24 else 9.0 if age <= 30 else 13.0) \
+        * max(0.2, min(2.2, 1.0 + (70.0 - drive) / 25.0))
     # Talent/role lean: a lean, never a lock.
     if ovr >= 86 and age >= 25:
         w[AMBITION_CUP] *= 1.35; w[AMBITION_MONEY] *= 1.25
@@ -375,7 +384,6 @@ def _people_pull(player, team) -> Tuple[float, List[str]]:
                 continue
             if pid in fam:
                 score += 0.20
-                reasons.append(f"his family ({nm}) is there")
                 continue
             v = rels.get(pid, 0)
             if v >= 60:
@@ -480,10 +488,17 @@ def contract_appeal(player, team, aav: int, years: int, *,
 
     # --- money + term security -------------------------------------------
     ratio = (aav / max(1, market))
+    import where_to_live
+    try:
+        place, place_reason = where_to_live.pull(player, team)
+        place_care = where_to_live.care(player)
+        kept = ratio * where_to_live.take_home(team)   # after tax
+    except Exception:
+        place, place_reason, place_care, kept = 0.5, "", 0.0, ratio
     # BUG-021: the old curve ((ratio-0.65)/0.65) left money_score at 0.54 for
     # a full-market offer and let 50%-of-market offers ride on the other
     # parts -- UFAs signed at half price ~1 in 3. Full market now scores 1.0.
-    money_score = max(0.0, min(1.2, (ratio - 0.55) / 0.45))
+    money_score = max(0.0, min(1.2, (kept - 0.55) / 0.45))
     ideal = 7 if age <= 26 else 5 if age <= 30 else 3
     term_score = max(0.0, 1.0 - abs(years - ideal) / 6.0)
     if years >= 4 and age <= 30:
@@ -547,6 +562,11 @@ def contract_appeal(player, team, aav: int, years: int, *,
 
     # --- hometown ------------------------------------------------------------
     home_pull, home_reason = _hometown_pull(player, team)
+    try:                        # the next best thing to his own city
+        if home_pull < 0.6 and where_to_live._home(player, team)[0] >= .2:
+            home_pull = 0.6
+    except Exception:
+        pass
     parts["home"] = home_pull
     if home_reason:
         reasons.append(home_reason)
@@ -558,6 +578,24 @@ def contract_appeal(player, team, aav: int, years: int, *,
 
     # --- weighted sum, then the bad-blood veto ---------------------------------
     appeal = sum(w[k] * parts.get(k, 0.5) for k in w)
+    # Where he would live, for as much of the decision as it is to him.
+    appeal = (1.0 - place_care) * appeal + place_care * place
+    from hockey_families import kin_at
+    kin, kin_words = kin_at(player, team)
+    if kin:                     # whatever his ambition
+        appeal += .09 * kin
+        if kin_words not in reasons:
+            reasons.insert(0, kin_words)
+    import star_pacts
+    plan, plan_words = star_pacts.pull(player, team, league)
+    if plan:
+        appeal += .16 * plan
+        reasons.insert(0, plan_words)
+    if place_reason:
+        if place_care >= .12:       # one of the big reasons for him
+            reasons.insert(0, place_reason)
+        else:
+            reasons.append(place_reason)
     blood_cost, blood_reason = _rival_move_cost(player, current_team, team, app)
     if blood_reason:
         reasons.append(blood_reason)

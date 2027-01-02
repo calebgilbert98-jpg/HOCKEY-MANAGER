@@ -89,7 +89,11 @@ def sentiment_baseline(team: Any) -> float:
         pct = _recent_win_pct(team)
         if pct is None:
             return 60.0
-        return max(15.0, min(95.0, 60.0 + (pct - 0.5) * 70.0))
+        slope = 70.0
+        if pct < 0.5:           # a hockey town takes losing harder
+            from where_to_live import spotlight
+            slope *= spotlight(team) ** 1.5
+        return max(15.0, min(95.0, 60.0 + (pct - 0.5) * slope))
     except Exception:
         return 60.0
 
@@ -119,6 +123,9 @@ def nudge_fan_sentiment(team: Any, delta: float, reason: str = "",
     """Apply drift-to-today, then a discrete nudge. Returns the new value."""
     try:
         value = get_fan_sentiment(team, current_date)
+        if float(delta or 0.0) < 0.0:
+            from where_to_live import spotlight
+            delta = float(delta) * spotlight(team)
         value = max(0.0, min(100.0, value + float(delta or 0.0)))
         team.fan_sentiment = value
         iso_now = _today_iso(current_date)
@@ -255,7 +262,8 @@ def nudge_for_signing(team: Any, player_tier: str = "depth",
 
 
 def nudge_for_coaching_change(team: Any, was_fired: bool = True,
-                               current_date: Any = None) -> float:
+                               current_date: Any = None,
+                               coach: Any = None) -> float:
     """Fan reaction to a coaching change. Never raises.
 
     Firing a coach when fans are furious = relief (+). Firing when fans
@@ -263,6 +271,8 @@ def nudge_for_coaching_change(team: Any, was_fired: bool = True,
     """
     try:
         sentiment = get_fan_sentiment(team, current_date)
+        from second_career import backing
+        ours = backing(coach, team)     # a legend, a local boy
         if was_fired:
             # If fans were furious, firing is relief. If happy, it's anger.
             if sentiment < 30:
@@ -273,9 +283,12 @@ def nudge_for_coaching_change(team: Any, was_fired: bool = True,
                 delta = -8.0  # "Why did you fire a winning coach?!"
             else:
                 delta = -2.0
-            return nudge_fan_sentiment(team, delta, "coach fired", current_date)
+            return nudge_fan_sentiment(team, delta - 7.0 * ours,
+                                       "coach fired", current_date)
         else:
-            return nudge_fan_sentiment(team, 3.0, "new coach hired", current_date)
+            return nudge_fan_sentiment(
+                team, 3.0 + 7.0 * ours, "one of our own behind the bench"
+                if ours >= .4 else "new coach hired", current_date)
     except Exception:
         return DEFAULT_SENTIMENT
 

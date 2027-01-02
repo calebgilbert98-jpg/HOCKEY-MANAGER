@@ -184,6 +184,8 @@ class SpatialHockeySim:
     REBOUND_SPILL_SPEED = 26.0      # ft/s (legacy 28 into the slot)
     SHOOT_W = 2.8              # shooting against every other choice
     SHOT_SPREAD = 2.5          # ft of aim error for a perfect shooter
+    FINISH_HIT = 0.10          # checks finished a second of close contact
+    FINISH_REST = 4.0          # s before the same man finishes another
     BLOCK_REACH = 3.4          # ft either side of the shot's path
     BLOCK_P = 0.72             # a man in the lane gets a piece of it
     DEFLECT_RESCUE_P = 0.24    # legacy 0.30 on any-body screen
@@ -297,6 +299,20 @@ class SpatialHockeySim:
             home_team, away_team, kw.get("rivalries"), is_playoff,
             series_game=series_game if is_playoff else 0,
             rng=self.rng_streams["fights"], live=self.record_stats)
+        self._pp_edges = None
+        # Home ice: the crowd full sim has, and the last change Watch's
+        # coaches don't use (Chris, 2027-01-02: home clubs won 45%).
+        home_mult, away_mult = 1.02, .985
+        if self.fight_night.crowd:
+            from arena_atmosphere import crowd_effects
+            home_mult, away_mult = crowd_effects(
+                self.fight_night.crowd["energy"],
+                self.fight_night.crowd["mood"])
+        self._home_ice = {"home": home_mult * self.LAST_CHANGE,
+                          "away": away_mult / self.LAST_CHANGE}
+        self._scoring_rate = None
+        self._last_finish = {}
+        self._hit_dice = random.Random(f"{self.seed}:finish")
         # Parity engine: same shared pregame decision as bulk/
         # GameSim/AdvGS (spatial was missing it); applied on shot
         # conversion, recorded once in _flush_season_stats.
@@ -1945,6 +1961,54 @@ class SpatialHockeySim:
                            origin_side=c.side)
         self._flight["shooter"] = c; self._flight["ctx"] = ctx
 
+    #: What the last change is worth on a home chance.
+    LAST_CHANGE = 1.02
+
+    def _pp_edge(self, side):
+        """Tonight's power play: the men, the setup and the night, and the
+        setup against the kill, which Watch used to leave out."""
+        if self._pp_edges is None:
+            import power_play
+            import tactics
+            edges = power_play.tonight(self.home_team, self.away_team)
+            try:
+                plan = tactics.matchup_modifiers(self.home_team,
+                                                 self.away_team)
+            except Exception:       # a stand-in club without systems
+                plan = {}
+            self._pp_edges = {s: edges[s] * float(plan.get(f"{s}_pp", 1.0))
+                              for s in ("home", "away")}
+        return self._pp_edges[side]
+
+    def _finish_check(self, hitter, carrier, ctx, dt):
+        """Most hits don't win the puck: he finishes his check and play goes
+        on. Its own dice, so the puck rolls as it did without them."""
+        if self.t - self._last_finish.get(hitter.pid, -99.0) \
+                < self.FINISH_REST:
+            return
+        rate = self.FINISH_HIT * (1.6 if abs(carrier.y) > 28 else 1.0)
+        team, other = self._team(hitter.side), self._team(carrier.side)
+        if self._hit_dice.random() >= rate * dt * _ce.hit_factor(
+                ctx, hitter.player, carrier.player, team, other):
+            return
+        self._last_finish[hitter.pid] = self.t
+        name = self._team_name(hitter.side)
+        self.game_stats[hitter.pid]["hits"] += 1
+        self.team_stats[name]["hits"] += 1
+        self._emit("hit", player=hitter.player, victim=carrier.player,
+                   hitting_player=hitter.player,
+                   target_player=carrier.player, result="finished",
+                   team=name)
+
+    def _rate(self):
+        """The Scoring Rate slider, as in every other engine. The league is
+        handed over after the sim is built, so it is read at a shot."""
+        if self._scoring_rate is None:
+            from simulation import resolve_engine_scoring_rate
+            self._scoring_rate = resolve_engine_scoring_rate(
+                None, getattr(self, "league", None))
+        return self._scoring_rate
+
     def _shot_probability(self, shooter, ctx, dist, angle, screen_all,
                           screen_att, pressure_ft, goalie, pp,
                           deflected=False):
@@ -1953,6 +2017,7 @@ class SpatialHockeySim:
         direction. Flags off reproduce the legacy conversion exactly."""
         xg = self.XG_BASE*math.exp(-dist/34.0)*(1.0-angle*0.50)
         xg *= getattr(self, "_parity_mult", {}).get(shooter.side, 1.0)
+        xg *= self._rate()
         xg *= 0.82 + (self._skill(shooter, "finish")*shooter.oop_factor-70)*0.008
         if self.CONV_QUALITY_V2:
             # Only attacking bodies screen their own goalie; the legacy
@@ -1970,7 +2035,10 @@ class SpatialHockeySim:
             if ctx.get("one_timer"): excess.append(self.CTX_ONE_TIMER-1.0)
             if ctx.get("rebound"): excess.append(self.CTX_REBOUND-1.0)
             if ctx.get("rush"): excess.append(self.CTX_RUSH-1.0)
-            if pp: excess.append(self.CTX_PP-1.0)
+            xg *= self._home_ice[shooter.side]
+            if pp:
+                excess.append(self.CTX_PP-1.0)
+                xg *= self._pp_edge(shooter.side)
             if excess:
                 excess.sort(reverse=True)
                 xg *= 1.0 + excess[0] + self.CTX_DAMP*sum(excess[1:])
@@ -2355,6 +2423,10 @@ class SpatialHockeySim:
                    x=shooter.x+100.0, y=shooter.y+42.5,
                    goalie=goalie.player if goalie else None,
                    assists=[a.player for a in assists])
+        night, told = self._context(), len(self.fight_night.story)
+        night.scored(shooter.player, self._team(side),
+                     [a.player for a in self.on_ice(opp)])
+        self.game_log.extend(text for _, text in night.story[told:])
         # Tied it with the goalie pulled: restore.
         if self.home_score == self.away_score and self.coach[side]["goalie_pull"]:
             self.pull_goalie(side, False)
@@ -2536,7 +2608,9 @@ class SpatialHockeySim:
     def _maybe_penalty(self, dt):
         # ~5.5-6 calls/game total; multiple simultaneous allowed (5v3),
         # min 3 skaters, defending team likelier, discipline-weighted.
-        rate = 0.0016 * (0.8 if self.is_playoff else 1.0)
+        import game_intensity
+        rate = 0.0016 * (0.8 if self.is_playoff else 1.0) \
+            * game_intensity.whistles(self.fight_night)
         if self.rng_streams['penalties'].random() >= dt * rate or self._delayed:
             return
         if self.carrier is not None and self.rng_streams['penalties'].random() < 0.65:
@@ -2601,10 +2675,23 @@ class SpatialHockeySim:
         waited, self._fight_t = self._fight_t, 0.0
         self._context()
         men = {s: self.on_ice(s) for s in ("home", "away")}
+        self.fight_night.goalies = {
+            self._team_name(s): self.goalies[s].player
+            for s in men if self.goalies.get(s)}
         for bout in self.fight_night.tick(
                 waited, [a.player for a in men["home"]],
                 [a.player for a in men["away"]]):
             self._drop_the_gloves(bout, men)
+        brawl = self.fight_night.brawl
+        if brawl and not brawl.get("shown"):
+            brawl["shown"] = True
+            self._emit("brawl", home_team=self.home_name,
+                       away_team=self.away_name,
+                       pairs=[(_name(h), _name(a))
+                              for h, a in brawl["pairs"]])
+            self.game_log.append(next(
+                text for _, text in reversed(self.fight_night.story)
+                if text.startswith("LINE BRAWL")))
 
     def _drop_the_gloves(self, bout, men):
         """Five minutes each. Both sit and nobody is a man short."""
@@ -2840,6 +2927,8 @@ class SpatialHockeySim:
                     self.puck_vx = self.rng_streams['puck'].uniform(-14, 14)
                     self.puck_vy = self.rng_streams['puck'].uniform(-14, 14)
                     self._plan_t = 0.0
+                else:
+                    self._finish_check(near, c, _ctx, dt)
             return
         prev_x, prev_y = self.puck_x, self.puck_y
         self.puck_x += self.puck_vx*dt; self.puck_y += self.puck_vy*dt
