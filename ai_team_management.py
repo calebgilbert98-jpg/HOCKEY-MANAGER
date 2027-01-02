@@ -4284,6 +4284,13 @@ class AITeamManager:
                         patience=1.0)
             except Exception:
                 return
+            if getattr(resp, "decision", "reject") == "accept":
+                # The caller looks at the bill too: a hole in the lineup is
+                # worth a little extra, not a fleecing.
+                _bill = sum(float(te.asset_value(a, perceiver_team=team))
+                            for a in assets)
+                if _bill > 1.25 * ask:
+                    resp = None
             if getattr(resp, "decision", "reject") != "accept":
                 # Deal died: spend no waivers.
                 try:
