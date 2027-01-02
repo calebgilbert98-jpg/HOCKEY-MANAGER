@@ -1,3 +1,12 @@
+What's new in Puck Dynasty 0.26.120
+==================================
+0.26.120 (2027-01-01)
+- Watch shows each club's system. Trap clubs line up across centre ice, and both teams shoot less.
+- The right players make a system work: a trap needs skaters who read the game and defend well.
+- Skill shows in watched games: better passers hit their man, good hands take in bad passes, and sharp readers pick passes off.
+- Clubs using the stretch breakout no longer outshoot everyone two to one in watched games.
+- Still a playtest build, not beta.
+
 What's new in Puck Dynasty 0.26.119
 ==================================
 0.26.119 (2027-01-01)

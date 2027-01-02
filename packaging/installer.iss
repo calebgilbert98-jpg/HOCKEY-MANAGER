@@ -16,13 +16,13 @@
 ; and survive updates, reinstalls and uninstall (opt-in delete).
 ; Build (CI, windows): python packaging\make_wizard_images.py
 ;   (wizard art + whats_new.txt) then
-;   ISCC.exe /DAppVersion=0.26.119 packaging\installer.iss
+;   ISCC.exe /DAppVersion=0.26.120 packaging\installer.iss
 ; Code signing: set SIGNTOOL + cert in CI secrets; unsigned builds
 ; trigger SmartScreen "unknown publisher" until an OV/EV cert (or
 ; Azure Trusted Signing) is wired -- see packaging/README.md.
 
 #ifndef AppVersion
-  #define AppVersion "0.26.119"
+  #define AppVersion "0.26.120"
 #endif
 #define AppName "Puck Dynasty"
 #define AppExe "PuckDynasty.exe"

@@ -5,7 +5,7 @@ Football Manager. Take over an NHL franchise: manage the roster, set
 tactics and lines, develop prospects, work the trade market, and watch
 every game unfold in a broadcast-style visualizer.
 
-**Version:** 0.26.119 (the `VERSION` file is the source of
+**Version:** 0.26.120 (the `VERSION` file is the source of
 truth — see `CHANGELOG.md` and `KNOWN_ISSUES.md`)
 
 ## Features
