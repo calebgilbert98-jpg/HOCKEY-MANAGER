@@ -145,7 +145,7 @@ def test_news_sparse_wire_panels(app):
     from native_ui.screens.news import NewsScreen
     game,_t,_r=_game(); scr=NewsScreen(game,_mw()); scr.refresh()
     assert not scr._wire_empty_host.isHidden()
-    assert "Next up:" in _texts(scr) or "Quiet wire" in _texts(scr)
+    assert "Next up:" in _texts(scr) or "Faces of your club" in _texts(scr)
 
 def test_media_disabled_honest_and_tab_counts(app):
     from native_ui.screens.media_center import MediaCenterScreen

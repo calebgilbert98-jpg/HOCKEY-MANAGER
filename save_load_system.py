@@ -3705,12 +3705,11 @@ class GameSaveManager(SaveReferencesMixin):
                     # league. Never restore onto game_manager (dead dict).
                     continue  # needs every player pool: see _relink_references
                 elif key == 'media_storylines':
-                    # Storylines live on media_system; restored as MediaStoryline
-                    # objects. Old saves lack the key -> empty list.
+                    # Live on media_system as MediaStoryline objects.
                     self._restore_media_storylines(save_data[key])
                 else:
                     setattr(self.game_manager, key, save_data[key])
-
+            getattr(self.game_manager, '_rebuild_news_log_from_stories', int)()
             # Fantasy draft pending flag (BUG-2 fix): restored onto the
             # wrapper and the inner GameManager alike -- readers live on
             # both (the day-advance blocker reads the inner manager, the

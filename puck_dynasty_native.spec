@@ -232,6 +232,7 @@ _ENGINE_ALLOWLIST = [
     "native_ui.screens.draft_central",
     "native_ui.screens.draft_recap",
     "native_ui.screens.award_races",
+    "native_ui.screens.news_pages",
     "native_ui.screens.coach_hiring_tab",
     "native_ui.screens.groups_tab",
     "native_ui.screens.rivalries_tab",

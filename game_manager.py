@@ -3375,6 +3375,9 @@ NHL League Office""",
 
     def add_news(self, story):
         """Add a news item to the news log."""
+        from headlines import place_names, trim_news
+        story = place_names(story, getattr(
+            getattr(self, "league", None), "teams", None))
         self.news_log.append({'date': self.current_date, 'story': story})
         # Mirror into the canonical list that save files and multiplayer
         # snapshots carry, so every manager sees the same league lore.
@@ -3392,15 +3395,9 @@ NHL League Office""",
             _log.debug("suppressed exception", exc_info=True)
         # Bound the feed: keep the most recent stories so the log (and the
         # save file) can't grow unbounded across seasons.
-        try:
-            import headlines as _hl
-            cap = _hl.NEWS_LOG_CAP
-        except Exception:
-            cap = 500
-        if stories is not None and len(stories) > cap:
-            del stories[:len(stories) - cap]
-        if len(self.news_log) > cap:
-            del self.news_log[:len(self.news_log) - cap]
+        for log in (stories, self.news_log):
+            if log is not None:
+                trim_news(log)
         # Notify UI to refresh news displays (no-op headless)
         self._ui_notify("news_updated")
 
@@ -13119,7 +13116,6 @@ NHL League Office""",
                         'show_user_team_only': True,
                         'default_leagues': ['National Hockey League'],
                         'max_games_display': '50',
-                        'max_news_display': '10',
                         'default_news_categories': ['Team News', 'League News', 'Trades', 'Injuries']
                     }
                 }

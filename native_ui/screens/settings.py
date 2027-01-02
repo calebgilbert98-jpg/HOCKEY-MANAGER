@@ -57,8 +57,6 @@ _FIELDS = {
          "bool", None, "Schedule screen opens on My Team / League."),
         ("Maximum games to display", "max_games_display", "select",
          ["25", "50", "100", "200", "All"], "Recommended: 50 for performance"),
-        ("Maximum news items to display", "max_news_display", "select",
-         ["5", "10", "20", "50", "All"], ""),
     ],
     "ui_preferences": [
         ("Interface scale", "ui_scale", "select",
@@ -158,7 +156,6 @@ def _local_defaults():
             'show_user_team_only': True,
             'default_leagues': ['National Hockey League'],
             'max_games_display': '50',
-            'max_news_display': '10',
             'default_news_categories': ['Team News', 'League News',
                                         'Trades', 'Injuries'],
         },

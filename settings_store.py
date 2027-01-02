@@ -29,7 +29,6 @@ def default_settings():
             'show_user_team_only': True,
             'default_leagues': ['National Hockey League'],
             'max_games_display': '50',
-            'max_news_display': '10',
             'default_news_categories': ['Team News', 'League News',
                                         'Trades', 'Injuries']
         },

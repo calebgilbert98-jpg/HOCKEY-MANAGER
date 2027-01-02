@@ -48,7 +48,8 @@ if ROOT not in sys.path:
 SCREEN_HELPERS = {"base", "depth_common", "fog_display",
                   "season_meeting_helpers",
                   "room_tab", "groups_tab", "talk_tab",
-                  "rivalries_tab", "coach_hiring_tab", "award_races", "systems_common",
+                  "rivalries_tab", "coach_hiring_tab", "award_races", "news_pages",
+                  "systems_common",
                   "spice", "club_finances_tab", "universe_packs",
                   "scout_synthesis_tab", "availability_rows",
                   "lineup_source", "tactical_report_tab"}

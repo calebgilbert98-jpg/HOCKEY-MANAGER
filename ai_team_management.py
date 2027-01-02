@@ -1394,7 +1394,7 @@ class AITeamManager:
                 _pend = getattr(self, "_pending_news", None)
                 if not isinstance(_pend, list):
                     _pend = self._pending_news = []
-                if _outgoing:
+                if _outgoing and _outgoing != "General Manager":
                     _pend.append(
                         f"The {team.team_name} have fired general manager "
                         f"{_outgoing}.")

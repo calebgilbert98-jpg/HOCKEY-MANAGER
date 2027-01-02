@@ -23,14 +23,14 @@ from datetime import date, datetime
 
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QLineEdit,
-    QListWidget, QListWidgetItem, QSplitter, QScrollArea, QFrame,
-    QGroupBox, QTextEdit, QTabWidget, QSizePolicy,
+    QListWidget, QListWidgetItem, QSplitter, QScrollArea, QTabWidget,
 )
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QSize, Qt, QTimer
 
-from .base import (BaseScreen, bar_panel, clear_layout, people_panel,
-                   soul_hero, team_accent, user_team, _ovr)
-from ..widgets.attribute_bar import AttributeBar
+from .base import (BaseScreen, avatar_icon, bar_panel, clear_layout,
+                   people_panel, soul_hero, team_accent, team_icon,
+                   user_team, _ovr)
+from .news_pages import NewsPagesMixin, is_player, season_stat_line
 from native_ui.safe import safe_call
 from native_ui.theme import TOKENS, style_text
 
@@ -67,15 +67,6 @@ def _fnum(v, default=0.0):
         return float(v)
     except (TypeError, ValueError):
         return default
-
-
-def _esc(s):
-    return (str(s or "").replace("&", "&amp;").replace("<", "&lt;")
-            .replace(">", "&gt;").replace('"', "&quot;"))
-
-
-def _clear_layout(layout):
-    clear_layout(layout)
 
 
 # ---------------------------------------------------------------------------
@@ -136,6 +127,10 @@ _PREFIX_CATS = {
     "MOCK DRAFT BUZZ": "Draft", "DRAFT DEPTH": "Draft",
     "MILESTONE WATCH": "Milestones", "GOALIE DEBATE": "Players",
     "UNDERDOG": "Players", "SCORCHING": "Players", "SLUMP WATCH": "Teams",
+    "FREEFALL": "Teams", "INJURY": "Injuries", "DEBUT": "Prospects",
+    "BACK IN THE LINEUP": "Injuries", "FIRST NHL GOAL": "Milestones",
+    "RECORD ALERT": "Milestones", "SHUTOUT": "Players", "RUMOR": "Rumors",
+    "PROSPECT RISERS": "Prospects", "ELIMINATED": "Teams",
     "SCORING RACE": "League", "POWER RANKINGS": "League",
 }
 
@@ -149,9 +144,9 @@ def _categorize(story):
         for prefix, cat in _PREFIX_CATS.items():
             if s.startswith(prefix + ":") or s.startswith(prefix + " "):
                 return cat
-        m = _GENERIC_PREFIX_RE.match(s)
-        if m:
-            return m.group(1).strip().title()
+        from headlines import is_move
+        if is_move(s):
+            return "Moves"
         low = s.lower()
         if "trade" in low or "rumor" in low:
             return "Rumors"
@@ -187,20 +182,53 @@ def _story_teams(story, team_names):
         return []
 
 
+_REASONS = {"AI demotion": "to send him to the farm",
+            "AHL assignment": "to send him to the farm",
+            "assignment to the AHL": "to send him to the farm",
+            "cap compliance": "to get under the cap"}
+
+
+_FILLER = ("Around the league: ",)
+_LABEL_IN_QUOTE = re.compile(r'(?<=")[A-Z][A-Z ]{3,24}: ')
+
+
+def plain_story(text, teams=()):
+    """A story as a person would read it: no emoji, no shouted label (the
+    row says what kind it is), no office shorthand."""
+    from native_ui.widgets.conversation import tidy
+    text = str(text or "")
+    while text and not (text[0].isalnum() or text[0] in "\"'\u201c$("):
+        text = text[1:]
+    m = _GENERIC_PREFIX_RE.match(text)
+    if m:
+        text = text[m.end():]
+        text = text[:1].upper() + text[1:]
+    for short, long in _REASONS.items():
+        text = text.replace(f" ({short})", " " + long)
+    text = text.replace("general manager General Manager",
+                        "their general manager")
+    text = _LABEL_IN_QUOTE.sub("", text).replace(" @ ", " at ")
+    from headlines import place_names
+    return tidy(place_names(text, teams))
+
+
 def _wire_payload(game):
     items = _news_payload(game)
-    names = [_team_name(t) for t in _teams(_league(game))]
+    teams = _teams(_league(game))
+    names = [_team_name(t) for t in teams]
     names = sorted([n for n in names if n], key=len, reverse=True)
     out = []
     for it in items:
         story = it["story"]
+        said = plain_story(story, teams)
+        if said.startswith(_FILLER):
+            continue
         out.append({
             "date": it["date"], "date_label": it["date_label"],
-            "story": story, "category": _categorize(story),
+            "story": said, "category": _categorize(story),
             "teams": _story_teams(story, names),
         })
-    categories = sorted({i["category"] for i in out})
-    return out, categories
+    return out, sorted({i["category"] for i in out})
 
 
 # ---------------------------------------------------------------------------
@@ -224,7 +252,11 @@ def _journalists_payload(game):
         return []
     try:
         markets = []
-        for market in me.MARKET_PROFILES:
+        from .rivalries_tab import own_league_clubs
+        mine = user_team(game)
+        for market in ([_team_name(mine)] + [
+                t.team_name for t in own_league_clubs(league, mine)]
+                if mine else []):
             prof = me.market_of(market)
             reps = me.reporters_for(market, league) or []
             reporters = []
@@ -393,6 +425,8 @@ def _fines_payload(game):
                 if not isinstance(f, dict):
                     continue
                 d = f.get("date")
+                if isinstance(d, str) and d:
+                    d = date.fromisoformat(d[:10])
                 if isinstance(d, (date, datetime)):
                     date_iso = d.isoformat()
                     date_label = d.strftime("%b %d, %Y")
@@ -430,12 +464,6 @@ def _fines_payload(game):
 # fan buzz payload
 # ---------------------------------------------------------------------------
 
-_SENT_COLORS = {
-    'Electric': TOKENS["warn"], 'Happy': TOKENS["good_light"], 'Content': TOKENS["muted"],
-    'Restless': TOKENS["warn2"], 'Disgruntled': TOKENS["danger_light"], 'Toxic': TOKENS["danger"],
-}
-
-
 def _fanbuzz_payload(game):
     league = _league(game)
     if league is None:
@@ -448,7 +476,10 @@ def _fanbuzz_payload(game):
     try:
         current = safe_call(lambda: getattr(game, "current_date", None), context='news/sentiment_current_date')
         teams = []
-        for t in _teams(league):
+        from .rivalries_tab import own_league_clubs
+        mine = user_team(game)
+        for t in ([mine] + own_league_clubs(league, mine) if mine
+                  else _teams(league)):
             try:
                 name = _team_name(t)
                 if not name:
@@ -510,24 +541,12 @@ def _fanbuzz_payload(game):
 # Returns None when the data isn't available; never raises.
 # ---------------------------------------------------------------------------
 
-_PLAYER_TIER_COLORS = {
-    "Beloved icon": TOKENS["warn"], "Fan favourite": TOKENS["good_light"],
-    "Popular": TOKENS["accent_light"], "Known quantity": TOKENS["muted"],
-    "Anonymous": TOKENS["faint"],
-}
-
-_FAN_FAV_THRESHOLD = 70
-_ON_RISE_THRESHOLD = 55
-
 
 def _player_full_name(p):
     return safe_call(lambda: str(getattr(p, "full_name", "") or ""), "", context='news/helper_full_name') or (
         f"{safe_call(lambda: str(getattr(p, 'first_name', '') or ''), '', context='news/helper_first_name')} "
         f"{safe_call(lambda: str(getattr(p, 'last_name', '') or ''), '', context='news/helper_last_name')}"
         .strip()) or "Unknown Player"
-
-
-from .base import user_team as _user_team
 
 
 def _playerbuzz_payload(game):
@@ -538,7 +557,7 @@ def _playerbuzz_payload(game):
         import reputation_system as rs
     except Exception:
         return None
-    team = _user_team(game)
+    team = user_team(game)
     if team is None:
         return None
     try:
@@ -574,25 +593,22 @@ def _playerbuzz_payload(game):
 # NewsScreen
 # =====================================================================
 
-_ARCH_STYLE = {
-    "stirrer": ("Stirrer", TOKENS["danger_light"]),
-    "loyalist": ("Loyalist", TOKENS["good_light"]),
-    "neutral": ("Neutral", TOKENS["muted"]),
-}
+_NAME_RE = re.compile(
+    r"[A-Z\u00c0-\u017d][\w'.\u2019-]+(?: [A-Z\u00c0-\u017d][\w'.\u2019-]+){1,2}")
+TABS = ("Wire", "Storylines", "The press", "Fines", "Fans")
 
 
-class NewsScreen(BaseScreen):
-    """Media Center: 5 tabs (wire, journalists, narratives, fines,
-    fan buzz). All read-only."""
+class NewsScreen(NewsPagesMixin, BaseScreen):
+    """The wire, the storylines, the press, fines and the fans."""
 
     title = "News"
 
     def __init__(self, game, main_window, parent=None):
-        self._wire_filter = "All"
+        self._wire_filter = "Headlines"
         self._wire_search = ""
         self._wire_items = []
-        self._wire_categories = []
         self._cat_buttons = {}
+        self._people = None
         super().__init__(game, main_window, parent)
 
     # -- layout -------------------------------------------------------
@@ -604,859 +620,376 @@ class NewsScreen(BaseScreen):
         self._layout.addWidget(self._hero_host)
         self._tabs = QTabWidget()
         self._layout.addWidget(self._tabs, 1)
-
-        # 1. wire
         self._wire_tab = QWidget()
         self._build_wire_tab(self._wire_tab)
-        self._tabs.addTab(self._wire_tab, "News Wire")
-
-        # 2. journalists
-        self._jour_tab = self._scroll_page()
-        self._tabs.addTab(self._jour_tab, "Journalists")
-
-        # 3. narratives
-        self._narr_tab = self._scroll_page()
-        self._tabs.addTab(self._narr_tab, "Narratives")
-
-        # 4. fines
-        self._fines_tab = self._scroll_page()
-        self._tabs.addTab(self._fines_tab, "Fines")
-
-        # 5. fan buzz
-        self._buzz_tab = self._scroll_page()
-        self._tabs.addTab(self._buzz_tab, "Fan Buzz")
-        # Beta9 perf: refresh() rebuilt all 5 tabs (1747 widgets).
-        # Payloads+tab counts are computed on refresh (labels stay
-        # exact); widget trees build only for the visible tab, other
-        # tabs build from the cached payload on first switch.
-        self._dirty_tabs = set(range(5))
+        self._tabs.addTab(self._wire_tab, TABS[0])
+        self._pages = [None]
+        for name in TABS[1:]:
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            host = QWidget()
+            lay = QVBoxLayout(host)
+            lay.setSpacing(10)
+            scroll.setWidget(host)
+            self._pages.append(lay)
+            self._tabs.addTab(scroll, name)
+        # Only the tab on screen is built; the others when first opened.
+        self._dirty_tabs = set(range(len(TABS)))
         self._payloads = {}
         self._tabs.currentChanged.connect(self._on_tab_changed)
-
-    def _scroll_page(self):
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        host = QWidget()
-        layout = QVBoxLayout(host)
-        layout.setSpacing(10)
-        scroll.setWidget(host)
-        # Keep a direct Python reference: findChild(QWidget) would return
-        # the scroll viewport first, not our host widget.
-        scroll._host_layout = layout
-        return scroll
-
-    def _host_layout(self, scroll):
-        return scroll._host_layout
-
-    # -- wire tab --------------------------------------------------------
 
     def _build_wire_tab(self, tab):
         layout = QVBoxLayout(tab)
         layout.setSpacing(8)
-
-        # toolbar: search + refresh
-        toolbar = QHBoxLayout()
-        toolbar.setSpacing(8)
+        bar = QHBoxLayout()
+        bar.setSpacing(8)
         self._wire_search_box = QLineEdit()
-        self._wire_search_box.setPlaceholderText("Search stories…")
+        self._wire_search_box.setPlaceholderText("Search stories\u2026")
         self._wire_search_box.setClearButtonEnabled(True)
-        self._wire_search_box.setMaximumWidth(280)
+        self._wire_search_box.setMaximumWidth(240)
         # Wait for a pause in typing before rebuilding the list.
         self._wire_search_timer = QTimer(self)
         self._wire_search_timer.setSingleShot(True)
         self._wire_search_timer.setInterval(180)
-        self._wire_search_timer.timeout.connect(
-            lambda: self._on_wire_search_changed(
-                self._wire_search_box.text()))
+        self._wire_search_timer.timeout.connect(self._render_wire)
         self._wire_search_box.textChanged.connect(
             lambda _text: self._wire_search_timer.start())
-        toolbar.addWidget(self._wire_search_box)
-        self._wire_refresh_btn = QPushButton("⟳ Refresh")
-        self._wire_refresh_btn.clicked.connect(self._on_wire_refresh)
-        toolbar.addWidget(self._wire_refresh_btn)
-        self._wire_fresh = QLabel("")
-        style_text(self._wire_fresh, "muted", 12)
-        toolbar.addWidget(self._wire_fresh)
-        toolbar.addStretch()
-        layout.addLayout(toolbar)
-
-        # category chips
-        self._chip_scroll = QScrollArea()
-        self._chip_scroll.setWidgetResizable(True)
-        self._chip_scroll.setHorizontalScrollBarPolicy(
-            Qt.ScrollBarAlwaysOff)
-        self._chip_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self._chip_scroll.setFixedHeight(40)  # scale hook below
-        chip_host = QWidget()
-        self._chip_layout = QHBoxLayout(chip_host)
-        self._chip_layout.setContentsMargins(0, 4, 0, 4)
+        bar.addWidget(self._wire_search_box)
+        self._chip_layout = QHBoxLayout()
         self._chip_layout.setSpacing(6)
-        self._chip_scroll.setWidget(chip_host)
-        layout.addWidget(self._chip_scroll)
+        bar.addLayout(self._chip_layout)
+        bar.addStretch()
+        layout.addLayout(bar)
 
-        # two-pane: headline list + reader
-        splitter = QSplitter(Qt.Horizontal)
+        split = QSplitter(Qt.Horizontal)
         self._wire_list = QListWidget()
-        self._wire_list.setMinimumWidth(380)
-        self._wire_list.itemClicked.connect(self._on_wire_row_clicked)
-        splitter.addWidget(self._wire_list)
-
-        self._wire_reader = QTextEdit()
-        self._wire_reader.setReadOnly(True)
-        splitter.addWidget(self._wire_reader)
-        splitter.setStretchFactor(0, 1)
-        splitter.setStretchFactor(1, 1)
-        self._wire_splitter = splitter
+        self._wire_list.setMinimumWidth(340)
+        self._wire_list.setWordWrap(True)
+        self._wire_list.setIconSize(QSize(34, 34))
+        self._wire_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self._wire_list.currentItemChanged.connect(self._on_wire_row)
+        split.addWidget(self._wire_list)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        host = QWidget()
+        self._reader = QVBoxLayout(host)
+        self._reader.setContentsMargins(14, 10, 14, 10)
+        self._reader.setSpacing(10)
+        scroll.setWidget(host)
+        split.addWidget(scroll)
+        split.setStretchFactor(0, 5)
+        split.setStretchFactor(1, 6)
+        split.setSizes([500, 600])
+        self._wire_splitter = split
         self._wire_layout = layout
-        layout.addWidget(splitter, 1)
+        layout.addWidget(split, 1)
 
         self._wire_empty_host = QWidget()
         self._wire_empty_lay = QVBoxLayout(self._wire_empty_host)
         self._wire_empty_lay.setContentsMargins(0, 0, 0, 0)
         self._wire_empty_host.hide()
-        layout.addWidget(self._wire_empty_host)
-        self._wire_empty = QLabel("")
-        self._wire_empty.setAlignment(Qt.AlignCenter)
-        style_text(self._wire_empty, "muted2", 13)
-        layout.addWidget(self._wire_empty)
+        layout.addWidget(self._wire_empty_host, 1)
 
-    def _on_wire_search_changed(self, text):
-        self._wire_search = text
-        self._render_wire()
+    # -- who a story is about ---------------------------------------------
 
-    def _on_wire_refresh(self):
-        """Re-pull the wire (read-only: the engine owns generation) and
-        show a freshness signal."""
-        self._wire_refresh_btn.setEnabled(False)
-        try:
-            items, cats = _wire_payload(self.game)
-            self._wire_items = items
-            self._wire_categories = cats
-            latest = items[0].get("date_label", "") if items else ""
-            self._wire_fresh.setText(
-                f"{len(items)} stories"
-                + (f" · latest {latest}" if latest else ""))
-        except Exception:
-            self._wire_fresh.setText("Refresh failed")
-        self._wire_refresh_btn.setEnabled(True)
-        self._render_wire()
-        QTimer.singleShot(8000, self, lambda: self._wire_fresh.setText(""))
+    def _person_named(self, name):
+        """The player or staff member of that name, or None."""
+        if self._people is None:
+            self._people = {}
+            for t in _teams(_league(self.game)):
+                for where in ("staff", "ahl_roster", "prospects", "roster"):
+                    for p in getattr(t, where, None) or []:
+                        self._people[_player_full_name(p)] = p
+        return self._people.get(str(name or ""))
+
+    def _men_in(self, story, most=3):
+        """The people a story names, in the order it names them."""
+        out = []
+        for m in _NAME_RE.finditer(story):
+            words = re.sub(r"['\u2019]s?$", "",
+                           m.group(0).rstrip(".")).split(" ")
+            for cut in (words, words[:2], words[1:]):
+                man = self._person_named(" ".join(cut))
+                if man is not None and man not in out:
+                    out.append(man)
+                    break
+            if len(out) >= most:
+                break
+        return out
+
+    # -- the wire -----------------------------------------------------------
+
+    def _in_filter(self, item):
+        pick = self._wire_filter
+        if pick == "Headlines":
+            return item["category"] != "Moves"
+        if pick == "Your club":
+            return self._my_name() in item["teams"]
+        return item["category"] == pick
+
+    def _my_name(self):
+        return _team_name(user_team(self.game)) or "?"
 
     def _filtered_wire(self):
-        q = (self._wire_search or "").lower()
-        out = []
+        q = self._wire_search_box.text().strip().lower()
+        return [it for it in self._wire_items
+                if self._in_filter(it) and q in it["story"].lower()]
+
+    def _render_chips(self):
+        clear_layout(self._chip_layout)
+        self._cat_buttons = {}
+        count = {}
         for it in self._wire_items:
-            if (self._wire_filter != "All"
-                    and it.get("category") != self._wire_filter):
-                continue
-            if q and q not in (it.get("story") or "").lower():
-                continue
-            out.append(it)
-        return out
+            count[it["category"]] = count.get(it["category"], 0) + 1
+        moves = count.pop("Moves", 0)
+        count.pop("League", None)
+        top = sorted(count, key=lambda c: -count[c])[:5]
+        names = ["Headlines", "Your club", *sorted(top)]
+        if moves:
+            names.append("Moves")
+        if self._wire_filter not in names:
+            self._wire_filter = "Headlines"
+        for name in names:
+            chip = QPushButton(name)
+            chip.setCheckable(True)
+            chip.setChecked(name == self._wire_filter)
+            chip.clicked.connect(
+                lambda _on=False, n=name: self._pick_filter(n))
+            self._chip_layout.addWidget(chip)
+            self._cat_buttons[name] = chip
+
+    def _pick_filter(self, name):
+        self._wire_filter = name
+        for n, chip in self._cat_buttons.items():
+            chip.setChecked(n == name)
+        self._render_wire()
 
     def _render_wire(self):
         items = self._filtered_wire()
-        found = len(items)
-        try:
-            from .settings import get_setting
-            _max = str(get_setting(
-                "game_results", "max_news_display", "All"))
-            if _max.isdigit():
-                items = items[:int(_max)]
-        except Exception:
-            pass
-        shown = (f"{len(items)} of {found}" if len(items) < found
-                 else str(found))
-        self._tabs.setTabText(
-            0, f"News Wire ({shown})" if found else "News Wire")
-        self._wire_list.clear()
-        self._wire_empty.setText(
-            "" if self._wire_items else
-            "No news yet — trades, injuries, suspensions, awards and the "
-            "daily beat will be reported here as the season unfolds.")
+        sparse = len(self._wire_items) <= 2
+        self._wire_empty_host.setVisible(sparse)
         clear_layout(self._wire_empty_lay)
-        if len(self._wire_items) <= 2:
-            # Sparse wire is still a void under the reader: fill it
-            # with the club faces + sentiment the beat will write
-            # about, labelled as such (not invented stories).
-            note = QLabel(
-                "Quiet wire so far — the faces and the mood the "
-                "beat will be writing about:")
-            style_text(note, "muted2", 12, 600)
-            self._wire_empty_lay.addWidget(note)
-            row = QHBoxLayout(); row.setSpacing(8)
+        if sparse:
+            row = QHBoxLayout()
+            row.setSpacing(8)
             row.addWidget(self._core_people(), 1)
             bars = self._sentiment_bars()
             if bars is not None:
                 row.addWidget(bars, 1)
-            self._wire_empty_lay.addLayout(row, 1)
-            self._wire_empty_host.show()
-            # Sparse wire: reader/list shrink, own panels fill.
-            self._wire_layout.setStretchFactor(self._wire_splitter, 1)
-            self._wire_layout.setStretchFactor(self._wire_empty_host, 2)
-        else:
-            self._wire_empty_host.hide()
-            self._wire_layout.setStretchFactor(self._wire_splitter, 1)
-            self._wire_layout.setStretchFactor(self._wire_empty_host, 0)
-        index_of = {id(w): i for i, w in enumerate(self._wire_items)}
+            self._wire_empty_lay.addLayout(row)
+        box = self._wire_list
+        box.blockSignals(True)
+        box.clear()
+        day = None
+        rows = {}
         for it in items:
-            cat = it.get("category", "League")
-            color = _cat_color(cat)
-            head = str(it.get("story", "") or "").split("\n")[0][:110]
-            item = QListWidgetItem()
-            # store the wire-item index on the item itself
-            item.setData(Qt.UserRole, index_of[id(it)])
-            row = QFrame()
-            row.setFrameShape(QFrame.NoFrame)
-            h = QHBoxLayout(row)
-            h.setContentsMargins(4, 6, 4, 6)
-            h.setSpacing(8)
-            dot = QLabel("●")
-            style_text(dot, color, 14)
-            h.addWidget(dot)
-            txt = QLabel(
-                f"{_esc(head)}<br><span style='color:{TOKENS['muted2']}; "
-                f"font-size:11px'>{_esc(cat)} · "
-                f"{_esc(it.get('date_label', ''))}</span>")
-            txt.setWordWrap(True)
-            txt.setTextFormat(Qt.RichText)
-            h.addWidget(txt, 1)
-            item.setSizeHint(row.sizeHint())
-            self._wire_list.addItem(item)
-            self._wire_list.setItemWidget(item, row)
-        if items:
-            self._paint_wire_item(items[0])
+            if it["date_label"] != day:
+                day = it["date_label"]
+                head = QListWidgetItem(day or "Earlier")
+                head.setFlags(Qt.NoItemFlags)
+                font = head.font()
+                font.setBold(True)
+                head.setFont(font)
+                box.addItem(head)
+            first = it["story"].split("\n")[0]
+            if len(first) > 130:
+                first = first[:128].rsplit(" ", 1)[0] + "\u2026"
+            item = QListWidgetItem(first)
+            item.setData(Qt.UserRole, self._wire_items.index(it))
+            rows[id(it)] = box.count()
+            item.setToolTip(it["category"])
+            men = self._men_in(it["story"], 1)
+            icon = (avatar_icon(men[0], size=34) if men else
+                    team_icon(it["teams"][0], size=34) if it["teams"]
+                    else None)
+            if icon:
+                item.setIcon(icon)
+            box.addItem(item)
+        box.blockSignals(False)
+        # Open on your own club's news if today has any.
+        today = [it for it in items if it["date"] == items[0]["date"]]
+        lead = next((it for it in today
+                     if self._my_name() in it["teams"]),
+                    next((it for it in today if self._men_in(
+                        it["story"], 1)), today[0] if today else None))
+        if lead is not None:
+            box.setCurrentRow(rows[id(lead)])
+        box.scrollToTop()
+        if lead is None:
+            clear_layout(self._reader)
+            self._reader.addWidget(QLabel(
+                "No stories match." if self._wire_items else
+                "The first stories come with the first games."))
+            self._reader.addStretch()
 
-    def _on_wire_row_clicked(self, item):
-        idx = item.data(Qt.UserRole)
-        try:
-            self._paint_wire_item(self._wire_items[int(idx)])
-        except Exception:
-            pass
+    def _on_wire_row(self, item, _before=None):
+        i = item.data(Qt.UserRole) if item is not None else None
+        if i is not None:
+            self._read(self._wire_items[i])
 
-    def _paint_wire_item(self, it):
-        cat = it.get("category", "League")
-        color = _cat_color(cat)
-        story = _esc(it.get("story", ""))
-        date_label = _esc(it.get("date_label", "") or "Unknown date")
-        teams = it.get("teams") or []
-        team_html = ""
-        if teams:
-            team_html = "<br><b>Teams:</b> " + ", ".join(_esc(t) for t in teams)
-        html = (f"<h3 style='color:{color}'>{_esc(cat)}</h3>"
-                f"<p>{story}</p>"
-                f"{team_html}"
-                f"<p><span style='color:{TOKENS['muted2']}'>Filed: {date_label}</span>"
-                f"</p>")
-        self._wire_reader.setHtml(html)
+    def _read(self, it):
+        from ..widgets.season_strip import StarCard
+        lay = self._reader
+        clear_layout(lay)
+        top = QLabel(" \u00b7 ".join(
+            x for x in (it["category"], it["date_label"]) if x))
+        style_text(top, _cat_color(it["category"]), 12, 700)
+        lay.addWidget(top)
+        story = QLabel(it["story"])
+        story.setTextFormat(Qt.PlainText)
+        story.setWordWrap(True)
+        style_text(story, "text_strong", 19 if len(it["story"]) < 160
+                   else 15, 700)
+        lay.addWidget(story)
+        men = self._men_in(it["story"])
+        for man in men:
+            if not is_player(man):
+                continue
+            figure, line = season_stat_line(man)
+            card = StarCard(man, self._club_of(man), figure, line)
+            card.clicked.connect(self._open_player)
+            lay.addWidget(card)
+        if it["teams"]:
+            row = QHBoxLayout()
+            row.setSpacing(8)
+            for name in it["teams"]:
+                b = QPushButton(name)
+                icon = team_icon(name)
+                if icon:
+                    b.setIcon(icon)
+                b.clicked.connect(
+                    lambda _on=False, n=name: self._open_team(n))
+                row.addWidget(b)
+            row.addStretch()
+            lay.addLayout(row)
+        told = [it]
+        for name in [*map(_player_full_name, men), *it["teams"],
+                     *(self._club_of(m) for m in men)]:
+            more = [o for o in self._wire_items
+                    if o["category"] != "Moves" and name in o["story"]
+                    and not any(o is t for t in told)][:5]
+            if not more or len(told) > 8:
+                continue
+            told += more
+            head = QLabel(f"More on {name}")
+            head.setObjectName("section-header")
+            lay.addWidget(head)
+            for o in more:
+                lab = QLabel(f"{o['date_label'][:6]}:  {o['story']}")
+                lab.setTextFormat(Qt.PlainText)
+                lab.setWordWrap(True)
+                style_text(lab, "text_soft", 13)
+                lay.addWidget(lab)
+        lay.addStretch()
+
+    def _club_of(self, man):
+        for t in _teams(_league(self.game)):
+            if any(p is man for where in ("roster", "ahl_roster")
+                   for p in getattr(t, where, None) or []):
+                return _team_name(t)
+        return "No club"
 
     def _open_team(self, name):
-        try:
-            self.main_window.open_team(name)
-        except Exception:
-            try:
-                self.navigate_to("team")
-            except Exception:
-                pass
+        safe_call(lambda: self.main_window.open_team(name),
+                  context="news/open_team")
 
     def _open_player(self, player):
-        try:
-            self.main_window.open_player(player)
-        except Exception:
-            pass
+        safe_call(lambda: self.main_window.open_player(player),
+                  context="news/open_player")
 
-    # -- player buzz (player-level fan favourites) ---------------------------
+    # -- before there is news -----------------------------------------------
 
-    def _render_playerbuzz(self, layout, pb):
-        rows = pb["rows"]
-        favs = [r for r in rows if r["score"] >= _FAN_FAV_THRESHOLD]
-        rising = [r for r in rows
-                  if _ON_RISE_THRESHOLD <= r["score"] < _FAN_FAV_THRESHOLD]
-        title = QLabel(f"Fan Favourites — {pb['team_name'] or 'Your Team'}")
-        style_text(title, None, 16, "bold")
-        layout.addWidget(title)
-        sub = QLabel("Player-level buzz, computed from live game state — "
-                     "production, tenure, reputation, leadership, the C, "
-                     "and the fan-hate ledger. Scores move as the season "
-                     "progresses.")
-        sub.setWordWrap(True)
-        style_text(sub, "muted2", 12)
-        layout.addWidget(sub)
-        if rows:
-            layout.addWidget(bar_panel(
-                "Fan buzz leaderboard",
-                [(r["name"], r["score"], 100, f"{r['score']:.0f}")
-                 for r in rows[:8]], team_accent(self.game)))
-            layout.addWidget(people_panel(
-                "Faces the building loves",
-                [(r["player"], f"{r['score']:.0f} · {r['tier']}")
-                 for r in rows[:6]], team_accent(self.game),
-                team=user_team(self.game),
-                on_click=self._open_player))
-        self._render_playerbuzz_group(
-            layout, "Fan Favourites",
-            (f"{len(favs)} player{'s' if len(favs) != 1 else ''} the "
-             "building would run through a wall for.")
-            if favs else f"Nobody has cracked the fans' hearts yet "
-            f"({_FAN_FAV_THRESHOLD}+).",
-            favs)
-        self._render_playerbuzz_group(
-            layout, "On the Rise",
-            (f"One hot stretch from favourite status "
-             f"({_ON_RISE_THRESHOLD}-{_FAN_FAV_THRESHOLD - 1}).")
-            if rising else "Nobody bubbling under right now.",
-            rising)
-
-    def _render_playerbuzz_group(self, layout, heading, subtitle, rows):
-        h = QLabel(heading)
-        style_text(h, None, 14, "bold")
-        layout.addWidget(h)
-        d = QLabel(subtitle)
-        d.setWordWrap(True)
-        style_text(d, "muted2", 12)
-        layout.addWidget(d)
-        for r in rows:
-            card = QGroupBox()
-            card.setProperty("untitled", "true")
-            cl = QVBoxLayout(card)
-            cl.setSpacing(4)
-            head = QHBoxLayout()
-            head.setSpacing(8)
-            pbtn = QPushButton(r["name"])
-            pbtn.setFlat(True)
-            style_text(pbtn, "good_light", 14, "bold", extra="text-align: left;")
-            pbtn.clicked.connect(
-                lambda _c, p=r["player"]: self._open_player(p))
-            head.addWidget(pbtn)
-            tcol = _PLAYER_TIER_COLORS.get(r["tier"], TOKENS["muted"])
-            tag = QLabel(r["tier"] or "—")
-            style_text(tag, tcol, 11, None, extra=f"border: 1px solid {tcol}; border-radius: 8px; padding: 1px 8px;")
-            head.addWidget(tag)
-            head.addStretch()
-            val = QLabel(f"{r['score']:.0f}")
-            style_text(val, None, 14, "bold")
-            head.addWidget(val)
-            cl.addLayout(head)
-            cl.addWidget(AttributeBar("Fan Buzz",
-                                      int(max(0, min(100, r["score"])))))
-            for reason in r["reasons"][:3]:
-                why = QLabel(f"• {reason}")
-                why.setWordWrap(True)
-                style_text(why, "muted", 12)
-                cl.addWidget(why)
-            layout.addWidget(card)
-
-    # -- refresh (all tabs) ----------------------------------------------
-
-    def _apply_scale_heights(self):
-        from .base import scaled
-        if getattr(self, "_chip_scroll", None) is not None:
-            self._chip_scroll.setFixedHeight(scaled(40))
-
-    # -- soul panels ---------------------------------------------------
-
-    def _core_people(self, title="Faces of your club",
-                     badge="HEADLINER", n=8):
+    def _core_people(self):
         team = user_team(self.game)
         roster = sorted(list(getattr(team, "roster", []) or []),
                         key=_ovr, reverse=True)
         from native_ui.team_colors import colors
-        colours = colors(getattr(team, "team_name", "") if team else "")
         return people_panel(
-            title, [(pl, badge) for pl in roster[:n]],
-            team_accent(self.game), team_colours=colours, team=team,
-            on_click=self._open_player, empty="No roster loaded.")
+            "Faces of your club", [(pl, "") for pl in roster[:8]],
+            team_accent(self.game),
+            team_colours=colors(getattr(team, "team_name", "") or ""),
+            team=team, on_click=self._open_player, empty="No players yet.")
 
-    def _sentiment_bars(self, title="Fan sentiment around the league"):
-        teams = []
-        payload = getattr(self, "_payloads", {}).get(4)
-        if payload:
-            teams = payload[0] or []
+    def _sentiment_bars(self):
+        teams = (self._payloads.get(4) or ([],))[0]
         if not teams:
             return None
-        # Top 8 + bottom 4: 6 rows left the panel half void.
-        picks = teams[:8] + [t for t in teams[-4:]
-                             if t not in teams[:8]]
         return bar_panel(
-            title,
+            "The mood in every building",
             [(t["name"], t["sentiment"], 100,
-              f"{t['sentiment']:.0f} {t['label']}") for t in picks],
+              f"{t['sentiment']:.0f} {t['label']}") for t in teams[:12]],
             team_accent(self.game))
 
-    def _empty_row(self, layout, note, people_title="Faces of your club",
-                   badge="HEADLINER"):
-        lab = QLabel(note)
-        lab.setWordWrap(True)
-        style_text(lab, "muted2", 13, 600)
-        layout.addWidget(lab)
-        row = QHBoxLayout(); row.setSpacing(8)
-        row.addWidget(self._core_people(people_title, badge), 1)
-        bars = self._sentiment_bars()
-        if bars is not None:
-            row.addWidget(bars, 1)
-        layout.addLayout(row)
-        layout.addStretch()
+    def _next_up(self):
+        league, name = _league(self.game), self._my_name()
+        nexts = []
+        for g in getattr(league, "schedule", None) or []:
+            if not isinstance(g, dict) or g.get("home_score") is not None:
+                continue
+            home, away = (getattr(g.get(k), "team_name", g.get(k))
+                          for k in ("home_team", "away_team"))
+            if name in (home, away):
+                nexts.append((str(g.get("date", "") or "")[:10], home, away))
+        if not nexts:
+            return ""
+        day, home, away = min(nexts, key=lambda g: g[0])
+        when = safe_call(lambda: f"{date.fromisoformat(day):%b} "
+                         f"{date.fromisoformat(day).day}", day,
+                         context="news/next_day")
+        return (f"Next up: {away if home == name else home} "
+                f"{'at home' if home == name else 'away'}, {when}.")
 
-    def _refresh_hero(self, wire, markets, narratives, beefs, fines,
-                      fines_total, teams):
-        accent = team_accent(self.game)
-        items = wire[0] if wire else []
-        latest = items[0] if items else None
-        if latest:
-            head = str(latest.get("story", "")).split("\n")[0][:110]
-            story = f"Latest: {head}"
-        else:
-            story = ("No stories filed yet — trades, injuries and the "
-                     "daily beat will land here as the season unfolds.")
-        if len(items) <= 2:
-            team = user_team(self.game)
-            league = _league(self.game)
-            name = getattr(team, "team_name", "") or ""
-            fixtures = []
-            for g in getattr(league, "schedule", None) or []:
-                if not isinstance(g, dict) \
-                        or g.get("home_score") is not None:
-                    continue
-                home = getattr(g.get("home_team"), "team_name",
-                               g.get("home_team"))
-                away = getattr(g.get("away_team"), "team_name",
-                               g.get("away_team"))
-                if name in (home, away):
-                    fixtures.append((str(g.get("date", "") or "")[:10],
-                                     home, away,
-                                     bool(g.get("preseason"))))
-            fixtures.sort()
-            if fixtures:
-                d, home, away, pre = fixtures[0]
-                opp = away if home == name else home
-                story += (f" Next up: {'vs' if home == name else '@'} "
-                          f"{opp}" + (f" on {d}" if d else "")
-                          + (" (preseason)." if pre else "."))
-        avg = (sum(t["sentiment"] for t in teams) / len(teams)
-               if teams else None)
+    def _refresh_hero(self):
+        items = self._wire_items
+        stories, beefs = self._payloads[1]
+        _fines, total = self._payloads[3]
+        teams = self._payloads[4][0]
+        mine = next((t for t in teams if t["name"] == self._my_name()), None)
+        lead = next((n["title"] for n in stories), "")
+        if not lead:
+            lead = next((it["story"].split("\n")[0][:110] for it in items
+                         if it["category"] != "Moves"), "")
+        from native_ui.widgets.conversation import tidy
         clear_layout(self._hero_lay)
         self._hero_lay.addWidget(soul_hero(
-            "Around the league", story,
-            [("Stories", len(items)),
-             ("Storylines", len(narratives) + len(beefs)),
-             ("Reporters", sum(len(m["reporters"])
-                                for m in markets or [])),
-             ("Fines total", f"${fines_total:,}"),
-             ("Avg fan sentiment",
-              f"{avg:.0f}" if avg is not None else "—")], accent))
+            "Around the league",
+            " ".join(x for x in (tidy(lead), self._next_up()) if x),
+            [("Your fans", mine["label"] if mine else "\u2014"),
+             ("Stories about you", sum(self._my_name() in it["teams"]
+                                       for it in items)),
+             ("Storylines", len(stories) + len(beefs)),
+             ("Fines this season", f"${total:,}")], team_accent(self.game)))
+
+    # -- refresh --------------------------------------------------------------
 
     def refresh(self):
-        try:
-            wire = _wire_payload(self.game)
-        except Exception:
-            wire = ([], [])
-        markets = _journalists_payload(self.game)
-        narratives, beefs = _narratives_payload(self.game)
-        fines, fines_total = _fines_payload(self.game)
-        teams, summary = _fanbuzz_payload(self.game)
+        self._people = None
+        wire = safe_call(lambda: _wire_payload(self.game), ([], []),
+                         context="news/wire") or ([], [])
+        self._wire_items = wire[0]
         self._payloads = {
-            0: wire, 1: markets, 2: (narratives, beefs),
-            3: (fines, fines_total), 4: (teams, summary),
-        }
-        counts = [
-            ("News Wire", len(wire[0])),
-            ("Journalists", sum(len(m["reporters"]) for m in markets)),
-            ("Narratives", len(narratives) + len(beefs)),
-            ("Fines", len(fines)),
-            ("Fan Buzz", len(teams)),
-        ]
-        for i, (label, count) in enumerate(counts):
-            self._tabs.setTabText(i, f"{label} ({count})" if count else label)
-        self._dirty_tabs = set(range(5))
-        try:
-            self._refresh_hero(wire, markets, narratives, beefs,
-                               fines, fines_total, teams)
-        except Exception:
-            pass
+            1: _narratives_payload(self.game),
+            2: _journalists_payload(self.game),
+            3: _fines_payload(self.game), 4: _fanbuzz_payload(self.game)}
+        self._dirty_tabs = set(range(len(TABS)))
+        self._refresh_hero()
         self._render_tab(self._tabs.currentIndex())
 
     def _on_tab_changed(self, idx):
-        if idx in getattr(self, "_dirty_tabs", set()):
+        if idx in self._dirty_tabs and self._payloads:
             self._render_tab(idx)
 
     def _render_tab(self, idx):
-        render = (self._refresh_wire, self._refresh_journalists,
-                  self._refresh_narratives, self._refresh_fines,
-                  self._refresh_fanbuzz)[idx]
-        render(self._payloads.get(idx))
+        lay, data = self._pages[idx], self._payloads.get(idx)
+        if idx == 0:
+            self._render_chips()
+            self._render_wire()
+        elif idx == 1:
+            self._fill_storylines(lay, *data)
+        elif idx == 2:
+            self._fill_press(lay, data)
+        elif idx == 3:
+            self._fill_fines(lay, *data)
+        else:
+            self._fill_fans(lay, data[0], _playerbuzz_payload(self.game))
         self._dirty_tabs.discard(idx)
-
-    def _refresh_wire(self, payload=None):
-        if payload is None:
-            try:
-                payload = _wire_payload(self.game)
-            except Exception:
-                payload = ([], [])
-        items, cats = payload
-        self._wire_items = items
-        self._wire_categories = cats
-        # category chips
-        for key in list(self._cat_buttons):
-            btn = self._cat_buttons.pop(key)
-            self._chip_layout.removeWidget(btn)
-            btn.hide()  # film-review: visible orphan becomes white top-level window
-            btn.setParent(None)
-            btn.deleteLater()
-        for c in ["All"] + cats:
-            btn = QPushButton(c)
-            btn.setCheckable(True)
-            btn.setChecked(c == self._wire_filter)
-            btn.setProperty("cat", c)
-            btn.clicked.connect(self._on_chip_clicked)
-            self._chip_layout.addWidget(btn)
-            self._cat_buttons[c] = btn
-        self._chip_scroll.setVisible(bool(cats))
-        self._render_wire()
-
-    def _on_chip_clicked(self):
-        btn = self.sender()
-        if btn is None:
-            return
-        c = btn.property("cat")
-        self._wire_filter = c
-        for k, b in self._cat_buttons.items():
-            b.setChecked(k == c)
-        self._render_wire()
-
-    # -- journalists tab ---------------------------------------------------
-
-    def _refresh_journalists(self, payload=None):
-        layout = self._host_layout(self._jour_tab)
-        _clear_layout(layout)
-        markets = payload if payload is not None else \
-            _journalists_payload(self.game)
-        count = sum(len(m["reporters"]) for m in markets)
-        self._tabs.setTabText(
-            1, f"Journalists ({count})" if count else "Journalists")
-        if not markets:
-            self._empty_row(
-                layout,
-                "No press corps — reporters assemble once the league "
-                "media state initializes. Until then, these are the "
-                "faces they'd be chasing.")
-            return
-        intro = QLabel(f"{count} reporters across {len(markets)} markets. "
-                       "Markets ranked by media intensity — the fishbowls "
-                       "lead.")
-        intro.setWordWrap(True)
-        style_text(intro, "muted", 13)
-        layout.addWidget(intro)
-        layout.addWidget(bar_panel(
-            "Loudest markets (media intensity)",
-            [(mk["market"], mk["intensity"], 100,
-              str(mk["intensity"])) for mk in markets[:8]],
-            team_accent(self.game)))
-        for mk in markets:
-            card = QGroupBox(mk["market"])
-            cl = QVBoxLayout(card)
-            cl.setSpacing(4)
-            for label, val in (("Intensity", mk["intensity"]),
-                               ("Adversarial", mk["adversarial"]),
-                               ("Loyalty", mk["loyalty"]),
-                               ("Patience", mk["patience"])):
-                cl.addWidget(AttributeBar(label, max(0, min(100, val))))
-            for r in mk["reporters"]:
-                arch_label, arch_color = _ARCH_STYLE.get(
-                    r["archetype"], _ARCH_STYLE["neutral"])
-                rep = QFrame()
-                rep.setFrameShape(QFrame.StyledPanel)
-                rl = QVBoxLayout(rep)
-                rl.setSpacing(2)
-                head = QHBoxLayout()
-                head.setSpacing(8)
-                name = QLabel(r["name"])
-                style_text(name, None, 13, "bold")
-                head.addWidget(name)
-                tag = QLabel(arch_label)
-                style_text(tag, arch_color, 11, None, extra=f"border: 1px solid {arch_color}; border-radius: 8px; padding: 1px 8px;")
-                head.addWidget(tag)
-                head.addStretch()
-                rl.addLayout(head)
-                if r["archetype_blurb"]:
-                    blurb = QLabel(r["archetype_blurb"])
-                    blurb.setWordWrap(True)
-                    style_text(blurb, "muted", 12)
-                    rl.addWidget(blurb)
-                stats = QLabel(f"⭐ Credibility {r['credibility']}   "
-                               f"👍 Fan approval {r['fan_approval']}")
-                style_text(stats, "muted", 12)
-                rl.addWidget(stats)
-                cl.addWidget(rep)
-            layout.addWidget(card)
-        layout.addStretch()
-
-    # -- narratives tab ------------------------------------------------------
-
-    def _heat_color(self, heat):
-        if heat >= 70:
-            return TOKENS["danger"]
-        if heat >= 40:
-            return TOKENS["warn2"]
-        return TOKENS["accent"]
-
-    def _refresh_narratives(self, payload=None):
-        layout = self._host_layout(self._narr_tab)
-        _clear_layout(layout)
-        narratives, beefs = payload if payload is not None else \
-            _narratives_payload(self.game)
-        count = len(narratives) + len(beefs)
-        self._tabs.setTabText(
-            2, f"Narratives ({count})" if count else "Narratives")
-        if not narratives and not beefs:
-            self._empty_row(
-                layout,
-                "Quiet around the league — no ongoing media narratives "
-                "or coach-reporter feuds right now. Slumps, "
-                "controversies and heated losses will start them, "
-                "and these are the likely subjects.")
-            return
-        if narratives:
-            layout.addWidget(bar_panel(
-                "Storyline heat",
-                [(n["title"][:48] or n["kind_label"], n["heat"], 100,
-                  f"{n['heat']:.0f}") for n in narratives[:8]],
-                team_accent(self.game)))
-        if narratives:
-            h = QLabel("Ongoing storylines")
-            h.setObjectName("section-header")
-            layout.addWidget(h)
-            for n in narratives:
-                card = QGroupBox()
-                card.setProperty("untitled", "true")
-                cl = QVBoxLayout(card)
-                top = QHBoxLayout()
-                top.setSpacing(8)
-                kind = QLabel(n["kind_label"])
-                style_text(kind, "accent", 11, None, extra=f"border: 1px solid {TOKENS['accent']}; border-radius: 8px; padding: 1px 8px;")
-                top.addWidget(kind)
-                if n["team"]:
-                    tbtn = QPushButton(n["team"])
-                    tbtn.setFlat(True)
-                    style_text(tbtn, "accent", None, None, extra="text-align: left;")
-                    tbtn.clicked.connect(
-                        lambda _c, name=n["team"]: self._open_team(name))
-                    top.addWidget(tbtn)
-                else:
-                    top.addWidget(QLabel(n["team"]))
-                top.addStretch()
-                cl.addLayout(top)
-                title = QLabel(n["title"])
-                title.setWordWrap(True)
-                style_text(title, None, 14, "bold")
-                cl.addWidget(title)
-                subs = n.get("subjects") or []
-                if subs:
-                    sub_lab = QLabel("Subjects: " + ", ".join(
-                        s["name"] for s in subs))
-                    style_text(sub_lab, "muted", 12)
-                    cl.addWidget(sub_lab)
-                heat = max(0.0, min(100.0, n["heat"]))
-                cl.addWidget(AttributeBar("Heat", int(heat)))
-                layout.addWidget(card)
-        if beefs:
-            h = QLabel("Coach vs. media beefs")
-            h.setObjectName("section-header")
-            layout.addWidget(h)
-            for b in beefs:
-                color = (TOKENS["danger"] if b["level"] >= 3
-                         else TOKENS["warn2"] if b["level"] == 2 else TOKENS["muted"])
-                card = QGroupBox()
-                card.setProperty("untitled", "true")
-                cl = QVBoxLayout(card)
-                lvl = QLabel(f"⚔️ {b['level_label']}")
-                style_text(lvl, color, 11, None, extra=f"border: 1px solid {color}; border-radius: 8px; padding: 1px 8px;")
-                cl.addWidget(lvl)
-                title = QLabel(f"{b['coach']}  vs.  {b['reporter']}")
-                title.setWordWrap(True)
-                style_text(title, None, 14, "bold")
-                cl.addWidget(title)
-                if b["team"]:
-                    tbtn = QPushButton(b["team"])
-                    tbtn.setFlat(True)
-                    style_text(tbtn, "accent", None, None, extra="text-align: left;")
-                    tbtn.clicked.connect(
-                        lambda _c, name=b["team"]: self._open_team(name))
-                    cl.addWidget(tbtn)
-                quiet = (f"{b['days_quiet']} quiet days"
-                         if b["days_quiet"] else "Fresh exchange")
-                qlab = QLabel(quiet)
-                style_text(qlab, "muted", 12)
-                cl.addWidget(qlab)
-                layout.addWidget(card)
-        layout.addStretch()
-
-    # -- fines tab ------------------------------------------------------------
-
-    def _refresh_fines(self, payload=None):
-        layout = self._host_layout(self._fines_tab)
-        _clear_layout(layout)
-        fines, total = payload if payload is not None else \
-            _fines_payload(self.game)
-        self._tabs.setTabText(
-            3, f"Fines ({len(fines)})" if fines else "Fines")
-        if not fines:
-            self._empty_row(
-                layout,
-                "No fines this season — player outbursts and skipped "
-                "media availabilities land here, with a running "
-                "season total.",
-                people_title="Staying out of trouble",
-                badge="CLEAN SHEET")
-            return
-        summary = QLabel(f"Season total  ${total:,}")
-        style_text(summary, None, 16, "bold")
-        layout.addWidget(summary)
-        cnt = QLabel(f"{len(fines)} fine{'s' if len(fines) != 1 else ''} "
-                     "handed down")
-        style_text(cnt, "muted", 12)
-        layout.addWidget(cnt)
-        top_fine = max((f["amount"] for f in fines), default=1) or 1
-        layout.addWidget(bar_panel(
-            "Biggest fines",
-            [(f["name"], f["amount"], top_fine, f"${f['amount']:,}")
-             for f in sorted(fines, key=lambda x: -x["amount"])[:8]],
-            team_accent(self.game)))
-        for f in fines:
-            card = QFrame()
-            card.setFrameShape(QFrame.StyledPanel)
-            h = QHBoxLayout(card)
-            h.setSpacing(12)
-            amt = QLabel(f"${f['amount']:,}")
-            style_text(amt, "danger", 16, "bold")
-            amt.setMinimumWidth(110)
-            h.addWidget(amt)
-            main = QVBoxLayout()
-            main.setSpacing(2)
-            name_text = f["name"]
-            if f["role"]:
-                name_text += f"  ({f['role']})"
-            name = QLabel(name_text)
-            style_text(name, None, 13, "bold")
-            main.addWidget(name)
-            reason = QLabel(f["reason"])
-            reason.setWordWrap(True)
-            style_text(reason, None, 12)
-            main.addWidget(reason)
-            meta = QHBoxLayout()
-            meta.setSpacing(6)
-            if f["team"]:
-                tbtn = QPushButton(f["team"])
-                tbtn.setFlat(True)
-                style_text(tbtn, "accent", 12, None, extra="text-align: left;")
-                tbtn.clicked.connect(
-                    lambda _c, name=f["team"]: self._open_team(name))
-                meta.addWidget(tbtn)
-            if f["date_label"]:
-                dl = QLabel(f"· {f['date_label']}")
-                style_text(dl, "muted2", 12)
-                meta.addWidget(dl)
-            meta.addStretch()
-            main.addLayout(meta)
-            h.addLayout(main, 1)
-            layout.addWidget(card)
-        layout.addStretch()
-
-    # -- fan buzz tab ----------------------------------------------------------
-
-    def _refresh_fanbuzz(self, payload=None):
-        layout = self._host_layout(self._buzz_tab)
-        _clear_layout(layout)
-        teams, summary = payload if payload is not None else \
-            _fanbuzz_payload(self.game)
-        self._tabs.setTabText(
-            4, f"Fan Buzz ({len(teams)})" if teams else "Fan Buzz")
-        # Player-level section first (mainline: TRACK C fan buzz view).
-        pb = _playerbuzz_payload(self.game)
-        if pb:
-            self._render_playerbuzz(layout, pb)
-            # divider between player-level and team-level sections
-            if teams:
-                div = QLabel("Team Buzz — League Sentiment")
-                style_text(div, None, 16, "bold", extra="padding-top: 8px;")
-                layout.addWidget(div)
-                rule = QFrame()
-                rule.setFrameShape(QFrame.HLine)
-                style_text(rule, "border_strong")
-                layout.addWidget(rule)
-        if not teams:
-            if not pb:
-                self._empty_row(
-                    layout,
-                    "No fan data — fan sentiment per team will appear "
-                    "here once the season is underway.")
-            else:
-                layout.addStretch()
-            return
-        # summary pills
-        order = ['Electric', 'Happy', 'Content', 'Restless', 'Disgruntled',
-                 'Toxic']
-        pills = QHBoxLayout()
-        pills.setSpacing(8)
-        for k in order:
-            if summary.get(k):
-                color = _SENT_COLORS.get(k, TOKENS["muted"])
-                pill = QLabel(f"{k} · {summary[k]}")
-                style_text(pill, color, 12, None, extra=f"border: 1px solid {color}; border-radius: 10px; padding: 2px 10px;")
-                pills.addWidget(pill)
-        pills.addStretch()
-        layout.addLayout(pills)
-
-        for t in teams:
-            color = _SENT_COLORS.get(t["label"], TOKENS["muted"])
-            card = QGroupBox()
-            card.setProperty("untitled", "true")
-            cl = QVBoxLayout(card)
-            head = QHBoxLayout()
-            head.setSpacing(8)
-            tbtn = QPushButton(t["name"])
-            tbtn.setFlat(True)
-            style_text(tbtn, "accent", 14, "bold", extra="text-align: left;")
-            tbtn.clicked.connect(
-                lambda _c, name=t["name"]: self._open_team(name))
-            head.addWidget(tbtn)
-            tag = QLabel(t["label"])
-            style_text(tag, color, 11, None, extra=f"border: 1px solid {color}; border-radius: 8px; padding: 1px 8px;")
-            head.addWidget(tag)
-            val = QLabel(str(t["sentiment"]))
-            style_text(val, None, 14, "bold")
-            head.addWidget(val)
-            head.addStretch()
-            cl.addLayout(head)
-            cl.addWidget(AttributeBar("Sentiment",
-                                      int(max(0, min(100,
-                                                    t["sentiment"])))))
-            tone = QLabel(f"Media tone: {t['media_tone']}")
-            style_text(tone, "muted", 12)
-            cl.addWidget(tone)
-            drivers = t.get("drivers") or []
-            if drivers:
-                dl = QLabel("Recent buzz")
-                style_text(dl, "muted", 12, "bold")
-                cl.addWidget(dl)
-                for dr in drivers:
-                    delta = dr.get("delta", 0) or 0
-                    sign = "+" if delta > 0 else ""
-                    dcol = (TOKENS["good_light"] if delta > 0
-                            else TOKENS["danger_light"] if delta < 0 else TOKENS["muted"])
-                    row = QLabel(
-                        f"<span style='color:{dcol}; font-weight:bold'>"
-                        f"{sign}{dr.get('delta')}</span>  "
-                        f"{dr.get('reason') or '—'}"
-                        f"<span style='color:{TOKENS['muted2']}'>"
-                        f"{(' · ' + dr['date']) if dr.get('date') else ''}"
-                        f"</span>")
-                    row.setWordWrap(True)
-                    row.setTextFormat(Qt.RichText)
-                    style_text(row, None, 12)
-                    cl.addWidget(row)
-            else:
-                none = QLabel("No recorded buzz drivers.")
-                style_text(none, "muted2", 12)
-                cl.addWidget(none)
-            layout.addWidget(card)
-        layout.addStretch()

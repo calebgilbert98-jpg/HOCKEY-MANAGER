@@ -30,7 +30,41 @@ from typing import (Any, Dict, Optional, Tuple)
 HEADLINE_TTL_DAYS = 7          # news items live 7 game-days unless saved/milestone
 DAILY_HEADLINE_CAP = 4         # safety valve: max headlines delivered per game-day
 NEWS_LOG_CAP = 500            # news feed keeps the 500 most recent stories
+MOVES_KEPT = 150              # of which at most this many are waiver moves
 TRADE_REQUEST_MONTHLY_CAP = 2  # league-wide trade-request fires per month, max
+
+_MOVES = (" on waivers", " claimed off waivers", " cleared waivers",
+          "activated from IR", " upgraded: signed", " recall ",
+          "assigned to the AHL")
+
+
+def is_move(story) -> bool:
+    """A routine roster move, not news."""
+    return any(m in str(story) for m in _MOVES)
+
+
+def place_names(story, teams):
+    """`in Buffalo Sabres` -> `in Buffalo`; `Sabres's` -> `Sabres'`."""
+    story = str(story)
+    for t in teams or []:
+        name = getattr(t, "team_name", "")
+        if not name or name not in story:
+            continue
+        city = getattr(t, "city", "")
+        if city:
+            story = story.replace(f" in {name}", f" in {city}")
+        if name.endswith("s"):
+            story = story.replace(f"{name}'s", f"{name}'")
+    return story
+
+
+def trim_news(log, cap=NEWS_LOG_CAP):
+    """Drop the oldest stories over the cap. Waiver moves go first: dozens
+    a day pushed every trade and milestone out within a week."""
+    while len(log) > cap:
+        moves = [i for i, e in enumerate(log) if is_move(
+            e.get("story", "") if isinstance(e, dict) else e)]
+        del log[moves[0] if len(moves) > MOVES_KEPT else 0]
 
 
 # ---------------------------------------------------------------------------

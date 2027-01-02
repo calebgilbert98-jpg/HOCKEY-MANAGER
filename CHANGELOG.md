@@ -13,6 +13,9 @@ America/Halifax time.
 - Coach check-in has something to read between talks: where each topic stands and which players are with him.
 - Clutch and Circumstance are one page, Next game: both clubs side by side, rest, past meetings, their best men and yours, and what decides it late.
 - Discipline shows your time in the box by player and where you stand in the league.
+- News is a full page. The wire had gone blank after every load; now it keeps the real stories and puts waiver moves under their own button. Open a story to see the men in it. Storylines, the press, fines and the fans are rebuilt too.
+- Staff pages say what a coach is like, where he stands and how each player takes to him.
+- Removed the "Maximum news items" setting, which hid all but ten stories.
 - Season Summary opens on your own season: portraits of your leaders, every game as a picture, and every man's numbers. Awards shows who leads each trophy race today. Leaders go ten deep.
 - Morale: Injuries also lists who is most likely to get hurt next. Rivalries shows this season's games, the next meeting and the league's feuds. Coach hiring shows your whole staff and whose job is shaky elsewhere.
 - Fixed: you could name farm clubs as rivals, a feud with a coach could not be taken back, and your league position counted farm clubs.
