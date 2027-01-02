@@ -124,6 +124,7 @@ class RoomTabMixin:
             btn.clicked.connect(lambda _c, a=action: self._gm_action(a))
             grid.addWidget(btn, i // 2, i % 2)
             self._action_buttons[action] = btn
+            btn.setProperty("plain", (label, tip))
         coach.addLayout(grid)
         self._feed_body = self._side_text(self._side_card(col, "Lately"))
         self._receipts_body = self._side_text(
@@ -382,8 +383,20 @@ class RoomTabMixin:
                 "Nothing right now. The room is steady.")
 
     def _load_coach_card(self, team, coach):
-        for a in ("speech", "practice", "bag_skate", "advise_coach"):
-            self._action_buttons[a].setEnabled(coach is not None)
+        for a, kind in (("speech", "speech"), ("practice", "practice"),
+                        ("bag_skate", "bag_skate"),
+                        ("back_room", "gm_backing"),
+                        ("advise_coach", "gm_advice")):
+            btn = self._action_buttons[a]
+            label, tip = btn.property("plain")
+            days = (safe_call(lambda k=kind: _rs.action_wait(team, k), 0)
+                    or 0) if _rs is not None else 0
+            # Advice still opens: that page also shows who is featured.
+            btn.setEnabled((coach is not None or a == "back_room")
+                           and (not days or a == "advise_coach"))
+            btn.setText(f"{label} · {days}d" if days else label)
+            btn.setToolTip(f"{tip}. You can do this again in {days} "
+                           f"day{'' if days == 1 else 's'}" if days else tip)
         gm_lines = getattr(team, "line_control", "coach") == "gm"
         self._action_buttons["line_control"].setText(
             "Lines: you" if gm_lines else "Lines: coach")

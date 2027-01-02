@@ -106,6 +106,15 @@ def request_role(coach: Any, team: Any, player: Any, role: str,
                 "gm_trust": getattr(coach, "gm_trust", 70)}
     if not hasattr(coach, "gm_trust") or coach.gm_trust is None:
         coach.gm_trust = 70
+    # Asking again until he says yes is not a conversation.
+    from reputation_system import _too_soon, use_action
+    if team is not None:
+        soon = _too_soon(team, "gm_advice",
+                         "He is still working on your last suggestion.")
+        if soon is not None:
+            return {**soon, "listened": False, "probability": None,
+                    "gm_trust": coach.gm_trust, "role": role}
+        use_action(team, "gm_advice")
     p = compliance_probability(coach, player, role)
     listened = rng.random() < p
     cname = getattr(coach, "full_name", "Coach")

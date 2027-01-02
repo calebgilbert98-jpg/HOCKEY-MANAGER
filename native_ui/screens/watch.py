@@ -672,6 +672,8 @@ def record_finished_game():
         game.watched_game_live = False
         with _watch_lock:
             _watch["done"] = True
+            # After Sim to End the next game ran off at once.
+            _watch.update(pace_pause=False, pace_rate=PRESENT_RATE)
 
 
 def _ensure_live_sim(game):
@@ -860,8 +862,6 @@ def _ensure_live_sim(game):
             away_abbr=_abbr(_team_name(away)),
             id_meta=_build_id_meta(home, away),
             finish_alert=None,  # OBS-3: never leak a prior game's alert
-            # Nor its speed: after Sim to End the next one ran off at once.
-            pace_pause=False, pace_rate=PRESENT_RATE,
         )
         global _finish_relay
         if _finish_relay is None:

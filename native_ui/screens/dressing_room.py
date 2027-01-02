@@ -93,7 +93,7 @@ class DressingRoomScreen(BaseScreen):
         groups_page = QWidget()
         groups_layout = QVBoxLayout(groups_page)
         groups_note = QLabel(
-            "FM24-style affinity groups. High spirits loosen circles; "
+            "Who spends time with whom. High spirits loosen the groups; "
             "a sour room closes ranks. Players with no group are floaters.")
         style_text(groups_note, "muted2", 12)
         groups_note.setWordWrap(True)

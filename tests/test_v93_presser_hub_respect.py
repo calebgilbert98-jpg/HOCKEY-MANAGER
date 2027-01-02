@@ -127,7 +127,7 @@ class TestManagerPresserLive(unittest.TestCase):
         scr._career = lambda: game.manager_career
         return scr, club, game
 
-    def test_total_cap_daily_refusal_and_next_day(self):
+    def test_total_cap_refusal_and_next_week(self):
         import datetime
         scr, club, game = self._screen()
         start = [p.morale for p in club.roster]
@@ -148,8 +148,11 @@ class TestManagerPresserLive(unittest.TestCase):
         scr._answer_presser_question(qs[0], good)
         self.assertEqual([p.morale for p in club.roster],
                          [m + 3 for m in start])
-        # The next day the press is back.
-        game.current_date = datetime.date(2026, 11, 4)
+        # One a day kept the room near 100: the press is back in a week.
+        game.current_date = datetime.date(2026, 11, 9)
+        scr._start_presser("game")
+        self.assertIsNone(scr._presser)
+        game.current_date = datetime.date(2026, 11, 10)
         scr._start_presser("game")
         self.assertFalse(scr._presser["done"])
 

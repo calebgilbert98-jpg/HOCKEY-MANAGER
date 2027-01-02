@@ -1320,8 +1320,8 @@ class ManagerScreen(BaseScreen):
         lay.addWidget(head)
         st = self._presser
         if not st and self._presser_held_today():
-            done_lbl = QLabel("You've faced the press today — the "
-                              "next press conference is tomorrow.")
+            done_lbl = QLabel("You've called the press in this week. They "
+                              "will come again a week after the last one.")
             done_lbl.setWordWrap(True)
             style_text(done_lbl, "muted", 13)
             lay.addWidget(done_lbl)
@@ -1628,7 +1628,8 @@ class ManagerScreen(BaseScreen):
         ]
 
     def _presser_held_today(self):
-        """One Manager-screen presser per day: press_history is
+        """One Manager-screen presser a week. One a day was enough to
+        hold the room, the fans and the board near 100. press_history is
         persisted in the save, so the guard survives reload.  (The
         card was repeatable -- "Hold another" farmed +5 roster
         morale per question, uncapped.)"""
@@ -1646,7 +1647,9 @@ class ManagerScreen(BaseScreen):
             cd, "isoformat") else ""
         if not iso:
             return False
-        return any(str(e.get("date", "")) == iso
+        from datetime import timedelta
+        since = (cd - timedelta(days=6)).isoformat()
+        return any(since <= str(e.get("date", "")) <= iso
                    and str(e.get("type", "")).startswith("presser (")
                    for e in hist if isinstance(e, dict))
 
@@ -1775,6 +1778,9 @@ class ManagerScreen(BaseScreen):
         _used = max(-3, min(3, morale_used or 0))
         _delta = max(-3, min(3, _used + max(
             -3, min(3, total_morale)))) - _used
+        if team is not None:
+            from reputation_system import press_lift
+            _delta = press_lift(team, _delta)
         if _delta and team is not None:
             for p in (getattr(team, "roster", []) or []):
                 try:
@@ -2260,6 +2266,12 @@ class ManagerScreen(BaseScreen):
             return
         today = (safe_call(lambda: getattr(gm, "current_date", None), context='manager/_do_chat')
                  or safe_call(lambda: getattr(self.game, "current_date", None), context='manager/_do_chat'))
+        if mc.chats_left(self._user_team(), today) <= 0:
+            modal.information(
+                self, "Private Chat",
+                f"You've had {mc.CHATS_PER_WEEK} private chats this week. "
+                "More than that and they stop meaning anything.")
+            return
         try:
             text, _effects = mc.chat_with_player(p, action, today=today)
         except Exception as exc:

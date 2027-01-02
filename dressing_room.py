@@ -1870,7 +1870,14 @@ def give_talk(team: Any, tone: str, context: Dict[str, Any],
         note = (f"{note} The room has heard enough for now -- "
                 f"no further lift.")
 
-    # The room absorbs it.
+    # The room absorbs it. A good talk always helps tonight, but it only
+    # lifts the mood for good about once a week: it was every day before.
+    if lasting and room > 0:
+        import reputation_system as _rs
+        if _rs.action_wait(team, "talk_lift"):
+            room = 0
+        else:
+            _rs.use_action(team, "talk_lift")
     if lasting:
         for p in _roster(team):
             _bump(p, room)
@@ -1886,8 +1893,9 @@ def give_talk(team: Any, tone: str, context: Dict[str, Any],
             dr["pregame"] = record
     except Exception:
         pass
-    _log(team, f"{speaker_name.title()} gave a {tone} talk -- {outcome}. "
-               f"{note}")
+    if not repeat:
+        _log(team, f"{speaker_name.title()} gave a {tone} talk -- {outcome}. "
+                   f"{note}")
     return record
 
 

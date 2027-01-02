@@ -59,6 +59,7 @@ Then 389: their playoffs.
 Then 390: their clubs shop for players (league_market).
 Then 391: fight_night, fights and payback for quick sim and Watch.
 Then 393: room_mood and the Room tab.
+Then 394: extension_talks, his mood and patience in extension talks.
 
 Packaging beta25/26 attempted local-only and halted on
 execution-risk (VERSION mismatch + tree mutating under concurrent
@@ -90,7 +91,7 @@ class TestBundleClosure(unittest.TestCase):
             closure, allow,
             f"missing={sorted(closure - allow)[:10]} "
             f"extra={sorted(allow - closure)[:10]}")
-        self.assertEqual(len(closure), 393)  # see header census
+        self.assertEqual(len(closure), 394)  # see header census
 
     def test_quarantined_stay_out_and_excluded(self):
         _mods, closure, importers = _census()

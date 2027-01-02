@@ -108,6 +108,7 @@ _ENGINE_ALLOWLIST = [
     "euro_free_agents",
     "event_days",
     "expansion_live",
+    "extension_talks",
     "exploit_rulings_pd21",
     "fan_narratives",
     "fan_sentiment",

@@ -5491,7 +5491,15 @@ NHL League Office""",
             # poisons pickle/PDSS of the live graph. No upper bound:
             # rejecting overpays killed human extensions (0-for-21).
             if hasattr(person, "negotiate_contract"):
-                accepted = person.negotiate_contract(_effective_salary, years)
+                import extension_talks
+                _today = self.current_date
+                _why = extension_talks.refusal(person, _today)
+                if _why:
+                    self._ui_notify("warning", "No talks", _why)
+                    self._clear_offered_clause(person)
+                    return False
+                accepted = extension_talks.decide(
+                    person, _effective_salary, years, _today)
             else:
                 _value = getattr(person, "value", 0) or 0
                 if not _value:

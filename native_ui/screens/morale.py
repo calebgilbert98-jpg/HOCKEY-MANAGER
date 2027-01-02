@@ -156,7 +156,7 @@ class _PillGroup(QWidget):
 
 class AdviseCoachDialog(QDialog):
     """Advise the coach: advice-type buttons, feature-player picker,
-    request/rescind, result showing LISTENED/IGNORED (p=NN%)."""
+    request/rescind, result showing whether he listened."""
 
     def __init__(self, game, team, coach, roster, parent=None):
         super().__init__(parent)
@@ -320,12 +320,13 @@ class AdviseCoachDialog(QDialog):
             self._result.setText(f"Request lost in the noise: {e}")
             return
         listened = bool(out.get("listened"))
-        prob = out.get("probability")
-        ptxt = f" (p={round(prob * 100)}%)" if prob is not None else ""
-        word = "AGREED" if listened else "REFUSED"
+        if out.get("too_soon"):
+            self._result.setText(out["text"])
+            return
+        word = "He agreed" if listened else "He refused"
         color = TOKENS["good"] if listened else TOKENS["danger"]
         self._result.setText(
-            f"<b style='color:{color}'>{word}{ptxt}</b>: {out.get('text', '')}")
+            f"<b style='color:{color}'>{word}</b>: {out.get('text', '')}")
         parent_screen = self.parent()
         if hasattr(parent_screen, "refresh"):
             QTimer.singleShot(800, parent_screen.refresh)
@@ -409,13 +410,14 @@ class AdviseCoachDialog(QDialog):
             self._result.setText("No coach or no advice given.")
             return
         listened = bool(out.get("listened", out.get("ok", False)))
-        prob = out.get("probability")
-        ptxt = f" (p={round(prob * 100)}%)" if prob is not None else ""
-        word = "LISTENED" if listened else "IGNORED"
+        if out.get("too_soon"):
+            self._result.setText(out["text"])
+            return
+        word = "He listened" if listened else "He ignored it"
         color = TOKENS["good"] if listened else TOKENS["danger"]
         text = safe_call(lambda: out.get("text", ""), "")
         self._result.setText(
-            f"<b style='color:{color}'>{word}{ptxt}</b>: {text}")
+            f"<b style='color:{color}'>{word}</b>: {text}")
         parent_screen = self.parent()
         if hasattr(parent_screen, "refresh"):
             QTimer.singleShot(800, parent_screen.refresh)

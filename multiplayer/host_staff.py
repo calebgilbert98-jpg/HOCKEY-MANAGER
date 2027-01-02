@@ -466,6 +466,8 @@ class StaffHandlers:
                     fan_delta=_tf * 2.5)
             if not _ok_budget:
                 return False, "The press has had enough for today."
+            from reputation_system import press_lift
+            _morale_delta = press_lift(team, _morale_delta)
             if _mark_answered is not None:
                 _mark_answered()
                 try:

@@ -644,7 +644,7 @@ class OfferSheetsScreen(BaseScreen):
             ovr = _player_ovr(player)
             self._detail_lay.addWidget(identity_header(
                 _player_name(player),
-                f"Rights held by {tname} · engine market read "
+                f"Rights held by {tname} · worth about "
                 f"{_fmt_money(market)}/yr",
                 team_name=tname, accent=accent, portrait_player=player,
                 chips=[(_pos_str(player), "info"),

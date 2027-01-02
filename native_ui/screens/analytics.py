@@ -712,8 +712,7 @@ class AnalyticsScreen(BaseScreen):
         self._hero.addWidget(soul_hero(
             f"Analytics — {name}" if games else "Analytics Hub",
             (f"{len(games)} game(s) tracked. Shot map, xG, momentum "
-             "and zone entries from the engine's own tracking — "
-             "nothing invented to fill space.") if games else
+             "and zone entries from every game you've played.") if games else
             "No games tracked yet — the shot map, xG tables and "
             "momentum chart light up after game one. Play or sim "
             "a game from the hub.",
@@ -842,7 +841,7 @@ class AnalyticsScreen(BaseScreen):
                     ("Lines", "line xG trends"),
                     ("Ask the Analyst", "reads on your club"),
                     ("Game picker", "every final, top right"),
-                    ("xG honesty", "engine xG, never invented"),
+                    ("Expected goals", "from the shots in your games"),
                     ("Preseason", "exhibitions count here too"),
                     ("Sample size", "one game is a hint"),
                     ("Ten games", "trends start to mean it"),
@@ -987,7 +986,7 @@ class AnalyticsScreen(BaseScreen):
 
         # Player xG table
         card2 = self._card(right,
-                           "Chance creation by player (engine xG)")
+                           "Chances created by player (xG)")
         rows = _player_xg_rows(shots)
         card2.addWidget(self._make_table(
             ["Player", "Shots", "xG", "Goals", "G-xG"],
@@ -1099,8 +1098,8 @@ class AnalyticsScreen(BaseScreen):
                 ["Line", "Shots", "xG", "Goals", "G-xG", "Chemistry"],
                 [[r["line"], r["shots"], f"{r['xg']:.2f}", r["goals"],
                   f"{r['diff']:+.2f}", r["chemistry"]] for r in rows]))
-            note = QLabel("Chemistry is the engine's live line-chemistry "
-                          "rating for this game.")
+            note = QLabel("Chemistry is how well the line clicked in this "
+                          "game.")
             style_text(note, "faint", 12)
             card.addWidget(note)
 
