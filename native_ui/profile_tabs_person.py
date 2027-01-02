@@ -103,7 +103,7 @@ class PersonTabs:
                              ("Coachability", "coachability"),
                              ("Adaptability", "adaptability"),
                              ("Consistency", "consistency"),
-                             ("Big Games", "important_matches"),
+                             ("Big Game Player", "important_matches"),
                              ("Confidence", "confidence"),
                              ("Focus", "focus")):
             bar = self._belief_bar(p, label, field)

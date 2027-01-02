@@ -74,7 +74,7 @@ def test_everything_about_the_night_counts(game):
         assert pp.edge(team, True) < usual                      # chemistry
         for p, old in zip(men, was):
             p.relationships = old[2]
-        known = team.tactics_familiarity
+        known = getattr(team, "tactics_familiarity", 85)
         team.tactics_familiarity = 30
         assert pp.edge(team, True) < usual                      # the system
         team.tactics_familiarity = known

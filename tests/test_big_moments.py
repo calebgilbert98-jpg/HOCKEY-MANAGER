@@ -83,3 +83,15 @@ def test_the_same_man_in_game_seven_overtime_and_in_october():
     assert quiet < late < overtime and quiet < early_seven < overtime
     assert overtime > quiet + 2         # it colours a battle
     assert abs(shift(hero, night(period=9, **seven))) <= 3  # never more
+
+
+def test_the_player_card_calls_it_big_game_player():
+    """Chris, 2027-01-02: it said Important Matches."""
+    import pathlib
+    root = pathlib.Path(__file__).resolve().parent.parent / "native_ui"
+    for page in root.rglob("*.py"):
+        text = page.read_text(encoding="utf-8")
+        assert "Important Matches" not in text, page.name
+    card = (root / "screens" / "player_profile.py").read_text(
+        encoding="utf-8")
+    assert '("Big Game Player", "important_matches")' in card
