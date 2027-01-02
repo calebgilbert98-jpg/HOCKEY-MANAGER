@@ -43,6 +43,7 @@ resolved at evaluation time, so save/load never pickles live objects.
 """
 
 import importlib  # R18 deferred Tk-module imports
+import itertools
 import random
 from datetime import date, timedelta
 import os as _os
@@ -1861,7 +1862,90 @@ def _attach_cap_dump_sweetener(app, league, seller, player, listing, ask):
         return ask
 
 
-def build_bid(app, league, bidder, player, seller, ask_points, n_bidders=1, allow_retention=True):
+#: The least an AI seller takes, as a share of what it thinks he is worth.
+SELLER_FLOOR = 0.85
+
+
+def seller_floor(seller, player, listing=None) -> float:
+    """What the seller needs for him, in its own trade points. Full price
+    is the rule; a bad contract, a man who has asked out, or an ask the
+    club already cut because time is short are the reasons to take less."""
+    import trade_engine as te
+    face = float(te.player_trade_value(player, perceiver_team=seller))
+    share = SELLER_FLOOR
+    ratio, _note = contract_worth(player)
+    if ratio < 0.85:
+        share *= max(0.5, ratio / 0.85)
+    if getattr(player, "transfer_requested", False):
+        share *= 0.88
+    ask = float((listing or {}).get("ask_points", 0) or 0)
+    if 0 < ask < face:
+        share *= max(0.7, ask / face)
+    return share * face
+
+
+def _worth_to(team, assets) -> float:
+    import trade_engine as te
+    return sum(float(te.asset_value(a, perceiver_team=team)) for a in assets)
+
+
+def enough_for_seller(seller, player, assets, listing=None) -> bool:
+    """Would the seller's GM sign this, looking with his own eyes?"""
+    return _worth_to(seller, assets) >= seller_floor(seller, player, listing)
+
+
+def too_dear_for_buyer(bidder, player, assets, desperation=0.0,
+                       retention=None) -> bool:
+    """Is the buyer paying well over what he thinks the man is worth? A
+    club that badly needs him goes a little further, and so does one that
+    gets salary kept with him (100 points a million, the D46b price, and
+    cap room he couldn't have found)."""
+    most = 1.20 + 0.20 * float(desperation or 0)
+    worth = _worth_to(bidder, [player])
+    share = (retention or {}).get(getattr(player, "id", None), 0)
+    if share:
+        kept = _num_salary(player) * share / 100.0
+        worth += 100.0 * kept / 1_000_000
+        most += 0.10
+    return _worth_to(bidder, assets) > most * worth
+
+
+def _num_salary(player) -> float:
+    return float(getattr(getattr(player, "contract", None),
+                         "salary", 0) or 0)
+
+
+def _affordable(bidder, player, assets, target, desperation, retention,
+                legal):
+    """The best part of an offer that is too dear: the pieces that come
+    nearest the price without going over, still legal under the cap."""
+    parts = [list(c) for n in range(1, len(assets) + 1)
+             for c in itertools.combinations(assets, n)
+             if not too_dear_for_buyer(bidder, player, c, desperation,
+                                       retention) and legal(c)]
+    return min(parts, default=[],
+               key=lambda c: abs(target - _worth_to(bidder, c)))
+
+
+def _fitted_bid(cands, target, value, fits):
+    """The pieces that come closest to target from below or just above it:
+    the biggest that fits first, then smaller ones to close the gap."""
+    chosen, total = [], 0.0
+    pool = sorted(cands, key=lambda c: -value(c))
+    while len(chosen) < MAX_BID_ASSETS and total < 0.95 * target:
+        gap = 1.08 * target - total
+        piece = next((c[1] for c in pool if 0 < value(c) <= gap
+                      and not any(c[1] is a for a in chosen)
+                      and fits(chosen + [c[1]])), None)
+        if piece is None:
+            break
+        chosen.append(piece)
+        total += value(("", piece))
+    return chosen, total
+
+
+def build_bid(app, league, bidder, player, seller, ask_points, n_bidders=1,
+              allow_retention=True, at_least=0.0):
     """Build one opening offer sized to ask x eagerness. Returns a list of
     live asset objects (owned by bidder) or []. Never raises. Read-only
     until the caller executes, except filing the bidder's bounded pro
@@ -1954,6 +2038,7 @@ def build_bid(app, league, bidder, player, seller, ask_points, n_bidders=1, allo
         if _g_verdict == "closed":
             return []
         target *= _g_tax
+        target = max(target, float(at_least or 0))
         # Candidate assets: own tradeable picks (round 1-4), prospects,
         # then roster depth. Never the untouchable core (top-3 by value).
         # Beta9: asset values for this bidder are read repeatedly
@@ -2070,6 +2155,20 @@ def build_bid(app, league, bidder, player, seller, ask_points, n_bidders=1, allo
             total += _av((_kind, asset))
             if total >= target:
                 break
+        # Cheap picks run out of places before they reach a real price. Then
+        # size it properly: futures alone if they can, else anyone movable.
+        if total < 0.9 * target:
+            def _fits(assets):
+                try:
+                    return bool(te._cap_ok_after(bidder, assets, [player]))
+                except Exception:
+                    return True
+            for pool in ([c for c in cands if c[0] != "depth"], cands):
+                _fa, _ft = _fitted_bid(pool, target, _av, _fits)
+                if _ft > total:
+                    chosen, total = _fa, _ft
+                if total >= 0.9 * target:
+                    break
         # Native R7 passes preserved: salary matching, then seller retention.
         retention = {}
         def _whole_ok(assets, ret=None):
@@ -2103,6 +2202,7 @@ def build_bid(app, league, bidder, player, seller, ask_points, n_bidders=1, allo
                         total = sum(_av(("pick", a)) for a in chosen)
             except Exception:
                 retention = {}
+        plain = list(chosen)
         # Headliner pieces get package-shaped offers (see overlay
         # above); headliner status is the seller's eye.
         if _is_headliner(player, seller):
@@ -2110,6 +2210,17 @@ def build_bid(app, league, bidder, player, seller, ask_points, n_bidders=1, allo
                 app, league, bidder, player, seller, chosen, cands,
                 target, retention=retention or None)
             chosen = list(chosen)
+        # A package shape or a franchise price never talks a buyer into a
+        # fleecing: less than that, or no offer.
+        if chosen and too_dear_for_buyer(bidder, player, chosen, _desp,
+                                         retention):
+            chosen = max((_affordable(
+                bidder, player, offer, target, _desp, retention,
+                lambda c: _whole_ok(c, retention))
+                for offer in (chosen, plain)),
+                key=lambda c: _worth_to(bidder, c))
+            if not chosen:
+                return Bid()
         return Bid(chosen, retention)
     except Exception:
         return Bid()
@@ -2297,6 +2408,12 @@ def _evaluate_round(app, league, market, listing, today, ramp, tick=False,
                     ok, why = _headliner_package_ok(app, league, player,
                                                     seller, bidder,
                                                     list(assets))
+                    if not ok and _worth_to(seller, assets) >= \
+                            _worth_to(seller, [player]):
+                        ok = True       # full price is not a light offer
+                    if ok and _fr_mult <= 1.0 and not enough_for_seller(
+                            seller, player, assets, listing):
+                        ok, why = False, "the price isn't there yet"
                     if ok:
                         accepted.append((bidder, assets, resp))
                     else:
@@ -2531,7 +2648,9 @@ def _escalate_bid(app, league, listing, bidder, player, seller, ask,
             (1.0 + 0.6 * _risk)
         if random.random() > gate:
             return None  # GM walks from the counter
-        base = build_bid(app, league, bidder, player, seller, ask)
+        # He came up short last time: this offer meets the seller's price.
+        base = build_bid(app, league, bidder, player, seller, ask,
+                         at_least=1.05 * seller_floor(seller, player, listing))
         if not base:
             return None
         base_ids = set()
@@ -2544,6 +2663,7 @@ def _escalate_bid(app, league, listing, bidder, player, seller, ask,
                 except Exception:
                     pass
         # Add the wanted assets first.
+        plain = list(base)
         for ref in want_refs:
             live = _resolve_asset(league, bidder, ref)
             if live is None:
@@ -2564,6 +2684,8 @@ def _escalate_bid(app, league, listing, bidder, player, seller, ask,
             if len(base) >= MAX_BID_ASSETS:
                 break
             base.append(live)
+        if too_dear_for_buyer(bidder, player, base, _risk):
+            base[:] = plain             # the counter asked for too much
         return base
     except Exception:
         return None

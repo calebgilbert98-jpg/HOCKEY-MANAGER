@@ -17071,7 +17071,7 @@ NHL League Office""",
         pick/prospect; the buyer side goes through the real AI evaluation
         (ai_consider_trade + situational context). Returns True on a deal."""
         import random
-        from game_classes import DraftPick, is_human_managed
+        from game_classes import is_human_managed
         if is_human_managed(initiator):
             return False
         iname = getattr(initiator, 'team_name', '')
@@ -17127,48 +17127,29 @@ NHL League Office""",
                   f"a move to {getattr(buyer, 'team_name', '?')} ({_why})")
         if piece is None:
             return False
-        # Buyer's payment: a mid-round pick they own, else a prospect.
-        payment = None
-        try:
-            for yr, picks in getattr(buyer, 'draft_picks', {}).items():
-                for pk in picks:
-                    if (isinstance(pk, DraftPick)
-                            and getattr(pk, 'current_team', '')
-                            == getattr(buyer, 'team_name', '')
-                            and pk.round in (2, 3, 4)):
-                        payment = pk
-                        break
-                if payment:
-                    break
-        except Exception:
-            payment = None
-        if payment is None:
-            prospects = [p for p in getattr(buyer, 'roster', [])
-                         if getattr(p, 'age', 99) <= 23]
-            try:
-                prospects.sort(key=lambda p: te.player_trade_value(
-                    p, perceiver_team=buyer))
-            except Exception:
-                _log.debug("suppressed exception", exc_info=True)
-            payment = prospects[0] if prospects else None
-        if payment is None:
-            return False
+        # The buyer's offer, sized to what the seller thinks he is worth
+        # (it used to be one mid-round pick for the best veteran).
+        import trade_market as tm
+        sit = tsl.situational_context(self, buyer, seller)
+        league = getattr(self, "league", None)
+        payment = tm.build_bid(
+            self, league, buyer, piece, seller,
+            te.franchise_priced_value(piece, seller),
+            at_least=1.05 * tm.seller_floor(seller, piece),
+            allow_retention=False)
         sname = getattr(seller, 'team_name', '')
         bname = getattr(buyer, 'team_name', '')
-        try:
-            sit = tsl.situational_context(self, buyer, seller)
-            # NOTE: user_assets = what the buyer RECEIVES ([piece]),
-            # partner_assets = what the buyer GIVES ([payment]).
-            resp = te.ai_consider_trade(buyer, [piece], [payment],
+        ok = bool(payment) and tm.enough_for_seller(seller, piece, payment)
+        if ok:
+            # user_assets = what the buyer RECEIVES ([piece]),
+            # partner_assets = what the buyer GIVES (payment).
+            resp = te.ai_consider_trade(buyer, [piece], list(payment),
                                         user_team=seller, patience=1.0,
                                         situational=sit)
-        except TypeError:
-            # Older ai_consider_trade without the situational kwarg
-            resp = te.ai_consider_trade(buyer, [piece], [payment],
-                                        user_team=seller, patience=1.0)
-        except Exception:
-            return False
-        if resp.decision != 'accept':
+            ok = resp.decision == 'accept' and tm.resolve_clause_consent(
+                self, league, buyer, seller, list(payment))[0]
+        if not ok:
+            tm._clear_waivers(payment)
             # Deal died: the stamped single-use waiver must not survive it.
             try:
                 if piece is not None and getattr(piece, "contract", None) \
@@ -17178,7 +17159,7 @@ NHL League Office""",
                 _log.debug("suppressed exception", exc_info=True)
             return False
         try:
-            trade = te.execute_trade(seller, buyer, [piece], [payment],
+            trade = te.execute_trade(seller, buyer, [piece], list(payment),
                                      date_str=self.current_date.isoformat(),
                                      league=getattr(self, "league", None))
         except Exception:
@@ -17202,7 +17183,7 @@ NHL League Office""",
         # (Fresh start + steal watch now fire authoritatively inside
         # trade_engine.execute_trade -- every trade path gets them.)
         # Break the news: ticker + inbox.
-        pay_label = te.asset_label(payment)
+        pay_label = ", ".join(te.asset_label(a) for a in payment)
         piece_label = te.asset_label(piece)
         story = (f"TRADE: {bname} acquires {piece_label} from {sname} "
                  f"for {pay_label}.")
