@@ -305,8 +305,8 @@ class PracticeCenterScreen(BaseScreen):
         eng = self._engine()
         if eng is None:
             note = QLabel(
-                "Practice system unavailable in this environment.\n"
-                "It needs the game engine (customtkinter) to run.")
+                "Practice isn't available right now.\n"
+                "Load or start a career first.")
             style_text(note, "warn", 13)
             note.setWordWrap(True)
             self._controls_layout.addWidget(note)

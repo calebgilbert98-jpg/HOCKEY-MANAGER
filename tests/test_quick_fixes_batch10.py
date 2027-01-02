@@ -72,6 +72,7 @@ def test_result_waits_for_the_gui_thread(app, gm, monkeypatch):
     assert len(gm.game_results) == played + 1 and entry["watched"]
     assert not sim.hold_stats and not gm.watched_game_live
     assert W._watch["finish_alert"] is None
+    assert W._watch["pace_rate"] == W.PRESENT_RATE     # not for the next one
     W.record_finished_game()                # nothing left to record
     assert len(gm.game_results) == played + 1
 

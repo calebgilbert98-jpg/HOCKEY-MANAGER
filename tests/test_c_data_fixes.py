@@ -59,22 +59,22 @@ def _player(rows, goalie=False):
 def test_floor_uses_last_season_short_keys():
     p = _player([{"season": 2025, "gp": 82, "g": 20, "a": 30},
                  {"season": 2026, "gp": 80, "g": 50, "a": 40}])
-    assert sg._goal_floor(p, "goals") == 30         # 60% of 50
-    assert sg._goal_floor(p, "points") == 54        # 60% of 90
-    assert sg._goal_floor(p, "games_played") == 50  # absolute wins
+    assert sg._goal_floor(p, "goals") == 40         # 80% of 50
+    assert sg._goal_floor(p, "points") == 72        # 80% of 90
+    assert sg._goal_floor(p, "games_played") == 64  # 80% of 80
 
 
 def test_traded_player_sums_both_stints():
     p = _player([{"season": 2026, "team": "A", "gp": 40, "g": 20, "a": 5},
                  {"season": 2026, "team": "B", "gp": 42, "g": 25, "a": 5}])
-    assert sg._goal_floor(p, "goals") == 27         # 60% of 45
+    assert sg._goal_floor(p, "goals") == 36         # 80% of 45
 
 
 def test_goalie_floors_read_w_so_and_save_pct():
     p = _player([{"season": 2026, "gp": 60, "w": 40, "so": 6,
                   "sv": 1830, "sa": 2000}], goalie=True)
-    assert sg._goal_floor(p, "wins") == 24
-    assert sg._goal_floor(p, "shutouts") == 3
+    assert sg._goal_floor(p, "wins") == 32
+    assert sg._goal_floor(p, "shutouts") == 5
     assert sg._goal_floor(p, "save_pct") == 890     # absolute floor holds
 
 

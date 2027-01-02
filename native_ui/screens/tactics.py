@@ -397,8 +397,8 @@ class TacticsScreen(BaseScreen):
 
     def _build_body(self):
         intro = QLabel(
-            "Seven whiteboard modules drive the engine — pick each "
-            "phase's system, or install a whole identity in one click.")
+            "Your system in seven parts — pick how you play each "
+            "phase, or install a whole identity in one click.")
         style_text(intro, "text_soft", 13)
         intro.setWordWrap(True)
         self._layout.addWidget(intro)
@@ -672,8 +672,8 @@ class TacticsScreen(BaseScreen):
         # ---- legacy game-management sliders
         self._section("Game Management", lay)
         sub = QLabel(
-            "Aggression sliders and home-ice deployment — they still "
-            "fold into the engine.")
+            "How hard you push, and who you send out with last change "
+            "at home.")
         style_text(sub, "text_soft", 12.5)
         lay.addWidget(sub)
         self._legacy_out = QLabel(self._legacy_msg)

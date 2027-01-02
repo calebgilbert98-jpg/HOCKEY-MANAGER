@@ -134,9 +134,14 @@ class ContractHandlers:
                 if _demand_ex > 0.25 else 0
         except Exception:
             _clause_val_ex = 0
+        import extension_talks
+        _today = getattr(self, "current_date", None)
+        _why = extension_talks.refusal(player, _today)
+        if _why:
+            return False, _why
         try:
-            accepted = bool(player.negotiate_contract(
-                salary + _clause_val_ex, years))
+            accepted = extension_talks.decide(
+                player, salary + _clause_val_ex, years, _today)
         except Exception:
             accepted = False
         if not accepted:

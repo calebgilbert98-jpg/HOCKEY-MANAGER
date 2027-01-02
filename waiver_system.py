@@ -102,7 +102,7 @@ def place_on_waivers(team, player, league=None, app=None):
         return False
 
 
-def demote_or_waive(team, player, league=None, app=None):
+def demote_or_waive(team, player, league=None, app=None, ordered=False):
     """AI demotion, user/AI shared mechanics (audit C2).
 
     Waiver-eligible players are exposed on the wire (2-day clock;
@@ -111,10 +111,13 @@ def demote_or_waive(team, player, league=None, app=None):
     Waiver-exempt players assign straight to the AHL. NMC players
     are never demoted here. Returns True if the player left the
     active NHL roster (wire or AHL), False if he stayed.
+
+    A person's club is left alone unless its GM ordered the move
+    (`ordered`), as with Delegate to Assistant GM.
     """
     try:
         from game_classes import is_human_managed as _ihm_ws2
-        if _ihm_ws2(team):
+        if _ihm_ws2(team) and not ordered:
             return False
     except Exception:
         pass

@@ -80,6 +80,8 @@ a = Analysis(
         # app_icon.logo_path() finds assets/puck_dynasty_logo.png
         # when the 1024px master is absent (frozen bootstrap).
         (_launcher_logo(), 'assets'),
+        ('assets/brand/pd_logo.png', 'assets/brand'),
+        ('assets/brand/pd_wordmark.png', 'assets/brand'),
         ('VERSION', '.'),
         (_build_file, '.'),
         ('CHANGELOG.md', '.'),
@@ -88,7 +90,8 @@ a = Analysis(
         'PySide6.QtWidgets', 'PySide6.QtCore', 'PySide6.QtGui',
         'native_ui', 'native_ui.launcher_app',
         'native_ui.launcher_core', 'native_ui.launcher_content',
-        'native_ui.updater', 'native_ui.app_icon', 'user_paths',
+        'native_ui.updater', 'native_ui.app_icon', 'native_ui.brand',
+        'user_paths',
         'crash_report',
     ],
     hookspath=[],

@@ -33,6 +33,7 @@ from native_ui.wording import sentence
 from .theme import THEME_QSS, theme_qss, TOKENS, style_text
 from native_ui import hub_theme as _hub_theme
 from native_ui import skin
+from native_ui.brand import LOGO, NAME, BrandMark, pixmap as brand_pixmap
 from native_ui.palette import semantic
 from native_ui.screens.spice import team_disc_icon
 from native_ui.dialogs import modal as _modal
@@ -596,25 +597,10 @@ class TopBar(QWidget):
         layout.setContentsMargins(16, 8, 16, 8)
         layout.setSpacing(8)
 
-        # Brand (never shrink below content: truncated "PUCK DYN." otherwise)
-        brand_box = QVBoxLayout()
-        brand_box.setSpacing(0)
-        brand = QLabel("PUCK DYNASTY")
-        brand.setObjectName("brand")
-        brand.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Preferred)
+        # Brand: the official PD logo
+        brand = BrandMark(LOGO, 38, look="app")
         self._brand = brand
-        # Approved menu identity: static HOCKEY MANAGER sub-brand.
-        # (Breadcrumb-under-brand replaced it and read as a redundant
-        # "HUB" on the hub / broke the approved main menu.)
-        brand_sub = QLabel("HOCKEY MANAGER")
-        brand_sub.setObjectName("brand-sub")
-        brand_sub.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Preferred)
-        brand_sub.setToolTip("Puck Dynasty Hockey Manager")
-        self._brand_sub = brand_sub
-        self.breadcrumb = brand_sub
-        brand_box.addWidget(brand)
-        brand_box.addWidget(brand_sub)
-        layout.addLayout(brand_box)
+        layout.addWidget(brand)
         layout.addSpacing(12)
         self.back_btn = QPushButton("\u25c0")  # Lane C EHM back/forward
         self.back_btn.setObjectName("nav-btn")
@@ -837,7 +823,7 @@ class TopBar(QWidget):
         self.refresh_context()
 
     def set_team_accent(self, accent):
-        """Top-bar team accent: bottom rule, sub-brand, checked-nav
+        """Top-bar team accent: bottom rule, checked-nav
         underline.  The one place club colour runs app-wide; hub
         widgets below it use the constant HUB_POP palette."""
         if getattr(self, "_team_accent", None) == accent:
@@ -847,7 +833,6 @@ class TopBar(QWidget):
             self.setStyleSheet(
                 "QWidget#topbar { background-color: %s;"
                 " border-bottom: 1px solid %s; }"
-                "QLabel#brand-sub { color: %s; }"
                 "QPushButton#nav-btn:checked { color: #ffffff;"
                 " background-color: %s;"
                 " border-bottom: 3px solid %s; }"
@@ -868,7 +853,6 @@ class TopBar(QWidget):
                 " width: 26px; }"
                 % (HUB_SURFACE["panel"],
                    TOKENS["border"] if self.sidebar is not None else accent,
-                   accent,
                    HUB_SURFACE["head"], accent,
                    HUB_SURFACE["head"], HUB_SURFACE["head"], accent))
 
@@ -923,12 +907,11 @@ class TopBar(QWidget):
 
 
     def set_breadcrumb(self, section, screen_label):
-        """Record location; do NOT overwrite the HOCKEY MANAGER
-        sub-brand (redundant HUB breadcrumb in footage). Screen
-        identity bands already name the current screen."""
+        """Record location, shown only on hover: screen identity bands
+        already name the current screen."""
         parts = [p for p in (section, screen_label) if p]
         self._breadcrumb_text = " › ".join(parts) if parts else "HUB"
-        self.breadcrumb.setToolTip(self._breadcrumb_text)
+        self._brand.setToolTip(self._breadcrumb_text)
 
     def _apply_chrome_visibility(self):
         """INBOX/SAVE/GAME + section row: career-loaded only, off
@@ -958,7 +941,6 @@ class TopBar(QWidget):
         if holder is not None:
             holder.setVisible(side)
         self._brand.setVisible(not side)
-        self._brand_sub.setVisible(not side)
         for part in (self.jump, self.day_label, self.back_btn, self.fwd_btn):
             part.setVisible(side)
         self.page_title.setVisible(not whole and not self._loading)
@@ -1016,9 +998,6 @@ class TopBar(QWidget):
         narrow = w < 1450
         compact = w < 1280
         try:
-            # Breadcrumb stays visible at every width -- hiding the
-            # location cue on narrow windows was the complaint.
-            self._brand_sub.setVisible(True)
             self.layout().setSpacing(3 if compact else 4 if narrow else 8)
             self.layout().setContentsMargins(
                 6 if compact else 8 if narrow else 16, 8,
@@ -4222,7 +4201,8 @@ class HubPage(QWidget):
         except Exception:
             _log.debug("suppressed in _refresh_precareer", exc_info=True)
         self.eyebrow.setText("FRANCHISE")
-        self.team_label.setText("PUCK DYNASTY")
+        self.team_label.setPixmap(brand_pixmap(
+            NAME, 30, self.team_label.devicePixelRatioF()))
         self.record_label.setText("—")
         self.date_pill.setText("No career loaded")
         self.streak_pill.setText("Start or load a career")
@@ -6422,7 +6402,7 @@ class HubPage(QWidget):
             except Exception:
                 _log.debug("suppressed in _fill_ticker", exc_info=True)
         if not items:
-            items = ["Welcome to Puck Dynasty"]
+            items = ["Welcome to the league"]
         self.ticker.setText("   \u2022   ".join(items).upper())
 
         # hide loading indicator; refresh auto-advance status note
@@ -6743,7 +6723,6 @@ class MainWindow(QMainWindow):
         from native_ui.screens.draft import DraftScreen
         from native_ui.screens.draft_central import DraftCentralScreen
         from native_ui.screens.draft_recap import DraftRecapScreen
-        from native_ui.screens.dressing_room import DressingRoomScreen
         from native_ui.screens.fa_frenzy import FaFrenzyScreen
         from native_ui.screens.fantasy_draft import FantasyDraftScreen
         from native_ui.screens.finances import FinancesScreen
@@ -6792,7 +6771,6 @@ class MainWindow(QMainWindow):
         from native_ui.screens.trades import TradesScreen
         from native_ui.screens.waivers import WaiversScreen
         from native_ui.screens.watch import WatchScreen
-        from native_ui.screens.systems_clutch import SystemsClutchScreen
         from native_ui.screens.systems_circumstance import SystemsCircumstanceScreen
         from native_ui.screens.systems_discipline import SystemsDisciplineScreen
         from native_ui.screens.systems_rivalry import SystemsRivalryScreen
@@ -6877,7 +6855,6 @@ class MainWindow(QMainWindow):
                 "season_flow": ("native_ui.screens.season_flow", "SeasonFlowScreen"),
                 "season_meeting": ("native_ui.screens.season_meeting", "SeasonMeetingScreen"),
                 "contract_negotiation": ("native_ui.screens.contract_negotiation", "ContractNegotiationScreen"),
-                "dressing_room": ("native_ui.screens.dressing_room", "DressingRoomScreen"),
                 "media_center": ("native_ui.screens.media_center", "MediaCenterScreen"),
                 "records": ("native_ui.screens.records", "RecordsScreen"),
                 "shortlist": ("native_ui.screens.shortlist", "ShortlistScreen"),
@@ -6887,7 +6864,6 @@ class MainWindow(QMainWindow):
         def _systems_screens():
             """Systems screen name -> class map."""
             return {
-                "systems_clutch": ("native_ui.screens.systems_clutch", "SystemsClutchScreen"),
                 "systems_circumstance": ("native_ui.screens.systems_circumstance", "SystemsCircumstanceScreen"),
                 "systems_discipline": ("native_ui.screens.systems_discipline", "SystemsDisciplineScreen"),
                 "systems_rivalry": ("native_ui.screens.systems_rivalry", "SystemsRivalryScreen"),
@@ -6941,7 +6917,7 @@ class MainWindow(QMainWindow):
         "LEAGUE": "standings",
         "TRANSACTIONS": "trades",
         "FINANCES": "finances",
-        "SYSTEMS": "systems_clutch",
+        "SYSTEMS": "systems_circumstance",
     }
     # Lowercase aliases for convenient navigation (not topbar sections).
     _SCREEN_ALIASES = {
@@ -6952,13 +6928,16 @@ class MainWindow(QMainWindow):
         "league": "standings",
         "transactions": "trades",
         "inbox": "inbox",
+        # One page now; old shortcuts still land on it.
+        "dressing_room": "morale",
+        "systems_clutch": "systems_circumstance",
     }
 
     _SCREEN_SECTION = {
         "team": "CLUB", "roster": "CLUB", "player": "CLUB", "lines": "CLUB",
         "practice_center": "CLUB", "camp": "CLUB", "captains": "CLUB",
         "tactics": "CLUB", "morale": "CLUB", "development": "CLUB",
-        "dressing_room": "CLUB", "coach_checkin": "CLUB", "ahl": "CLUB",
+        "coach_checkin": "CLUB", "ahl": "CLUB",
         "jersey_numbers": "CLUB", "offseason_programs": "CLUB",
         "staff": "FRONT OFFICE", "staff_detail": "FRONT OFFICE",
         "contracts": "FRONT OFFICE", "contract_negotiation": "FRONT OFFICE",
@@ -6981,7 +6960,7 @@ class MainWindow(QMainWindow):
         "gm_options": "FINANCES", "manager": "FINANCES",
         "gm_relationships": "FINANCES", "season_goals": "FINANCES",
         "season_meeting": "FINANCES", "compare": "FINANCES",
-        "systems_clutch": "SYSTEMS", "systems_circumstance": "SYSTEMS",
+        "systems_circumstance": "SYSTEMS",
         "systems_discipline": "SYSTEMS", "systems_rivalry": "SYSTEMS",
         "systems_deployment": "SYSTEMS", "systems_condition": "SYSTEMS",
         "season_flow": "SYSTEMS",
@@ -7024,6 +7003,8 @@ class MainWindow(QMainWindow):
         title = self._breadcrumb_for(name)[1]
         if name == "looks":
             return "Themes"
+        if name == "systems_circumstance":
+            return "Next game"
         if name.startswith("systems_"):     # "Systems rivalry"
             title = name[len("systems_"):]
         return sentence(title)
@@ -8919,8 +8900,6 @@ class MainWindow(QMainWindow):
         mi(club, "Morale", lambda _c=False: self.show_screen("morale"))
         mi(club, "Player Development",
            lambda _c=False: self.show_screen("development"))
-        mi(club, "Dressing Room",
-           lambda _c=False: self.show_screen("dressing_room"))
         mi(club, "Captains", lambda _c=False: self.show_screen("captains"))
         mi(club, "Coach Check-In",
            lambda _c=False: self.show_screen("coach_checkin"))
@@ -9008,17 +8987,15 @@ class MainWindow(QMainWindow):
         mi(fin, "Inbox", lambda _c=False: self.show_screen("inbox"))
 
         systems = _menu_for("SYSTEMS")
-        mi(systems, "Clutch Systems",
-           lambda _c=False: self.show_screen("systems_clutch"))
-        mi(systems, "Circumstance Systems",
+        mi(systems, "Next Game",
            lambda _c=False: self.show_screen("systems_circumstance"))
-        mi(systems, "Discipline Systems",
+        mi(systems, "Discipline",
            lambda _c=False: self.show_screen("systems_discipline"))
-        mi(systems, "Rivalry Systems",
+        mi(systems, "Rivalries",
            lambda _c=False: self.show_screen("systems_rivalry"))
-        mi(systems, "Deployment Systems",
+        mi(systems, "Ice Time",
            lambda _c=False: self.show_screen("systems_deployment"))
-        mi(systems, "Condition Systems",
+        mi(systems, "Condition",
            lambda _c=False: self.show_screen("systems_condition"))
 
         game = _menu_for("GAME")
@@ -9262,19 +9239,24 @@ def run(game=None, app=None, splash=None):
             print(f"[native] maximise enforce failed: {e}")
     QTimer.singleShot(0, _enforce_maximised)
     QTimer.singleShot(400, _enforce_maximised)
-    window.refresh()
     if splash is not None:
-        try:
-            splash.close()
-            splash.deleteLater()
-        except Exception:
-            _log.debug("suppressed in run", exc_info=True)
+        splash.raise_()         # the title stays up over the new window
+        splash.activateWindow()
+    window.refresh()
     # Launch lands on the approved main menu always (Continue card
     # when a career is loaded), every entry path.
     try:
         window.show_screen("main_menu")
     except Exception as e:
         _nav_error(f"[nav] main menu failed on launch: {e}")
+    if splash is not None:
+        try:
+            splash.wait()
+            splash.close()
+            splash.deleteLater()
+            window.activateWindow()
+        except Exception:
+            _log.debug("suppressed in run", exc_info=True)
     cur = window.stack.currentWidget()
     if cur is not window._screens.get("main_menu"):
         detail = "registered screens: " + ", ".join(

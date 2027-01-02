@@ -103,7 +103,8 @@ def test_pd10_universe_composites_off_survives():
             os.environ["PD_USER_DATA"] = _old
     setup = _src("native_ui/screens/setup.py")
     assert "show_composite_ratings=False" in setup
-    assert "_opt_composite" not in setup
+    # The switch is back in setup (Chris, 2027-01-02), display only.
+    assert 'set_setting("ui_preferences", "show_composite_ratings"' in setup
 
 
 def _coach(**kw):
@@ -157,4 +158,6 @@ def test_pd10_meeting_dialogue_matrix():
     assert 'f"Here\'s what I expect: {key}."' not in meeting
     assert "_EXPECT_LABELS.get(key" in meeting
     # Choice buttons never record the clicked(checked) False.
-    assert "lambda _checked=False, cb=callback: cb()" in meeting
+    assert "reply_button(" in meeting
+    assert "lambda _checked=False, cb=callback: cb()" in _src(
+        "native_ui/widgets/conversation.py")

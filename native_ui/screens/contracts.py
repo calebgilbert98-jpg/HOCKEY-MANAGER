@@ -275,6 +275,10 @@ def _extension_window(game, p):
         import transaction_windows as _tw
         d = safe_call(lambda: getattr(game, "current_date", None), context="contracts/_extension_window")
         ok, why = _tw.check_window("extension", d, ctx={"player": p})
+        if ok:
+            import extension_talks
+            why = extension_talks.refusal(p, d)
+            ok = not why
         return bool(ok), (why or "")
     except Exception:
         return True, ""
@@ -306,6 +310,8 @@ def _extension_estimate(p, live_cap, team=None, years=1):
         ask = int(base_ask_dollars(ovr, age, on_elc, pos_name))
     except Exception:
         ask = max(750_000, ovr * 100_000)
+    import extension_talks
+    ask = int(ask * extension_talks.premium(p))     # staying has a price
     try:
         yrs = max(1, int(years or 1))
     except (TypeError, ValueError):
@@ -1335,6 +1341,9 @@ class ExtensionDialog(QDialog):
             est = _extension_estimate(
                 p, _live_cap(game), _user_team(game),
                 years=self._years_slider.value())
+        import extension_talks
+        left = extension_talks.offers_left(
+            p, getattr(game, "current_date", None))
         t = self._terms()
         years = min(max(t["years"], years_min), years_max)
         aav = t["aav"]
@@ -1345,9 +1354,11 @@ class ExtensionDialog(QDialog):
         self._ask_lbl.setText(
             f"Current: {_fmt_money(cur['cap_hit'])}/yr × "
             f"{cur['years_remaining']} left · Agent ask "
-            f"~{_fmt_money(est['aav_estimate'])}/yr · likely accepts "
-            f"≥{_fmt_money(est['accept_low'])}/yr at this term "
-            f"(trade protection counts toward the offer)")
+            f"~{_fmt_money(est['aav_estimate'] * est['term_mult'])}/yr at "
+            f"this term (trade protection counts toward the offer) · "
+            f"He will hear {left} more offer{'' if left == 1 else 's'}"
+            + (" · He isn't happy here, and it is in the price"
+               if extension_talks.premium(p) > 1.02 else ""))
         cap = _cap_state(game, offer_salary=aav, extension=True,
                          current_hit=cur["cap_hit"])
         fits = cap["fits"]

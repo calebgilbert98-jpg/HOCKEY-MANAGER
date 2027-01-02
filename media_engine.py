@@ -1917,11 +1917,22 @@ def gm_public_backing(league: Any, team: Any, target: str = "room",
     # changes nothing and reports itself as already done.
     try:
         import reputation_system as _rs
+        if user_triggered:
+            soon = _rs._too_soon(team, "gm_backing",
+                                 "You only just stood up for them.")
+            if soon is not None:
+                return {"ok": False, "target": target,
+                        "reason": soon["text"], "text": soon["text"],
+                        "too_soon": True,
+                        "event": {"kind": "backing",
+                                  "team": _team_name(team)}}
         if _rs._same_day_event(team, "gm_backing") is not None:
             return {"ok": False, "target": target,
                     "reason": "already backed today",
                     "event": {"kind": "backing",
                               "team": _team_name(team)}}
+        if user_triggered:
+            _rs.use_action(team, "gm_backing")
     except Exception:
         pass
     team_name = _team_name(team)

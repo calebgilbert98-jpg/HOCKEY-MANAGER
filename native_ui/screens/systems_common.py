@@ -117,14 +117,13 @@ def clear_layout(layout):
 
 
 def systems_nav_bar(screen):
-    """Nav bar linking all 6 systems screens. Call at top of _build_body."""
+    """Nav bar linking the systems screens. Call at top of _build_body."""
     from PySide6.QtWidgets import QHBoxLayout, QPushButton
     from PySide6.QtCore import Qt
     bar = QHBoxLayout()
     bar.setSpacing(8)
     screens = [
-        ("Clutch", "systems_clutch"),
-        ("Circumstance", "systems_circumstance"),
+        ("Next game", "systems_circumstance"),
         ("Discipline", "systems_discipline"),
         ("Rivalry", "systems_rivalry"),
         ("Deployment", "systems_deployment"),
@@ -163,3 +162,12 @@ def add_scroll_content(screen, spacing=12):
     scroll.setWidget(inner)
     screen._layout.addWidget(scroll)
     return content
+
+
+def fit_rows(table):
+    """As tall as its rows: the page scrolls, not the table."""
+    from PySide6.QtCore import Qt
+    table.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+    table.setFixedHeight(
+        table.horizontalHeader().sizeHint().height() + 6
+        + sum(table.rowHeight(i) for i in range(table.rowCount())))

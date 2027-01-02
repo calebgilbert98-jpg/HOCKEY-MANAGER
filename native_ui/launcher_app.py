@@ -20,14 +20,14 @@ import sys
 import threading
 
 from PySide6.QtCore import Qt, QTimer, Signal, QObject
-from PySide6.QtGui import (QColor, QFont, QLinearGradient, QPainter,
-                           QPainterPath, QPixmap)
+from PySide6.QtGui import QColor, QLinearGradient, QPainter
 from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout,
                                QLabel, QMenu, QProgressBar, QPushButton,
                                QScrollArea, QVBoxLayout, QWidget,
                                QMessageBox)
 
 from native_ui import launcher_content, launcher_core, updater
+from native_ui.brand import LOGO, NAME, BrandMark
 
 NAVY = "#1d3f7d"
 ROYAL = "#3d7bff"
@@ -51,37 +51,6 @@ def _fmt_size(n):
             return f"{n:.0f} {unit}" if unit in ("B", "KB") \
                 else f"{n:.1f} {unit}"
         n /= 1024.0
-
-
-def _logo_pixmap(size):
-    try:
-        from native_ui.app_icon import logo_path
-        path = logo_path()
-    except Exception:
-        path = None
-    if not path:
-        return None
-    pm = QPixmap(path)
-    if pm.isNull():
-        return None
-    # Circular crop: the logo art is a ring on black; a disc reads
-    # as an app icon, a black square reads as a sticker.
-    scaled = pm.scaled(size, size, Qt.KeepAspectRatioByExpanding,
-                       Qt.SmoothTransformation)
-    x = (scaled.width() - size) // 2
-    y = (scaled.height() - size) // 2
-    scaled = scaled.copy(x, y, size, size)
-    out = QPixmap(size, size)
-    out.fill(Qt.transparent)
-    p = QPainter(out)
-    p.setRenderHint(QPainter.Antialiasing)
-    clip = QPainterPath()
-    inset = max(2, int(size * 0.055))  # inside the art's black corners
-    clip.addEllipse(inset, inset, size - 2 * inset, size - 2 * inset)
-    p.setClipPath(clip)
-    p.drawPixmap(0, 0, scaled)
-    p.end()
-    return out
 
 
 class _Signals(QObject):
@@ -240,14 +209,7 @@ class LauncherWindow(QWidget):
         lay = QHBoxLayout(bar)
         lay.setContentsMargins(22, 0, 14, 0)
         lay.setSpacing(18)
-        logo = QLabel()
-        logo.setStyleSheet("background:transparent;border:none;")
-        pm = _logo_pixmap(36)
-        logo.setFixedSize(36, 36)
-        if pm:
-            logo.setPixmap(pm)
-        lay.addWidget(logo)
-        lay.addWidget(_label("PUCK DYNASTY", 16, TEXT, 800, 2))
+        lay.addWidget(BrandMark(NAME, 20, look=None))
         self.nav_buttons = {}
         for key, text in (("home", "Home"),
                           ("notes", "Patch Notes"),
@@ -331,13 +293,7 @@ class LauncherWindow(QWidget):
             "your PC and survive every update.", 16, MUTED))
         left.addStretch(1)
         lay.addLayout(left, 1)
-        logo = QLabel()
-        logo.setStyleSheet("background:transparent;border:none;")
-        pm = _logo_pixmap(248)
-        if pm:
-            logo.setPixmap(pm)
-        logo.setAlignment(Qt.AlignCenter)
-        lay.addWidget(logo)
+        lay.addWidget(BrandMark(LOGO, 230, look=None), 0, Qt.AlignCenter)
         return hero
 
     def _action_bar(self):
@@ -555,7 +511,7 @@ class LauncherWindow(QWidget):
             size = _fmt_size((self.manifest or {}).get("size"))
             self.status_head.setText("Ready to install")
             self.status_detail.setText(
-                f"Puck Dynasty {version}"
+                f"Version {version}"
                 + (f"  •  {size} download" if size else "")
                 + f"\nInstalls to {self.target} — no admin needed. "
                 "The download is verified before anything is "
@@ -564,11 +520,11 @@ class LauncherWindow(QWidget):
         elif st == "installing":
             self.primary.setText("INSTALLING…")
             self.primary.setEnabled(False)
-            self.status_head.setText("Installing Puck Dynasty")
+            self.status_head.setText("Installing the game")
         elif st == "updating":
             self.primary.setText("UPDATING…")
             self.primary.setEnabled(False)
-            self.status_head.setText("Updating Puck Dynasty")
+            self.status_head.setText("Updating the game")
         elif st == "update_ready":
             new = (self.manifest or {}).get("version", "")
             self.primary.setText("UPDATE")
@@ -590,7 +546,7 @@ class LauncherWindow(QWidget):
             self.primary.setEnabled(True)
             self.status_head.setText("Ready to play")
             self.status_detail.setText(
-                f"Puck Dynasty {version}  •  {self.target}")
+                f"Version {version}  •  {self.target}")
 
     def _primary_clicked(self):
         st = self.state.state

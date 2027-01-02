@@ -58,6 +58,10 @@ class _NumericItem(QTableWidgetItem):
 def suggested_target(player, goal_type):
     """(target, basis) inside the range the rules allow."""
     target, basis = _suggested_target(player, goal_type)
+    if goal_type != "gaa":
+        # Never suggest what the rules would turn down.
+        from season_goals import _goal_floor
+        target = max(target, _goal_floor(player, goal_type))
     low, high = _sg.GOAL_TARGET_RANGES.get(goal_type, (1, target))
     return max(low, min(high, target)), basis
 

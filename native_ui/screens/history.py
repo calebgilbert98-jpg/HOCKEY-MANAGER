@@ -761,7 +761,7 @@ class HistoryScreen(BaseScreen):
         self._hero.addWidget(soul_hero(
             "League History",
             "Champions, awards, career leaders and the Hall of Fame "
-            "— read-only, from the career's own record. A fresh "
+            "of your league. A fresh "
             "league starts writing history in season one.",
             [("Champions on file", len(seasons)),
              ("Latest champion", latest.get("champion") or "—"),

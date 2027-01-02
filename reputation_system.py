@@ -1910,6 +1910,66 @@ def _same_day_event(team: Any, event_type: str,
     return None
 
 
+#: Days before the same move works on the room again. The daily limits let
+#: one click a day walk everyone to 100, and bag skates and advice had none.
+ACTION_REST = {"speech": 10, "practice": 5, "bag_skate": 14,
+               "gm_backing": 14, "gm_advice": 7, "talk_lift": 7,
+               "press_lift": 5}
+
+
+def _action_days(team: Any) -> dict:
+    """When each move was last used. Kept with the dressing room, which is
+    saved with the club, so a reload doesn't clear the waits."""
+    import dressing_room
+    room = dressing_room.ensure_dressing_room_fields(team)
+    days = room.get("action_days")
+    if not isinstance(days, dict):
+        days = room["action_days"] = {}
+    return days
+
+
+def action_wait(team: Any, kind: str) -> int:
+    """Days until this move can be used again. 0 means now."""
+    last = _action_days(team).get(kind)
+    if not last:
+        return 0
+    try:
+        gone = (date.fromisoformat(_now().isoformat()[:10])
+                - date.fromisoformat(str(last)[:10])).days
+    except (TypeError, ValueError):
+        return 0
+    return max(0, ACTION_REST[kind] - gone) if gone >= 0 else 0
+
+
+def use_action(team: Any, kind: str) -> None:
+    _action_days(team)[kind] = _now().isoformat()[:10]
+
+
+def press_lift(team: Any, delta: int) -> int:
+    """How much a good presser moves the room: in full one day, then not
+    again for ACTION_REST days. Bad ones always land."""
+    if delta <= 0:
+        return delta
+    used = str(_action_days(team).get("press_lift") or "")[:10]
+    if used == _now().isoformat()[:10]:
+        return delta        # the rest of today's questions
+    if action_wait(team, "press_lift"):
+        return 0
+    use_action(team, "press_lift")
+    return delta
+
+
+def _too_soon(team: Any, kind: str, text: str) -> Optional[Dict[str, Any]]:
+    """The answer to a repeat: nothing moves and nothing is logged."""
+    days = action_wait(team, kind)
+    if not days:
+        return None
+    return {"too_soon": True, "wait": days, "type": kind, "tone": "neutral",
+            "morale_delta": 0, "date": _now().isoformat(),
+            "text": f"{text} Try again in {days} "
+                    f"day{'' if days == 1 else 's'}."}
+
+
 def _room_mood(roster: List[Any]) -> float:
     """0-100 average happiness of the room; 70 when unknown."""
     try:
@@ -1973,6 +2033,11 @@ def apply_bag_skate(team: Any, coach: Any, roster: List[Any]) -> Dict[str, Any]:
     The skate itself is always a skate; how the room reads it depends on
     who's blowing the whistle and who's gasping for air.
     """
+    soon = _too_soon(team, "bag_skate",
+                     "Their legs are still gone from the last one.")
+    if soon is not None:
+        return soon
+    use_action(team, "bag_skate")
     style = _coach_style_key(coach)
     cname = getattr(coach, 'full_name', 'Coach')
     n = _shift_happiness(roster, -1 if style == "drill_sergeant" else -3)
@@ -2032,12 +2097,13 @@ def apply_inspiring_speech(team: Any, coach: Any, roster: List[Any]) -> Dict[str
     What "moving a room" sounds like depends on the voice: a motivator
     sets pulses racing, a drill sergeant sets a standard, a tactician
     sells the plan. A coach without the gift reaches for it anyway --
-    and the room knows. Once per game day: repeat clicks return
-    today's speech without stacking happiness (morale farming).
+    and the room knows. Works again after ACTION_REST days; a repeat
+    before that moves nothing (morale farming).
     """
-    existing = _same_day_event(team, "speech")
-    if existing is not None:
-        return existing
+    soon = _too_soon(team, "speech", "They've heard the big speech lately.")
+    if soon is not None:
+        return soon
+    use_action(team, "speech")
     mot = getattr(coach, "motivating", 50) or 50
     lead = getattr(coach, "leadership", 50) or 50
     lands = mot >= 70 or lead >= 70
@@ -2086,14 +2152,15 @@ def apply_inspiring_speech(team: Any, coach: Any, roster: List[Any]) -> Dict[str
 def apply_great_practice(team: Any, coach: Any, roster: List[Any]) -> Dict[str, Any]:
     """Sharp practice after a loss. Small, honest bounce.
 
-    Fires once per day: hammering the button replays the same session, so
-    a repeat click returns today's entry without stacking the morale lift
-    or spamming the dynamics feed. What the session looks like depends on
+    Works again after ACTION_REST days: a repeat before that moves nothing
+    and logs nothing. What the session looks like depends on
     the coach's personality and the room's mood.
     """
-    existing = _same_day_event(team, "practice")
-    if existing is not None:
-        return existing
+    soon = _too_soon(team, "practice",
+                     "A fun practice only feels special now and then.")
+    if soon is not None:
+        return soon
+    use_action(team, "practice")
     style = _coach_style_key(coach)
     cname = getattr(coach, 'full_name', 'Coach')
     mood = _room_mood(roster)
@@ -2310,6 +2377,14 @@ def advise_coach(coach: Any, advice_key: str, team: Any = None,
                     "text": "You hold the lineup pen -- no need to ask. He's already playing.",
                     "gm_trust": coach.gm_trust}
         p = max(0.05, min(0.95, p))
+        soon = _too_soon(team, "gm_advice",
+                         "He is still working on your last suggestion.") \
+            if team is not None else None
+        if soon is not None:
+            return {**soon, "listened": False, "probability": None,
+                    "gm_trust": coach.gm_trust}
+        if team is not None:
+            use_action(team, "gm_advice")
         listened = random.random() < p
         cname = getattr(coach, "full_name", "Coach")
         if listened:
@@ -2460,6 +2535,17 @@ def _install_coach_lines(team: Any) -> None:
         pass
 
 
+def _pen_moved_lately(team: Any, days: int = 30) -> bool:
+    """The lineup pen changed hands in the last month."""
+    try:
+        gone = (date.fromisoformat(_now().isoformat()[:10])
+                - date.fromisoformat(
+                    str(_action_days(team).get("line_control"))[:10])).days
+    except (AttributeError, TypeError, ValueError):
+        return False
+    return 0 <= gone < days
+
+
 def set_line_control(team: Any, who: str,
                      team_context: Optional[Dict[str, Any]] = None,
                      roster: Optional[List[Any]] = None,
@@ -2476,12 +2562,18 @@ def set_line_control(team: Any, who: str,
     ctx = team_context or {}
     win_pct = max(0.0, min(1.0, ctx.get("win_pct", 0.5)))
     roster = roster or []
+    swapped = _pen_moved_lately(team)
     team.line_control = who
+    use_action(team, "line_control")
 
     if who == "coach":
-        _shift_happiness(roster, 2)
-        text = "Coach has the lineup pen back. Clarity restored."
-        record_team_event(team, "line_control", text, morale_delta=2, tone="up")
+        # Handing the pen back and forth earns nothing.
+        lift = 0 if swapped else 2
+        _shift_happiness(roster, lift)
+        text = ("Coach has the lineup pen back. Clarity restored." if lift
+                else "Coach has the lineup pen back, for now.")
+        record_team_event(team, "line_control", text, morale_delta=lift,
+                          tone="up" if lift else "neutral")
         # Item 5: the pen is real now -- the coach's own lines dress from
         # here on (before, the GM's stale lines kept dressing). This branch
         # is only reached on a genuine gm->coach transition (no-change
@@ -2493,7 +2585,10 @@ def set_line_control(team: Any, who: str,
     # ---- GM takes the pen ----
     if approach == "discuss" and coach is not None:
         prev = preview_line_control_discussion(coach, ctx)
-        coach.gm_trust = max(0, min(100, (getattr(coach, "gm_trust", 70) or 70) + prev["trust_delta"]))
+        coach.gm_trust = max(0, min(100, (getattr(coach, "gm_trust", 70) or 70)
+                                       + (min(0, prev["trust_delta"])
+                                          if swapped
+                                          else prev["trust_delta"])))
         pen = prev["penalty"]
         if pen:
             _shift_happiness(roster, pen)

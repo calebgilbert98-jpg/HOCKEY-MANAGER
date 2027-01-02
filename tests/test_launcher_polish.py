@@ -125,7 +125,7 @@ class MenuWiring(unittest.TestCase):
         self.assertIn("Updates & Community", menu)
         self.assertIn('show_screen("launcher")', menu)
         # Approved hero/strip markers still present.
-        self.assertIn("PUCK DYNASTY", menu)
+        self.assertIn("BrandMark(LOGO", menu)
         self.assertIn("_team_strip", menu)
         main = _read("native_ui", "main_window.py")
         self.assertIn('"launcher": ("native_ui.screens.launcher"',

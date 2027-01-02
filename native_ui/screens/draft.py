@@ -3901,7 +3901,7 @@ class DraftScreen(BaseScreen):
             if not g.get("picks"):
                 QTreeWidgetItem(
                     top, ["Graded on total player value vs expected slot "
-                          "value across the class (engine curve): "
+                          "value across the class: "
                           f"{g['score']:.2f}\u00d7 expected value.", "",
                           ""])
         tree.expandToDepth(0)

@@ -279,10 +279,14 @@ def test_worst_outliers_migrated():
     def src(rel):
         return open(os.path.join(ROOT, rel)).read()
     # Morale: 17px screen title no longer borrowed for every panel.
-    assert src("native_ui/screens/morale.py").count(
-        'setObjectName("section-header")') <= 1
-    assert src("native_ui/screens/morale.py").count(
-        "section-subheader") >= 15
+    # Its tabs live in four files; three of them share room_tab's
+    # _side_card for their headings.
+    parts = {n: src(f"native_ui/screens/{n}.py") for n in
+             ("morale", "room_tab", "groups_tab", "talk_tab")}
+    assert sum(s.count('setObjectName("section-header")')
+               for s in parts.values()) <= 1
+    assert sum(s.count("section-subheader") + s.count("self._side_card(")
+               for s in parts.values()) >= 15
     # Pill QSS copies gone (shared chip-btn instead).
     for rel in ("setup", "tactics", "standings", "roster", "stats",
                 "free_agents", "staff_detail", "morale", "lines"):
