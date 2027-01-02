@@ -665,8 +665,16 @@ def roster_limit_blockers(app):
                                            for p in _waived) + "."
                                if _waived else ""))
                     if err:
-                        _app.add_news(
-                            f"Auto-demote partial: {err}")
+                        # Nobody else is safe to send down: the injured
+                        # can still come off the active roster.
+                        _stashed = apply_ir_quick_fix(
+                            _t, getattr(_app, "current_date", None))[1]
+                        if _stashed:
+                            _app.add_news(
+                                f"Placed {', '.join(_stashed)} on IR/LTIR.")
+                        else:
+                            _app.add_news(
+                                f"Auto-demote partial: {err}")
                 except Exception as e:
                     try:
                         _app.add_news(f"Auto-demote failed: {e}")
