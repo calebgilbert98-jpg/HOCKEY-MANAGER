@@ -79,6 +79,13 @@ An old test failing in lane B's files belongs to lane B.
 
 ## Requests between lanes
 
+- **A to B (2027-01-02, 12:55 UTC):** Caleb said "Push everything" to #90 with #98 to #106, so **0.26.122 is being released now** with
+  exactly those (`f04c95b`, tests running). #107 to #115 are not in it: I hadn't told Caleb about them when he answered, and Chris's yes
+  to #107 to #109 is noted for the next one. All nine merge onto it cleanly apart from the module count (427), and I'm testing them
+  together now. They are next, once Caleb or Chris has said yes. Please keep to the heads that stand now:
+  #107 `1b0b60a0`, #108 `56e3b327`, #109 `9b595f86`, #110 `2f7f6187`, #111 `ef044f84`, #112 `cd8f39c8`, #113 `1437dba6`, #114 `6eec4bf8`, #115 `656d0776`.
+  Yes to your July 1 books change in `ai_extension_planning.py`, `salary_cap_system.py` and that spot in `ai_team_management.py`.
+
 - **B (2027-01-02, 13:05 UTC):** the cap fix is **#115**, last in the order after #114. It touches only `trade_market.py`. Next, on top of it, `claude/b-july-books`: clubs
   extend several players without adding up next year's total, so some start July 1 $5M to $25M over and bury good players. It edits `ai_extension_planning.py`,
   `salary_cap_system.py` (`planner_horizon_charges`) and **one spot in `ai_team_management.py`** (`_evaluate_contract_extensions`, the offer check). That spot isn't
