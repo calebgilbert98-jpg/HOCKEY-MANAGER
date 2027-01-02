@@ -621,6 +621,9 @@ def _staff_offer_chance(game, s, salary):
         team = _user_team(game)
         ask = staff_market_ask(s)
         salary_mult = salary / max(1, ask)
+        from staff_market import LOWBALL
+        if salary_mult < LOWBALL:
+            return 0.0
         try:
             rating = to_100_scale(safe_call(
                 lambda: (getattr(s, "overall_rating", 60)()
@@ -716,11 +719,14 @@ def _hire_staff(game, sid, salary, years, assignment="nhl"):
             return result
         chance = _staff_offer_chance(game, target, salary)
         import random as _random
-        # One answer per person, club and day: asking again with the same
+        # One answer per person, club and week: asking again with the same
         # money cannot re-roll it, a better offer still can win him.
+        _when = getattr(game, "current_date", "")
+        _when = (_when.isocalendar()[:2] if hasattr(_when, "isocalendar")
+                 else _when)
         _roll = _random.Random(
             f"staff-hire-{sid}-{getattr(team, 'team_name', '')}-"
-            f"{getattr(game, 'current_date', '')}")
+            f"{_when}")
         if _roll.random() < chance:
             signed = False
             try:

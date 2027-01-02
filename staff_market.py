@@ -152,12 +152,17 @@ def candidates(league: Any, team: Any, role: Optional[str] = None,
     return out
 
 
+LOWBALL = 0.6       # below this share of his ask he hangs up
+
+
 def acceptance_chance(staff: Any, team: Any, salary: int,
                       promotion: bool = False) -> float:
     """Offer acceptance vs market ask (same shape the UI preview uses,
     plus a promotion pull for poached climbers)."""
     ask = max(1, ask_of(staff))
     mult = salary / ask
+    if mult < LOWBALL:
+        return 0.0
     p = 0.45 + (mult - 1.0) * 1.4
     try:
         # People want to work for a winner.

@@ -54,6 +54,25 @@ def refusal(player, today) -> str:
     return ""
 
 
+def agent_closed(player, today) -> str:
+    """The same limit for a free agent, per club that keeps asking."""
+    talks = _state(player, today)
+    if talks["refused"] < OFFERS:
+        return ""
+    days = REST_DAYS - (_day(today) - _day(talks["last"])).days
+    return (f"{getattr(player, 'full_name', 'He')}'s agent has turned down "
+            f"{OFFERS} offers from you and stopped listening. Try again in "
+            f"{days} day{'' if days == 1 else 's'}, or sign his counter-offer "
+            "if he made one.")
+
+
+def note_refusal(player, today) -> None:
+    """One more offer he didn't take."""
+    player.extension_talks = {
+        "refused": _state(player, today)["refused"] + 1,
+        "last": str(today)[:10]}
+
+
 def offers_left(player, today) -> int:
     return max(0, OFFERS - _state(player, today)["refused"])
 
@@ -66,7 +85,5 @@ def decide(player, salary, years, today) -> bool:
         player.extension_talks = None
         player.transfer_requested = False
         return True
-    player.extension_talks = {
-        "refused": _state(player, today)["refused"] + 1,
-        "last": str(today)[:10]}
+    note_refusal(player, today)
     return False

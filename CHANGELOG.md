@@ -56,6 +56,7 @@ America/Halifax time.
 - Watch: the second game you watch in a session starts fresh. It used to open on the first game's score and feed, with Pause and Sim to End dead.
 - Veterans have a career behind them. Everyone's record used to start the year before yours did, so nobody was near a milestone, 25-year-olds led the rookies and no retiring great had a case for the Hall. Each man now has every NHL season he played, club by club, in new careers and in the ones you have. The player page's History tab draws it as bars and a table.
 - Playoffs: the bracket is one picture, West on the left and East on the right with the Cup in the middle. Your series is marked, with your best men and theirs under it.
+- Free agents hear three offers below what they want, then their agent stops listening for three weeks. Staff no longer take a job for a dollar: a very low offer is a flat no, and asking again the next day doesn't re-roll the answer.
 - Goalies get their shutouts. In fully simulated games nobody was ever credited with one.
 - A good goalie of 25 or older no longer becomes a free agent as if he had hardly played. His games were never counted.
 - Systems still matter, but tempo, the rush and the forecheck carry less of the scoring, so good players show more. The gap in shots between clubs is smaller.

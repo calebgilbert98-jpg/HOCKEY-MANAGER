@@ -5553,12 +5553,23 @@ NHL League Office""",
             self._clear_offered_clause(person)
             return accepted
 
+        import extension_talks
+        _why = extension_talks.agent_closed(person, self.current_date)
+        if _why:
+            self._ui_notify("warning", "No talks", _why)
+            self._clear_offered_clause(person)
+            return False
         asking_price = self._fa_asking_price(
             person, clause_kind=_clause_kind,
             team=getattr(self, "user_team", None))
-        return self._decide_contract_offer(
+        answer = self._decide_contract_offer(
             person, asking_price, extension, notify,
             _clause_kind, _clause_size, _effective_salary)
+        # Below 90% of his price he said no or named his own. Creeping up
+        # until he folds is not a way to find his lowest yes.
+        if answer is False and _effective_salary < asking_price * 0.9:
+            extension_talks.note_refusal(person, self.current_date)
+        return answer
 
 
     def _fa_asking_price(self, person, clause_kind="none", team=None):
