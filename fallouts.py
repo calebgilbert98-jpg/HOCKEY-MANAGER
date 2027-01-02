@@ -256,12 +256,70 @@ def calm(player, points):
         now["heat"] = max(0.0, min(100.0, now["heat"] - points))
 
 
+# --- what is left of it -----------------------------------------------------
+
+REMEMBERS = 4       # years until a man has let an old fallout go
+
+
+def _leave_behind(player, team, club, today):
+    """He moved on with a dispute open. A public one stays with him, and it
+    starts again if the coach he couldn't stand is waiting for him."""
+    old, player.fallout = player.fallout, None
+    if old.get("stage") is not None and old["stage"] >= PUBLIC:
+        player.fallout_past = (getattr(player, "fallout_past", None)
+                               or [])[-4:] + [{
+                                   "club": old["club"], "with": old["with"],
+                                   "coach": old.get("coach"),
+                                   "day": today.isoformat()}]
+    coach = str(getattr(club["coach"], "id", "") or "")
+    if coach and any(p["with"] == "coach" and p.get("coach") == coach
+                     and _left(p, today) for p in
+                     getattr(player, "fallout_past", None) or ()):
+        push(player, team, NEEDS[TENSION] + 4, "coach", today)
+
+
+def _left(past, today) -> float:
+    """How much of an old fallout he still carries, 1 down to 0."""
+    day = _day(past.get("day"))
+    if day is None or not isinstance(today, date):
+        return 1.0
+    return max(0.0, 1.0 - (today - day).days / (365.0 * REMEMBERS))
+
+
+def what_he_remembers(player, team) -> tuple:
+    """(-1 to 0, words): an old public fallout with this club, or with the
+    man who coaches it now. (0, "") when there is none."""
+    import reputation_system as rs
+    records = list(getattr(player, "fallout_past", None) or ())
+    now = getattr(player, "fallout", None)
+    if now and (now.get("stage") or 0) >= PUBLIC:
+        records.append({**now, "day": None})
+    if not records:
+        return 0.0, ""
+    coach = importlib.import_module("dressing_room")._room_head_coach(team)
+    who = str(getattr(coach, "id", "") or "")
+    today, worst, words = rs._now(), 0.0, ""
+    for past in records:
+        weight = _left(past, today)
+        if past["with"] == "coach" and who and past.get("coach") == who:
+            hurt, why = weight, f"he fell out with {_name(coach)} before"
+        elif past["club"] == getattr(team, "team_name", "") \
+                and past["with"] == "gm":
+            hurt, why = weight, "it ended badly for him there"
+        else:
+            continue
+        if hurt > worst:
+            worst, words = hurt, why
+    return (-round(worst, 3), words) if worst >= 0.1 else (0.0, "")
+
+
 def _weigh(player, team, club, today):
     """One week of this player's dispute. Returns the stage he reached this
     week, "over" when it ended, or None."""
     now = _state(player, team)
     if now is None and getattr(player, "fallout", None):
-        player.fallout = None
+        _leave_behind(player, team, club, today)
+        now = _state(player, team)
     if getattr(player, "transfer_requested", False):
         if now is None or now["stage"] != REQUEST:
             now = push(player, team, 0, today=today)
@@ -269,6 +327,11 @@ def _weigh(player, team, club, today):
                        moved=today.isoformat())
     elif now is not None and now["stage"] == REQUEST:
         player.fallout = None           # taken back, or he signed
+        return "over"
+    if now is not None and now["with"] == "coach" and now.get("coach") \
+            and now["stage"] != REQUEST and now["coach"] != str(
+                getattr(club["coach"], "id", "") or ""):
+        player.fallout = None           # the man he couldn't stand is gone
         return "over"
     what = complaints(player, club, today)
     if now is None and not what:
@@ -314,6 +377,8 @@ def _weigh(player, team, club, today):
         if random.random() >= chance:
             return None
     now["stage"], now["moved"] = up, today.isoformat()
+    if now["with"] == "coach":
+        now["coach"] = str(getattr(club["coach"], "id", "") or "")
     return up
 
 

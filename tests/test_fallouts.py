@@ -332,3 +332,66 @@ def test_the_coach_brings_it_up_and_straight_talk_helps(split):
     heat = p.fallout["heat"]
     fallouts.after_checkin(team, "demand")
     assert p.fallout["heat"] > heat
+
+
+# --- what is left of it -----------------------------------------------------
+
+def _left_angry(player, **kw):
+    player.fallout = {"club": "Testers", "why": "coach", "with": "coach",
+                      "coach": "9", "heat": 80.0, "stage": fallouts.PUBLIC,
+                      "moved": DAY.isoformat(), **kw}
+
+
+def test_he_remembers_the_coach_wherever_he_goes(monkeypatch):
+    import dressing_room
+    import reputation_system as rs
+    monkeypatch.setattr(rs, "_now", lambda: DAY)
+    bench = {"Testers": NS(id=8, full_name="New Man"),
+             "Elsewhere": NS(id=9, full_name="Old Foe")}
+    monkeypatch.setattr(dressing_room, "_room_head_coach",
+                        lambda t: bench[t.team_name])
+    p = man()
+    _left_angry(p)
+    there = NS(team_name="Elsewhere", roster=[])
+    pull, words = rs.who_he_knows(p, there)
+    assert pull == -1 and "Old Foe" in words
+    assert rs.who_he_knows(p, TEAM) == (0.0, "")    # the coach is gone
+    # He signs there all the same: it starts again.
+    monkeypatch.setattr(fallouts, "complaints", lambda *a: {})
+    fallouts._weigh(p, there, club(p, coach=bench["Elsewhere"]), DAY)
+    assert p.fallout["club"] == "Elsewhere" and p.fallout["heat"] > 10
+    assert len(p.fallout_past) == 1
+
+
+def test_an_old_fallout_with_the_club_fades(monkeypatch):
+    import reputation_system as rs
+    p = man(fallout_past=[{"club": "Testers", "with": "gm", "coach": None,
+                           "day": DAY.isoformat()}])
+    seen = []
+    for years in (0, 2, 5):
+        monkeypatch.setattr(rs, "_now",
+                            lambda y=years: date(2026 + y, 12, 7))
+        seen.append(fallouts.what_he_remembers(p, TEAM)[0])
+    assert seen[0] == -1 and -0.6 < seen[1] < -0.4 and seen[2] == 0
+
+
+def test_a_new_coach_ends_it(monkeypatch):
+    monkeypatch.setattr(fallouts, "complaints", lambda *a: {})
+    p = man()
+    _left_angry(p)
+    assert fallouts._weigh(p, TEAM, club(
+        p, coach=NS(id=10, full_name="Fresh Start")), DAY) == "over"
+    assert p.fallout is None
+
+
+def test_a_trade_demand_is_remembered_on_his_first_night_back():
+    import reputation_system as rs
+    p = man(first_name="Al", last_name="Ames", reputation=60)
+    old, new = (NS(team_name="Testers", team_id=1, roster=[]),
+                NS(team_name="Elsewhere", team_id=2, roster=[p]))
+    store = []
+    rs.record_fan_hate(store, p, old, "trade_demand", "He asked out.",
+                       intensity=40, grudge=55)
+    assert len(rs.consume_homecomings(store, old, new)) == 1
+    assert not rs.consume_homecomings(store, old, new)
+    assert rs.simmering_hate(store, old, new)

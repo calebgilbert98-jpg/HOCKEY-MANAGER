@@ -135,6 +135,7 @@ _SEALED_RESETS = {
     "promise_date": "",
     "fallout": None,
     "fallout_seen": None,
+    "fallout_past": None,
     "last_chat": "",
     "playing_time_concern": 0,
     # derived-from-truth / private row state (v97 prep)
