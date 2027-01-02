@@ -497,8 +497,8 @@ def performing_at(player: Any, norms: dict) -> float:
         level = float(ovr)
     if group == "G" and level:
         # Half of a save percentage is the team in front of him.
-        now = overall(player)
-        level = now + .5 * (level - now)
+        start = float(moment_of(player).get("start") or overall(player))
+        level = start + .5 * (level - start)
     return level
 
 
@@ -573,6 +573,7 @@ def review_player(player: Any, norms: dict, chance: str = "",
     if not isinstance(seen, dict) or m.get("age") != age \
             or now["games_played"] < seen.get("games_played", 0):
         m.update(age=age, season_lift=0.0, season_skill=0.0, looks=0,
+                 start=overall(player),
                  seen=dict.fromkeys(_COUNTS, 0.0))
         seen = m["seen"]
     d = {k: now[k] - float(seen.get(k, 0) or 0) for k in _COUNTS}
