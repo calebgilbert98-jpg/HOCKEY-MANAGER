@@ -212,7 +212,7 @@ class RecallPickerScreen(BaseScreen):
                  top_player_rows(self.game, 12, pool="prospects")),
                 ("Next man up by position",
                  (next_rows + hurt)[:12] or [("Farm is empty", "")]),
-                ("NHL roster they would join",
+                ("Your top NHL players, by overall",
                  top_player_rows(self.game, 12)),
                 ("Roster state behind the depth", [
                     ("NHL roster", f"{len(roster)} players"),

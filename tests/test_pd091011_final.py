@@ -103,7 +103,8 @@ def test_pd10_universe_composites_off_survives():
             os.environ["PD_USER_DATA"] = _old
     setup = _src("native_ui/screens/setup.py")
     assert "show_composite_ratings=False" in setup
-    assert "_opt_composite" not in setup
+    # The switch is back in setup (Chris, 2027-01-02), display only.
+    assert 'set_setting("ui_preferences", "show_composite_ratings"' in setup
 
 
 def _coach(**kw):

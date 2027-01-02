@@ -3137,7 +3137,10 @@ class AITeamManager:
         # worst contracts with better players. Demoting to AHL is the
         # Eastside-style mechanism (players stay in org as depth); waiving
         # is for waiver-eligible veterans, terminating is last resort.
-        if _active_count(team) >= 23:
+        # A person's club only gets here on his own click (Delegate to
+        # Assistant GM): its men are moved by _floor_for_a_person instead.
+        _person = is_human_managed(team)
+        if _active_count(team) >= 23 and not _person:
             try:
                 def _ovr(p):
                     try:
@@ -3379,6 +3382,10 @@ class AITeamManager:
             except Exception:
                 return 0
 
+        if _person:
+            return self._floor_for_a_person(team, league, cands, _ask,
+                                            _floor_sign, current_date)
+
         def _fovr(pl):
             try:
                 return float(pl.overall_rating())
@@ -3553,6 +3560,39 @@ class AITeamManager:
                     shortfall -= _got2
             except Exception:
                 break
+        return made
+
+    def _floor_for_a_person(self, team, league, free_agents, ask, sign,
+                            today) -> int:
+        """Reach the floor for a GM who told his assistant to: the cheapest
+        man who closes the gap, never a star nobody asked for. A full
+        roster first stashes its injured, then sends down a man nobody
+        would claim; without either, nothing is signed."""
+        import roster_limits as rl
+        import waiver_system
+        from auto_resolve import auto_fix_roster_limit
+        from salary_cap_system import (salary_floor_for_team,
+                                       total_cap_charge)
+        left, made = list(free_agents), 0
+
+        def short():
+            return salary_floor_for_team(team) - int(
+                total_cap_charge(team) or 0)
+
+        while short() > 0 and left and made < 8 and rl.ai_can_sign_spc(team):
+            full = not rl.camp_rosters_open(today) \
+                and rl.active_roster_count(team) >= rl.active_max(team)
+            if full and not rl.apply_ir_quick_fix(team, today)[0]:
+                spare, _why = auto_fix_roster_limit(team, 1)
+                if not spare or not waiver_system.demote_or_waive(
+                        team, spare[0], league=league, ordered=True):
+                    break
+            gap = short()       # the man sent down took salary with him
+            enough = [p for p in left if ask(p) >= gap]
+            man = min(enough, key=ask) if enough else max(left, key=ask)
+            left.remove(man)
+            if sign(man, ask(man)) > 0:
+                made += 1
         return made
 
     def _trim_roster_to_best_23(self, team: Team, current_date) -> int:

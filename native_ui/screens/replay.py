@@ -240,12 +240,12 @@ def _nm(by_id, v):
 
 
 def _is_highlight(e):
-    """GAME_VIEWER._is_highlight parity: goals, high-danger saves, majors."""
+    """Goals, fights, penalty shots, majors and high-danger saves."""
     t = str(e.get("type", "") or "").upper()
     d = e.get("details") or {}
     if not isinstance(d, dict):
         d = {}
-    if "GOAL" in t:
+    if "GOAL" in t or "FIGHT" in t or "PENALTY_SHOT" in t:
         return True
     if "SAVE" in t:
         return str(d.get("shot_quality", "")).lower() == "high"
@@ -775,8 +775,8 @@ class ReplayScreen(BaseScreen):
             "<b>Animated</b> — rink playback with puck flights and "
             "big-moment beats.<br>"
             "<b>Watch All</b> — every logged event, in order.<br>"
-            "<b>Highlights</b> — goals, penalties, fights, penalty "
-            "shots only.<br>"
+            "<b>Highlights</b> — goals, fights, penalty shots, major "
+            "penalties and big saves.<br>"
             "<b>Text</b> — the play-by-play wire, fast.<br>"
             "<b>Box Score</b> — full skater/goalie lines for the "
             "final.<br><br>"

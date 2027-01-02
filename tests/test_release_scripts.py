@@ -21,7 +21,8 @@ def test_bundle_check_names_every_missing_module(monkeypatch):
             "native_ui.dialogs.modal"} <= want
     setup = {"native_ui", "native_ui.launcher_app", "native_ui.launcher_core",
              "native_ui.launcher_content", "native_ui.updater",
-             "native_ui.app_icon", "user_paths", "crash_report"}
+             "native_ui.app_icon", "native_ui.brand", "user_paths",
+             "crash_report"}
     assert check.problems(want, setup) == []
     bad = " ".join(check.problems(
         want - {"game_manager"} | {"native_ui.screens.stray"},

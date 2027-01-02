@@ -48,6 +48,7 @@ from PySide6.QtWidgets import (
 from .base import BaseScreen
 from .depth_common import gm_of, league_of, user_team_of, history_of, \
     nhl_teams, pos_label
+from native_ui.brand import NAME, pixmap as brand_pixmap
 from native_ui.team_colors import colors as team_colors, abbr as tc_abbr
 from native_ui.theme import TOKENS, style_text
 from nhl_schedule_rules import SEASON_END
@@ -1316,8 +1317,7 @@ def render_card(snapshot, card, width=CARD_W, height=CARD_H):
                Qt.TextWordWrap, src)
     p.setPen(QColor(255, 255, 255, 200))
     p.setFont(_font(30 * s, 800))
-    p.drawText(x, height - int(58 * s), w, int(40 * s),
-               Qt.AlignLeft, "PUCK DYNASTY")
+    p.drawPixmap(x, height - int(56 * s), brand_pixmap(NAME, 32 * s))
     cards = snapshot.get("cards") or []
     if card in cards:
         p.drawText(x, height - int(58 * s), w, int(40 * s),
