@@ -27,8 +27,15 @@ JOBS = {"qb": "a quarterback", "point": "a point shot", "shot": "a sniper",
         "skate": "elite skaters"}
 #: (mean, spread) of each job among the men on NHL first units, so a job
 #: everyone is good at doesn't make its setups look better.
-USUAL = {"qb": (.80, .09), "point": (.78, .07), "shot": (.86, .09),
-         "net": (.77, .09), "bumper": (.80, .09), "skate": (.76, .06)}
+USUAL = {"qb": (.853, .091), "point": (.711, .051), "shot": (.801, .085),
+         "net": (.813, .085), "bumper": (.847, .076), "skate": (.740, .054)}
+#: How well each setup sits with an NHL five on average: a setup that asks
+#: for five different jobs is easier to fill than three net-front men.
+EASY = {"umbrella": .014, "one_three_one": .002, "overload": .002,
+        "spread": .038, "net_crash": -.031, "shoot_first": .010,
+        "motion": -.028}
+#: What an ordinary club's parts add up to, so the league stays level.
+LEVEL = .010
 #: The most each part is worth.
 FIT, FORM, MORALE, KNOW_HOW = .08, .04, .03, .05
 HOME = .012
@@ -107,7 +114,7 @@ def fits(team) -> dict:
     scores = {setup: _seated(men, places[:len(men)])[0]
               for setup, places in PLACES.items()}
     middle = sum(scores.values()) / len(scores)
-    return {setup: _clamp(.16 * (score - middle), FIT)
+    return {setup: _clamp(.16 * (score - middle) - EASY[setup], FIT)
             for setup, score in scores.items()}
 
 
@@ -151,6 +158,7 @@ def reading(team, home=None) -> list:
     home: True, False, or None when there is no game."""
     import reputation_system as rs
     import tactics
+    from attribute_composites import nerve_of
     setup = tactics.team_tactics(team).get("pp", "umbrella")
     men = first_unit(team)
     room = getattr(team, "dressing_room", None) or {}
@@ -170,6 +178,11 @@ def reading(team, home=None) -> list:
         mood = sum(_num(p, "morale", 72) for p in men) / len(men)
         parts.append((_clamp((mood - 72) / 27 * MORALE, MORALE),
                       "In good spirits" if mood >= 72 else "Low morale"))
+        # A man up, everybody is watching: nerve, focus and steadiness.
+        calm = sum(nerve_of(p) for p in men) / len(men)
+        parts.append((_clamp(.06 * calm, .03),
+                      "Calm with the puck" if calm >= 0
+                      else "They grip the stick too tight"))
         pairs = list(itertools.combinations(men, 2))
         bond = sum(float((getattr(a, "relationships", None) or {}).get(
             getattr(b, "id", None), 0)) for a, b in pairs) / max(1, len(pairs))
@@ -198,7 +211,8 @@ def reading(team, home=None) -> list:
 
 def edge(team, home=None) -> float:
     """The multiplier on tonight's power-play chances."""
-    return 1.0 + _clamp(sum(share for share, _ in reading(team, home)), MOST)
+    return 1.0 + _clamp(sum(
+        share for share, _ in reading(team, home)) - LEVEL, MOST)
 
 
 def tonight(home_team, away_team) -> dict:

@@ -13778,13 +13778,23 @@ class GameSim:
             # worse shots).
             factor *= _att.get("shot_qual", 1.0) / _tx.SHOT_LIFT_DILUTION
             if sit_att == SpecialSituation.POWER_PLAY:
-                factor *= _att["pp"] * (2.0 - _dfn["pk"]) * _st
+                factor *= _att["pp"] * (2.0 - _dfn["pk"]) * _st \
+                    * self._power_play_edge(attacking_team)
             else:
                 factor *= _even
         except Exception:
             pass
 
         return max(0.75, min(1.35, factor))
+
+    def _power_play_edge(self, team):
+        """Tonight's power play: the men, the setup and the night."""
+        edges = getattr(self, "_pp_edges", None)
+        if edges is None:
+            import power_play
+            edges = self._pp_edges = power_play.tonight(
+                self.home_team, self.away_team)
+        return edges["home" if team is self.home_team else "away"]
 
     def _parity_factor(self, attacking_team, defending_team):
         """Parity-engine multiplier for the attacking side, cached per game.

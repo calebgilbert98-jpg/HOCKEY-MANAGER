@@ -11418,6 +11418,10 @@ NHL League Office""",
                     if _t is None:
                         continue
                     _ts = _ts_all.get(getattr(_t, 'team_name', '')) or {}
+                    import power_play
+                    power_play.remember(
+                        _t, _ts.get('power_play_goals', 0),
+                        _ts.get('power_play_opportunities', 0))
                     for _k in ('power_play_goals',
                                'power_play_opportunities',
                                'penalty_kill_opportunities',
