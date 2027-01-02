@@ -719,7 +719,12 @@ def weekly(app) -> dict:
             continue
         club = _club(app, team, today)
         for player in list(team.roster):
+            held = (_state(player, team) or {}).get("told_coach")
             stage = _weigh(player, team, club, today)
+            if held:
+                import room_talk
+                room_talk.look_again(app, team, club["coach"], player, held,
+                                     stage == "over", today)
             if stage is None:
                 continue
             counts[stage] = counts.get(stage, 0) + 1

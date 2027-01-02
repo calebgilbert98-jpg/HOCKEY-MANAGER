@@ -307,7 +307,8 @@ class StaffHandlers:
                     today = self.current_date.isoformat()
                 except Exception:
                     _log.debug("suppressed in _mp_owner_meeting", exc_info=True)
-                granted, headline, body = board.request_patience(today)
+                granted, headline, body = board.request_patience(
+                    today, team)
             except Exception as e:
                 return False, f"Owner meeting failed: {e}"
         else:

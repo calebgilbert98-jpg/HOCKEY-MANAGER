@@ -84,6 +84,7 @@ Then 423: star_pacts (friends with a plan) and rumour_mill.
 Then 424: locker_room (what is said after a game, checked against it).
 Then 425: game_intensity (one reading of the night for every engine).
 Then 426: line_brawl (who fights whom, and the goalies).
+Then 427: room_talk (what is wrong in the room, in meetings).
 
 Packaging beta25/26 attempted local-only and halted on
 execution-risk (VERSION mismatch + tree mutating under concurrent
@@ -115,7 +116,7 @@ class TestBundleClosure(unittest.TestCase):
             closure, allow,
             f"missing={sorted(closure - allow)[:10]} "
             f"extra={sorted(allow - closure)[:10]}")
-        self.assertEqual(len(closure), 426)  # see header census
+        self.assertEqual(len(closure), 427)  # see header census
 
     def test_quarantined_stay_out_and_excluded(self):
         _mods, closure, importers = _census()

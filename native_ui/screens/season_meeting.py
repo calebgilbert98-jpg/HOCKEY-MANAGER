@@ -34,7 +34,8 @@ class SeasonMeetingScreen(BaseScreen):
 
     title = "Season Meeting"
 
-    STAGES = ["opening", "expectations", "rookies", "tactics",
+    #: "room" only when there is something to talk about (room_talk).
+    STAGES = ["opening", "expectations", "rookies", "room", "tactics",
               "lines", "tactics_own", "deployer", "closing", "done"]
 
     def __init__(self, game, main_window, parent=None):
@@ -72,7 +73,8 @@ class SeasonMeetingScreen(BaseScreen):
     _RAIL_AUTO_COLLAPSE_W = 1050
     _STAGE_LABELS = {
         "opening": "Opening", "expectations": "Expectations",
-        "rookies": "Rookies", "tactics": "Tactical identity",
+        "rookies": "Rookies", "room": "The room",
+        "tactics": "Tactical identity",
         "lines": "Lineup card", "tactics_own": "Systems",
         "deployer": "Roles", "closing": "The agreement",
         "done": "Sealed",
@@ -478,7 +480,9 @@ class SeasonMeetingScreen(BaseScreen):
         self._render_chips()            # his trust moves as you talk
         step = getattr(self, "_step_lbl", None)
         if step is not None:
-            beats = [s for s in self.STAGES if s != "done"]
+            beats = [s for s in self.STAGES if s != "done" and (
+                s != "room" or stage == "room" or self._trouble()
+                or self.draft.get("room_done"))]
             if stage in beats:
                 step.setText(
                     f"Step {beats.index(stage) + 1} of {len(beats)}"
@@ -588,6 +592,24 @@ class SeasonMeetingScreen(BaseScreen):
             self._ask_him("rookies", "What would you do with the kids?")
         except Exception as e:
             self._set_prompt(f"Error loading rookie options: {e}")
+
+    def _trouble(self):
+        import room_talk
+        return safe_call(lambda: room_talk.topic(self.team), None,
+                         context="season_meeting/room")
+
+    def _stage_room(self):
+        import room_talk
+        self._set_prompt("He's bringing you a problem in the room.")
+        self._clear_options()
+        if not self.draft.get("room_raised"):
+            self.draft["room_raised"] = True
+            self._log("coach", room_talk.raises(self.team, self.coach))
+            self._persist()
+            self._render_transcript()
+        for key, label, line in room_talk.options(self.team):
+            self._option_button(
+                label, lambda k=key: self._choose("room", k), line)
 
     def _stage_tactics(self):
         self._set_prompt(
@@ -792,7 +814,10 @@ class SeasonMeetingScreen(BaseScreen):
             self._set_prompt(f"Meeting system unavailable: {e}")
             return
 
-        gm_line = self._gm_line(stage, key)
+        import room_talk
+        said = {k: label for k, label, _l in room_talk.options(self.team)} \
+            if stage == "room" else {}
+        gm_line = said.get(key) or self._gm_line(stage, key)
         if gm_line:
             self._log("gm", gm_line)
 
@@ -817,6 +842,14 @@ class SeasonMeetingScreen(BaseScreen):
             text, delta, note = safe_call(
                 lambda: _rookie_reaction(
                     self.team, self.coach, key, exp, self._rng)[:3],
+                ("", 0, ""), context="season_meeting/_choose")
+            nxt = "room" if self._trouble() else "tactics"
+        elif stage == "room":
+            self.draft["room_done"] = True
+            text, delta, note = safe_call(
+                lambda: room_talk.settle(
+                    self.team, self.coach, key,
+                    getattr(self._gm(), "current_date", None), trust=False),
                 ("", 0, ""), context="season_meeting/_choose")
             nxt = "tactics"
         elif stage == "tactics":

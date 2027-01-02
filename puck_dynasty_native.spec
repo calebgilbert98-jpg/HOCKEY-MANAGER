@@ -153,6 +153,7 @@ _ENGINE_ALLOWLIST = [
     "hockey_families",
     "pair_chemistry",
     "star_pacts",
+    "room_talk",
     "rumour_mill",
     "locker_room",
     "game_intensity",
