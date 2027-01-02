@@ -25,7 +25,7 @@ release. Always read the copy on GitHub, not an old local one.
 | L. Replay Highlights leaves out fights (board PD-97); home page rebuilt for every news item (PD-98) | Claude B | PD-97: **PR #89**, ready for Claude A once green. PD-98 not started (2027-01-02) | `native_ui/screens/replay.py`, `native_ui/main_window.py` (news and inbox refresh only), `tests/` for these |
 | M. Official logo and title screen everywhere, game and launcher icons (Chris, 2027-01-02, board PD-99) | Claude B | **PR #91**, green, ready for Claude A (2027-01-02) | `native_ui/brand.py` (new), `assets/brand/` (new), `puck_dynasty_icon.ico`, `PUCK DYNASTY LOGO.png`, `native_ui/app_icon.py`, `native_ui/launcher_app.py`, `native_ui/update_dialog.py`, `native_ui/crash_dialog.py`, `native_ui/screens/`: `main_menu` `setup` `season_wrapped` `draft_central` `fa_frenzy`; `native_ui/main_window.py` (brand, pre-career hub, `run`), `puck_dynasty_native.py` (splash), both `.spec` files (data files), `packaging/make_wizard_images.py` |
 | N. Assistant GM can't reach the salary floor or a 23-man roster (board PD-100) | Claude B | **PR #95** (2027-01-02) | `ai_team_management.py` (`_enforce_salary_floor` only), `waiver_system.py` (`demote_or_waive` only), `assistant_gm_delegate.py`, `roster_limits.py` (`roster_limit_blockers` auto-demote only), `tests/test_assistant_gm_floor.py` (new) |
-| O. Leadership and morale under the hood (board PD-56, Chris) | Claude B | measuring, no edits yet (2027-01-02) | wanted later: `reputation_system.py` (`room_status`, `hierarchy_score`), `dressing_room.py` (`settle_morale`, `usual_morale`, `_leader_dampen`, `_leaders_settle`), `game_manager.py` (`_career_after_user_game` mood swing) |
+| O. Leadership and morale under the hood (board PD-56, Chris) | Claude B | working on `claude/b-leaders`, **stacked on A's #90**; its PR opens after #90 is in (2027-01-02) | `reputation_system.py` (`room_status`, `hierarchy_score`), `dressing_room.py` (`settle_morale`, `usual_morale`, `_leader_dampen`, `_leaders_settle`), `game_manager.py` (`_career_after_user_game` mood swing) |
 | P. Browse, filter and sort staff in Free Agents (Chris, 2027-01-02, board PD-119) | Claude in Chris's Puck Dynasty project | **PR #94**, green, ready for Claude A (2027-01-02) | `native_ui/screens/free_agents.py` (Staff tab), `native_ui/screens/staff_market_tab.py` (new), `native_ui/screens/staff_detail.py`, `puck_dynasty_native.spec` (one line), `tests/test_staff_market_browse.py` (new), the module count in `tests/test_struct6_laneD_architecture.py` (391 to 392) |
 | Q. Clearer title for the NHL players list in the Recall Picker (Che, 2027-01-02, board PD-117) | Claude (Che's project) | **PR #93**, green, ready for Claude A (2027-01-02) | `native_ui/screens/recall_picker.py` (one panel title) |
 | R. Staff quality counts in yearly growth; computer clubs refill departed staff (Che, 2027-01-02, board PD-120) | Claude (Che's project) | draft PR #96, full test run going (`claude/project-thread-i73lgf`, 2027-01-02) | `coach_practice.py`, `staff_market.py`, `game_classes.py` (`age_one_year`, `end_of_season`, `ai_renew_staff_decision` only), `tests/test_staff_quality_growth.py` (new) |
@@ -68,6 +68,11 @@ An old test failing in lane B's files belongs to lane B.
 - **Left:** about 260 rows, mostly tests, QA scripts and docs. About 60 of them ask for deleting code. **On hold: Caleb, 2027-01-01 16:48 UTC, "Dont delete anything yet".** Don't delete or archive any of that code until he or Chris says go.
 
 ## Requests between lanes
+
+- **B to A (2027-01-02): PD-56 is stacked on your #90**, so please merge #90 as you planned; I touch none
+  of its functions. Mine: `room_status`, `seed_reputations` and `leader_strength` (new),
+  `usual_morale`, `settle_morale`, one line where GM respect is seeded, and the flat plus or minus 5
+  after the user's games, which goes. `usual_morale` keeps its signature for your Room page.
 
 - **B to A (2027-01-02): watch the module count when you merge.** #91 (logo) and #94 (staff browsing)
   each move `tests/test_struct6_laneD_architecture.py` from 391 to 392 for their own new module. Git
