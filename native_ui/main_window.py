@@ -6791,7 +6791,6 @@ class MainWindow(QMainWindow):
         from native_ui.screens.trades import TradesScreen
         from native_ui.screens.waivers import WaiversScreen
         from native_ui.screens.watch import WatchScreen
-        from native_ui.screens.systems_clutch import SystemsClutchScreen
         from native_ui.screens.systems_circumstance import SystemsCircumstanceScreen
         from native_ui.screens.systems_discipline import SystemsDisciplineScreen
         from native_ui.screens.systems_rivalry import SystemsRivalryScreen
@@ -6885,7 +6884,6 @@ class MainWindow(QMainWindow):
         def _systems_screens():
             """Systems screen name -> class map."""
             return {
-                "systems_clutch": ("native_ui.screens.systems_clutch", "SystemsClutchScreen"),
                 "systems_circumstance": ("native_ui.screens.systems_circumstance", "SystemsCircumstanceScreen"),
                 "systems_discipline": ("native_ui.screens.systems_discipline", "SystemsDisciplineScreen"),
                 "systems_rivalry": ("native_ui.screens.systems_rivalry", "SystemsRivalryScreen"),
@@ -6939,7 +6937,7 @@ class MainWindow(QMainWindow):
         "LEAGUE": "standings",
         "TRANSACTIONS": "trades",
         "FINANCES": "finances",
-        "SYSTEMS": "systems_clutch",
+        "SYSTEMS": "systems_circumstance",
     }
     # Lowercase aliases for convenient navigation (not topbar sections).
     _SCREEN_ALIASES = {
@@ -6952,6 +6950,7 @@ class MainWindow(QMainWindow):
         "inbox": "inbox",
         # One page now; old shortcuts still land on it.
         "dressing_room": "morale",
+        "systems_clutch": "systems_circumstance",
     }
 
     _SCREEN_SECTION = {
@@ -6981,7 +6980,7 @@ class MainWindow(QMainWindow):
         "gm_options": "FINANCES", "manager": "FINANCES",
         "gm_relationships": "FINANCES", "season_goals": "FINANCES",
         "season_meeting": "FINANCES", "compare": "FINANCES",
-        "systems_clutch": "SYSTEMS", "systems_circumstance": "SYSTEMS",
+        "systems_circumstance": "SYSTEMS",
         "systems_discipline": "SYSTEMS", "systems_rivalry": "SYSTEMS",
         "systems_deployment": "SYSTEMS", "systems_condition": "SYSTEMS",
         "season_flow": "SYSTEMS",
@@ -7024,6 +7023,8 @@ class MainWindow(QMainWindow):
         title = self._breadcrumb_for(name)[1]
         if name == "looks":
             return "Themes"
+        if name == "systems_circumstance":
+            return "Next game"
         if name.startswith("systems_"):     # "Systems rivalry"
             title = name[len("systems_"):]
         return sentence(title)
@@ -9006,17 +9007,15 @@ class MainWindow(QMainWindow):
         mi(fin, "Inbox", lambda _c=False: self.show_screen("inbox"))
 
         systems = _menu_for("SYSTEMS")
-        mi(systems, "Clutch Systems",
-           lambda _c=False: self.show_screen("systems_clutch"))
-        mi(systems, "Circumstance Systems",
+        mi(systems, "Next Game",
            lambda _c=False: self.show_screen("systems_circumstance"))
-        mi(systems, "Discipline Systems",
+        mi(systems, "Discipline",
            lambda _c=False: self.show_screen("systems_discipline"))
-        mi(systems, "Rivalry Systems",
+        mi(systems, "Rivalries",
            lambda _c=False: self.show_screen("systems_rivalry"))
-        mi(systems, "Deployment Systems",
+        mi(systems, "Ice Time",
            lambda _c=False: self.show_screen("systems_deployment"))
-        mi(systems, "Condition Systems",
+        mi(systems, "Condition",
            lambda _c=False: self.show_screen("systems_condition"))
 
         game = _menu_for("GAME")

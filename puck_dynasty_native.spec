@@ -284,7 +284,6 @@ _ENGINE_ALLOWLIST = [
     "native_ui.screens.standings",
     "native_ui.screens.stats",
     "native_ui.screens.systems_circumstance",
-    "native_ui.screens.systems_clutch",
     "native_ui.screens.systems_common",
     "native_ui.screens.systems_condition",
     "native_ui.screens.systems_deployment",

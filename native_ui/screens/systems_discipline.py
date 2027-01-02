@@ -6,17 +6,23 @@ Player.suspension_games_remaining and the controversy_history
 suspension events (the same source the year-end Discipline Report
 reads).
 """
-from PySide6.QtWidgets import (QLabel, QFrame, QVBoxLayout, QHBoxLayout)
+from PySide6.QtWidgets import (QLabel, QFrame, QHeaderView, QVBoxLayout,
+                               QHBoxLayout)
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QFont
 
 from .availability_rows import availability_row
-from .base import BaseScreen, avatar_icon, pill_label
+from .base import (BaseScreen, SortItem, avatar_icon, decorate_player_row,
+                   head_like_column, make_table, pill_label, team_icon)
 from .systems_common import (league_of, tone_color, explainer_label,
                              section_title, no_game_label, clear_layout,
-                             player_name, systems_nav_bar,
+                             player_name, pos_short, user_team,
+                             systems_nav_bar, fit_rows,
                              add_scroll_content)
-from native_ui.theme import style_text
+from native_ui.skin import QColor
+from native_ui.theme import TOKENS, style_text
+from native_ui.hub_widgets_data import _ordinal as ordinal
 
 
 class SystemsDisciplineScreen(BaseScreen):
@@ -81,11 +87,25 @@ class SystemsDisciplineScreen(BaseScreen):
                     })
         active.sort(key=lambda a: -a["games"])
 
+        row = QHBoxLayout()
+        row.setSpacing(12)
+        row.addWidget(self._box_card(), 3)
+        side = QVBoxLayout()
+        side.setSpacing(12)
+        side.addWidget(self._clubs_card(league))
+        quiet, _lay = self._tile("Suspensions", "Nobody in the league is "
+                                "suspended" + (
+                                    ", and nobody has been this season."
+                                    if not history else " right now."))
+        quiet.setVisible(not active)
+        side.addWidget(quiet)
+        side.addStretch()
+        row.addLayout(side, 2)
+        content.addLayout(row)
+
         # --- Serving suspensions right now ---
-        content.addWidget(section_title("Serving suspensions right now"))
-        if not active:
-            content.addWidget(explainer_label(
-                "No one is suspended right now."))
+        if active:
+            content.addWidget(section_title("Suspended right now"))
         for a in active:
             ban = ("Major ban" if a["games"] >= 14 else
                    "Long ban" if a["games"] >= 4 else "Short ban")
@@ -96,20 +116,11 @@ class SystemsDisciplineScreen(BaseScreen):
                 severity_text=ban, on_name=self._open_player))
 
         # --- Season rap sheet ---
-        content.addWidget(section_title("Season rap sheet"))
-        content.addWidget(explainer_label(
-            "Suspension events by club, repeat offenders flagged."))
         hist = [{"team": t,
                  "entries": sorted(v, key=lambda e: -e["count"])[:6]}
                 for t, v in sorted(history.items())]
-        if not hist:
-            content.addWidget(explainer_label(
-                "No suspension events recorded this season."))
-            if not active:
-                from .base import empty_state_panels
-                content.addWidget(empty_state_panels(
-                    self.game, "Clean sheet league-wide.",
-                    context="discipline"), 1)
+        if hist:
+            content.addWidget(section_title("Suspensions this season"))
         for h in hist:
             from native_ui.team_colors import colors as _tc
             tc = _tc(h["team"])
@@ -147,3 +158,117 @@ class SystemsDisciplineScreen(BaseScreen):
             content.addWidget(card)
 
         content.addStretch()
+
+    @staticmethod
+    def _tile(title, words):
+        frame = QFrame()
+        frame.setObjectName("tile")
+        lay = QVBoxLayout(frame)
+        lay.setContentsMargins(14, 10, 14, 12)
+        lay.setSpacing(6)
+        lay.addWidget(section_title(title))
+        lay.addWidget(explainer_label(words))
+        return frame, lay
+
+    def _box_card(self):
+        """Your men by time in the box."""
+        team = user_team(self.game)
+        men = sorted(getattr(team, "roster", None) or [],
+                     key=lambda p: -_minutes(p))
+        total = sum(map(_minutes, getattr(team, "roster", None) or []))
+        frame, lay = self._tile(
+            "Your time in the box",
+            f"{total} penalty minutes this season. Every two of them is a "
+            "power play for the other side.")
+        table = make_table(
+            ["Player", "Pos", "GP", "PIM", "A game", "Suspended"],
+            [210, 52, 48, 56, 64, 96])
+        table._keep_stretch = True
+        table.horizontalHeader().setSectionResizeMode(
+            0, QHeaderView.Stretch)
+        table.setSortingEnabled(False)
+        table.setRowCount(len(men))
+        for i, p in enumerate(men):
+            games = int(getattr(getattr(p, "stats", None), "games_played",
+                                0) or 0)
+            pim = _minutes(p)
+            bans = sum(1 for e in getattr(p, "controversy_history", None) or ()
+                       if isinstance(e, dict) and str(
+                           e.get("type", "")).lower() == "suspension")
+            name = SortItem(player_name(p))
+            name.setData(Qt.UserRole + 1, p)
+            table.setItem(i, 0, name)
+            each = pim / games if games else 0.0
+            for c, (text, key) in enumerate((
+                    (pos_short(p), None), (str(games), games),
+                    (str(pim), pim), (f"{each:.1f}", each),
+                    ("Never" if not bans else
+                     "Once" if bans == 1 else f"{bans} times", bans)), 1):
+                item = SortItem(text, key)
+                item.setTextAlignment(Qt.AlignCenter)
+                if c == 4 and each >= 2:
+                    item.setForeground(QColor(tone_color("red")))
+                table.setItem(i, c, item)
+            decorate_player_row(table, i, p, 0, pos_col=1)
+        head_like_column(table)
+        table.horizontalHeader().setSortIndicator(-1, Qt.AscendingOrder)
+        table.setSortingEnabled(True)
+        table.cellClicked.connect(
+            lambda r, c: self._open_player(
+                table.item(r, 0).data(Qt.UserRole + 1)) if c == 0 else None)
+        fit_rows(table)
+        lay.addWidget(table)
+        return frame
+
+    def _clubs_card(self, league):
+        """The league's clubs by penalty minutes a game, yours marked."""
+        mine = getattr(user_team(self.game), "team_name", "")
+        rows = []
+        for t in getattr(league, "teams", None) or []:
+            played = sum(int(getattr(t, k, 0) or 0)
+                         for k in ("wins", "losses", "ot_losses"))
+            if played:
+                rows.append((sum(map(
+                    _minutes, getattr(t, "roster", None) or [])) / played,
+                    str(getattr(t, "team_name", "?"))))
+        rows.sort(reverse=True)
+        place = next((i for i, r in enumerate(rows) if r[1] == mine), None)
+        frame, lay = self._tile(
+            "Around the league",
+            "No games played yet." if not rows else
+            "Penalty minutes a game, most first." if place is None else
+            f"You are {ordinal(place + 1)} of {len(rows)} for penalty "
+            "minutes a game, counting the men on each roster now.")
+        shown = list(enumerate(rows))[:8]
+        if place is not None and place >= 8:
+            shown = shown[:7] + [(place, rows[place])]
+        table = make_table(["", "Club", "A game"], [36, 200, 64],
+                           sortable=False)
+        table._keep_stretch = True
+        table.horizontalHeader().setSectionResizeMode(
+            1, QHeaderView.Stretch)
+        table.setRowCount(len(shown))
+        for i, (rank, (each, name)) in enumerate(shown):
+            club = SortItem(name)
+            icon = team_icon(name)
+            if icon is not None:
+                club.setIcon(icon)
+            cells = (SortItem(str(rank + 1)), club, SortItem(f"{each:.1f}"))
+            for c, item in enumerate(cells):
+                if c != 1:
+                    item.setTextAlignment(Qt.AlignCenter)
+                if name == mine:
+                    font = QFont()
+                    font.setBold(True)
+                    item.setFont(font)
+                    item.setForeground(QColor(TOKENS["accent"]))
+                table.setItem(i, c, item)
+        head_like_column(table)
+        fit_rows(table)
+        table.setVisible(bool(shown))
+        lay.addWidget(table)
+        return frame
+
+
+def _minutes(p):
+    return int(getattr(getattr(p, "stats", None), "penalty_minutes", 0) or 0)

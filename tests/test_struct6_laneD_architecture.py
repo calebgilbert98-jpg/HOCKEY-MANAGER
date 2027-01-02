@@ -61,7 +61,8 @@ Then 391: fight_night, fights and payback for quick sim and Watch.
 Then 393: room_mood and the Room tab.
 Then 394: extension_talks, his mood and patience in extension talks.
 Then 395: Morale's Groups and Team Talk tabs; the Dressing Room page is gone.
-Then 396: the conversation view that both coach talks share.
+Then 396: the conversation view that both coach talks share. Then 395: Clutch
+is part of the Next game page.
 
 Packaging beta25/26 attempted local-only and halted on
 execution-risk (VERSION mismatch + tree mutating under concurrent
@@ -93,7 +94,7 @@ class TestBundleClosure(unittest.TestCase):
             closure, allow,
             f"missing={sorted(closure - allow)[:10]} "
             f"extra={sorted(allow - closure)[:10]}")
-        self.assertEqual(len(closure), 396)  # see header census
+        self.assertEqual(len(closure), 395)  # see header census
 
     def test_quarantined_stay_out_and_excluded(self):
         _mods, closure, importers = _census()
