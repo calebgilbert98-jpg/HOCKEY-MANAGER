@@ -24,6 +24,7 @@ import os
 
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QTabWidget,
+    QGridLayout,
     QFrame, QComboBox, QListWidget, QLineEdit, QButtonGroup, QScrollArea,
     QAbstractItemView, QMessageBox,
 )
@@ -33,7 +34,8 @@ from PySide6.QtCore import Qt, QTimer
 
 import settings_store
 
-from .base import BaseScreen, clear_layout
+from .base import BaseScreen, _ovr, clear_layout, user_team
+from .tactics_boards import text, tile
 from native_ui.wording import sentence
 from native_ui.dialogs import modal
 from native_ui.theme import TOKENS, style_text
@@ -102,7 +104,7 @@ _FIELDS = {
     "career": [
         ("Board can sack the GM (job is on the line)", "gm_can_be_sacked",
          "bool", None,
-         "If off, your job is safe no matter what -- board confidence "
+         "If off, your job is safe no matter what. Board confidence "
          "still affects budgets and morale."),
     ],
 }
@@ -509,11 +511,6 @@ class SettingsScreen(BaseScreen):
     title = "Settings"
 
     def _build_body(self):
-        note = QLabel("Changes save to settings.json -- the same file the "
-                      "desktop game reads.")
-        style_text(note, "muted", 12)
-        self._layout.addWidget(note)
-
         self._tabs = QTabWidget()
         self._tab_layouts = {}  # tab_id -> QVBoxLayout holding the fields
         for tab_id, tab_title in _TAB_TITLES.items():
@@ -575,7 +572,7 @@ class SettingsScreen(BaseScreen):
         wd = QFrame()
         wd.setObjectName("tile")
         wl = QVBoxLayout(wd)
-        wl.addWidget(self._section_label("WORLD DETAIL — DETAIL VS SPEED"))
+        wl.addWidget(self._section_label("How closely each league is played"))
         self._detail_note = QLabel("")
         self._detail_note.setWordWrap(True)
         style_text(self._detail_note, "muted", 12)
@@ -657,6 +654,7 @@ class SettingsScreen(BaseScreen):
                                          options, hint, value))
             if tab_id == "simulation" and card is not None:
                 layout.addWidget(card)
+                card.show()
             # Fill the rest of the tab with current-setup + context
             # (tabs have 1-5 fields; the rest was a void).
             layout.addWidget(self._tab_fill(tab_id, settings), 1)
@@ -669,127 +667,179 @@ class SettingsScreen(BaseScreen):
         self._refresh_world_detail()
 
 
-    def _dense_panel(self, title, rows, accent):
-        from .base import make_panel, user_team
-        return make_panel(title, rows, accent, team=user_team(self.game))
-
     def _tab_fill(self, tab_id, settings):
-        from PySide6.QtWidgets import QGridLayout
-        from .base import (club_snapshot_rows, team_accent,
-                           top_player_rows)
-        accent = team_accent(self.game)
-        gm = getattr(self.game, "game_manager", None) or self.game
-        team = getattr(gm, "user_team", None) or getattr(
-            self.game, "user_team", None)
-        league = getattr(gm, "league", None) or getattr(
-            self.game, "league", None)
-        current = []
-        for label, key, _w, _o, _h in _FIELDS.get(tab_id, []):
-            v = _field_value(tab_id, key, settings)
-            current.append((label, "On" if v is True else
-                            "Off" if v is False else str(v)))
-        try:
-            from native_ui import updater as _upd
-            _build = _upd.current_build()
-            _build_label = (f"{_upd.current_version()} "
-                            f"({str(_build.get('commit') or 'dev')[:12]})")
-        except Exception:
-            _build_label = "unknown"
-        current += [("Build", _build_label),
-                    ("Saved to", "settings.json"),
-                    ("Applies", "immediately"),
-                    ("Reset", "footer button below"),
-                    ("Game day mode", get_watch_mode()),
-                    ("Interface scale",
-                     f"{get_ui_scale():.0%}"),
-                    ("Sound", "On" if _field_value(
-                        "notifications", "enable_sounds", settings)
-                     else "Off"),
-                    ("GM can be sacked", "Yes" if _field_value(
-                        "career", "gm_can_be_sacked", settings) else "No")]
-        if tab_id == "game_results":
-            sched = list(getattr(league, "schedule", []) or [])
-            results = list(getattr(gm, "game_results", []) or [])
-            right_title = "Your season so far"
-            right = [("Games scheduled", str(len(sched))),
-                     ("Results played", str(len(results))),
-                     ("Your club", getattr(team, "team_name", "—")),
-                     ("Record", f"{getattr(team, 'wins', 0) or 0}-"
-                      f"{getattr(team, 'losses', 0) or 0}-"
-                      f"{getattr(team, 'ot_losses', 0) or 0}"),
-                     ("Date", str(getattr(gm, "current_date", "—"))[:10]),
-                     ("Schedule screen", "My Team / League toggle"),
-                     ("News feed", "capped by setting above"),
-                     ("Box scores", "from any result"),
-                     ("Replay", "completed games"),
-                     ("Shot charts", "stored per game")]
-        elif tab_id == "ui_preferences":
-            right_title = "Preview"
-            right = [("Interface scale", str(_field_value(
-                         tab_id, "ui_scale", settings))),
-                     ("Colour vision", str(_field_value(
-                         tab_id, "colour_vision", settings))),
-                     ("Good / bad", "green / red (or Okabe-Ito)"),
-                     ("Accent", "your club colour"),
-                     ("Density", "EHM-dense tables"),
-                     ("Window positions", "remembered if on"),
-                     ("Keyboard", "Esc back · arrows step replay"),
-                     ("Tables", "click headers to sort"),
-                     ("Player names", "click for player card"),
-                     ("Right-click", "context actions")]
-        elif tab_id == "simulation":
-            detail = getattr(gm, "sim_detail", None) or {}
-            right_title = "Career simulation state"
-            right = [("Your club", getattr(team, "team_name", "—")),
-                     ("Date", str(getattr(gm, "current_date", "—"))[:10]),
-                     ("NHL detail", str(detail.get("NHL", "full"))),
-                     ("AHL detail", str(detail.get("AHL", "quick"))),
-                     ("Watch mode", get_watch_mode()),
-                     ("Scoring rate", str(_field_value(
-                         tab_id, "scoring_rate", settings))),
-                     ("Auto-continue", "non-game days if on"),
-                     ("Daily results", "window if on"),
-                     ("Game viewer", "visualizer if on")]
-        elif tab_id == "notifications":
-            right_title = "Sound cues in the game"
-            right = [("Goal horn", "your goals in Watch"),
-                     ("Crowd swell", "big saves"),
-                     ("Whistle", "stoppages"),
-                     ("Confirm", "draft picks / signings"),
-                     ("Cup fanfare", "championship"),
-                     ("Volume", str(_field_value(
-                         tab_id, "sound_volume", settings))),
-                     ("Enabled", str(_field_value(
-                         tab_id, "enable_sounds", settings))),
-                     ("Test", "buttons below the panels"),
-                     ("Off means", "fully silent"),
-                     ("Applies", "immediately")]
-        else:  # career
-            snap, _ = club_snapshot_rows(self.game)
-            right_title = "Your career"
-            right = (snap + top_player_rows(self.game, 4))[:10]
+        """Under the switches: what they change, shown rather than told."""
         wrap = QWidget()
         lay = QVBoxLayout(wrap)
-        lay.setContentsMargins(0, 0, 0, 0); lay.setSpacing(8)
-        grid = QGridLayout(); grid.setSpacing(8)
-        grid.addWidget(self._dense_panel(
-            "Current setup", current[:12], accent), 0, 0)
-        grid.addWidget(self._dense_panel(
-            right_title, right[:12], accent), 0, 1)
-        grid.setColumnStretch(0, 1); grid.setColumnStretch(1, 1)
-        lay.addLayout(grid, 1)
-        if tab_id == "notifications":
-            btns = QHBoxLayout(); btns.setSpacing(8)
-            for label, cue in (("▶ Test goal horn", "goal"),
-                               ("▶ Test confirm", "confirm"),
-                               ("▶ Test whistle", "whistle")):
-                b = QPushButton(label)
-                b.clicked.connect(
-                    lambda _=False, c=cue: self._test_sound(c))
-                btns.addWidget(b)
-            btns.addStretch()
-            lay.addLayout(btns)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(12)
+        {"game_results": self._show_results,
+         "ui_preferences": self._show_look,
+         "simulation": self._show_speed,
+         "notifications": self._show_cues,
+         "career": self._show_job}[tab_id](lay)
+        lay.addStretch(1)
         return wrap
+
+    def _show_results(self, lay):
+        """The last games, the way the schedule will list them."""
+        from .spice import team_disc
+        team = user_team(self.game)
+        name = getattr(team, "team_name", "")
+
+        def club(t):
+            return getattr(t, "team_name", None) or str(t or "")
+        results = [dict(r, home_team=club(r.get("home_team")),
+                        away_team=club(r.get("away_team")))
+                   for r in getattr(self._career_gm(), "game_results",
+                                    None) or []]
+        results = [r for r in results if name and name in (
+            r["home_team"], r["away_team"])][-10:]
+        box, inner = tile("Your last games")
+        if not results:
+            inner.addWidget(text("Your results show up here once you have "
+                                 "played.", "muted"))
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(24)
+        for i, r in enumerate(reversed(results)):
+            home = r["home_team"] == name
+            other = r["away_team"] if home else r["home_team"]
+            us, them = r.get("home_score", 0), r.get("away_score", 0)
+            if not home:
+                us, them = them, us
+            row = QHBoxLayout()
+            row.setSpacing(10)
+            disc = team_disc(other, 34)
+            if disc is not None:
+                row.addWidget(disc)
+            row.addWidget(text(f"{'vs' if home else '@'} {other}",
+                               "text_strong", 13, 700), 1)
+            row.addWidget(text(f"{'Won' if us > them else 'Lost'} "
+                               f"{us}-{them}",
+                               "good" if us > them else "danger", 14, 700,
+                               wrap=False))
+            grid.addLayout(row, i // 2, i % 2)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+        inner.addLayout(grid)
+        lay.addWidget(box)
+
+    def _show_look(self, lay):
+        """Your best men in today's colours, so a change can be judged."""
+        from .base import portrait
+        from .history_book import bar
+        team = user_team(self.game)
+        men = sorted(getattr(team, "roster", None) or [], reverse=True,
+                     key=_ovr)[:4]
+        box, inner = tile("How it looks", "Sizes and good-or-bad colours, "
+                          "on your own men. Themes are under Home, Edit.")
+        row = QHBoxLayout()
+        row.setSpacing(12)
+        for p in men:
+            card = QVBoxLayout()
+            card.setSpacing(4)
+            face = QLabel()
+            pic = portrait(p, 92)
+            if pic is not None:
+                face.setPixmap(pic)
+            card.addWidget(face)
+            card.addWidget(text(p.full_name, "text_strong", 14, 700))
+            card.addWidget(text(f"{_ovr(p)} overall", "good", 13, 700))
+            card.addWidget(bar(_ovr(p) / 100, "good"))
+            hurt = bool(getattr(p, "is_injured", False))
+            card.addWidget(text("Hurt" if hurt else "Healthy",
+                                "danger" if hurt else "good", 12))
+            row.addLayout(card, 1)
+        inner.addLayout(row)
+        keys, body = tile("Worth knowing")
+        for what, does in (
+                ("Click a name", "opens the player, club or coach"),
+                ("Right-click a player", "what you can do with him"),
+                ("Click a column heading", "sorts by it"),
+                ("Esc", "goes back a page")):
+            line = QHBoxLayout()
+            line.addWidget(text(what, "text_strong", 13, 700, wrap=False))
+            line.addWidget(text(does, "text_soft", 13), 1)
+            body.addLayout(line)
+        lay.addWidget(box)
+        lay.addWidget(keys)
+
+    def _show_speed(self, lay):
+        rate = getattr(getattr(self._career_gm(), "league", None),
+                       "scoring_rate", None)
+        if rate:
+            lay.addWidget(text(
+                f"This career plays at {float(rate):.0%} scoring.",
+                "muted", 13))
+
+    def _show_cues(self, lay):
+        box, inner = tile("Hear them")
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(24)
+        for i, (cue, name, when) in enumerate((
+                ("goal", "Goal horn", "your club scores"),
+                ("big_save", "Crowd", "a big save"),
+                ("whistle", "Whistle", "play stops"),
+                ("confirm", "Signed", "a pick or a signing goes through"),
+                ("cup", "Cup fanfare", "somebody lifts the Cup"))):
+            row = QHBoxLayout()
+            words = QVBoxLayout()
+            words.setSpacing(0)
+            words.addWidget(text(name, "text_strong", 14, 700))
+            words.addWidget(text(f"When {when}", "muted", 12))
+            row.addLayout(words, 1)
+            b = QPushButton("Play")
+            b.clicked.connect(lambda _=False, c=cue: self._test_sound(c))
+            row.addWidget(b)
+            grid.addLayout(row, i // 2, i % 2)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+        inner.addLayout(grid)
+        lay.addWidget(box)
+
+    def _show_job(self, lay):
+        """How safe the job is right now."""
+        from .history_book import bar
+        from .spice import team_disc
+        team = user_team(self.game)
+        job = getattr(self._career_gm(), "career", None)
+        board = getattr(job, "board", None)
+        box, inner = tile("Your job")
+        row = QHBoxLayout()
+        row.setSpacing(14)
+        disc = team_disc(getattr(team, "team_name", ""), 64)
+        if disc is not None:
+            row.addWidget(disc)
+        words = QVBoxLayout()
+        words.addWidget(text(
+            f"GM of the {team.team_name}" if team else "No club yet",
+            "text_strong", 18, 800))
+        if team is not None:
+            words.addWidget(text(
+                f"{team.wins}-{team.losses}-{team.ot_losses}", "text_soft",
+                14))
+        trust = getattr(board, "confidence", None)
+        if trust is not None:
+            tone = ("good" if trust >= 60 else
+                    "warn" if trust >= 35 else "danger")
+            words.addWidget(text(f"The board's trust in you: {trust} of 100",
+                                 tone, 14, 700))
+            words.addWidget(bar(trust / 100, tone))
+        row.addLayout(words, 1)
+        inner.addLayout(row)
+        lay.addWidget(box)
+        if board is None:
+            return
+        from manager_career import EXPECTATIONS
+        goal = EXPECTATIONS.get(getattr(board, "expectation", None))
+        ask, body = tile("What the board wants")
+        if goal:
+            body.addWidget(text(goal["label"], "text_strong", 16, 700))
+            body.addWidget(text(goal["description"], "text_soft", 13))
+        review = str(getattr(board, "last_review", "") or "")
+        body.addWidget(text(review or "The first review comes at the end "
+                            "of the month.", "muted", 13))
+        lay.addWidget(ask)
 
     def _test_sound(self, cue):
         try:

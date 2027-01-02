@@ -535,6 +535,12 @@ def log_scheduled_game_for_club(ahl_team, team_goals=None,
         return 0
 
 
+def _affiliate_names():
+    """{NHL club: its real AHL club}, from the database generator."""
+    from database_generator import DatabaseGenerator
+    return DatabaseGenerator._AHL_AFFILIATES
+
+
 def farm_display_name(team, teams=None):
     """Name of the AHL club whose farm list `team` owns -- never the NHL
     parent presented as if it were the farm club (the Prospects-tab
@@ -556,6 +562,10 @@ def farm_display_name(team, teams=None):
                     return getattr(t, "team_name", "?")
             except Exception:
                 continue
+        # A loaded save has the clubs but not the links between them.
+        named = _affiliate_names().get(getattr(team, "team_name", None))
+        if named:
+            return named
         base = getattr(team, "team_name", "?")
         return f"{base} farm"
     except Exception:

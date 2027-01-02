@@ -9,15 +9,17 @@ defaulting to the user's affiliate.
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QComboBox, QTabWidget,
     QTableWidget, QTableWidgetItem, QScrollArea, QFrame,
-    QAbstractItemView, QHeaderView, QProgressBar, QSizePolicy,
+    QAbstractItemView, QGridLayout, QHeaderView, QProgressBar, QSizePolicy,
 )
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QFont
 
 from .base import (BaseScreen, clear_layout, SortItem, soul_hero,
-                   people_panel, make_panel,
+                   people_panel, make_panel, left_click, portrait,
                    team_accent, user_team)
+from .spice import team_disc
 from .stats import fit_table_weights
+from .tactics_boards import text, tile
 from native_ui.safe import safe_call
 from native_ui.theme import TOKENS, style_text
 
@@ -78,17 +80,6 @@ def _pname(p):
 def _pos_str(p):
     from .base import player_pos
     return player_pos(p)
-
-
-def _farm_fake_league(teams):
-    """Adapter so ahl_system helpers run over farm teams (desktop
-    _FakeLeague pattern)."""
-
-    class _FakeLeague:
-        def __init__(self, t):
-            self.teams = t
-
-    return _FakeLeague(teams)
 
 
 def _user_farm_idx(league, game):
@@ -528,87 +519,173 @@ class AHLScreen(BaseScreen):
     # --- Scores ---------------------------------------------------------
     def _make_scores_page(self):
         scroll, _inner, layout = self._scroll_host()
-        self._scores_hero = self._hero_slot(layout)
-        self._scores_note = self._note_label()
-        layout.addWidget(self._scores_note)
-        h = QLabel("Recent Finals")
-        h.setObjectName("section-subheader")
-        layout.addWidget(h)
-        self._recent_table = self._score_table(
-            ["Date", "Away", "Final", "Home"])
-        layout.addWidget(self._recent_table)
-        h2 = QLabel("Upcoming")
-        h2.setObjectName("section-subheader")
-        layout.addWidget(h2)
-        self._upcoming_table = self._score_table(
-            ["Date", "Away", "", "Home"])
-        layout.addWidget(self._upcoming_table)
+        self._scores_layout = layout
         return scroll
 
-    def _score_table(self, headers):
-        t = QTableWidget()
-        t.setColumnCount(len(headers))
-        t.setHorizontalHeaderLabels(headers)
-        t.setEditTriggers(QTableWidget.NoEditTriggers)
-        t.setSelectionBehavior(QAbstractItemView.SelectRows)
-        t.verticalHeader().setVisible(False)
-        t.setAlternatingRowColors(True)
-        fit_table_weights(t, [1.2, 3.4, 1.2, 3.4][:len(headers)])
-        return t
+    def _game_card(self, away, home, away_goals=None, home_goals=None,
+                   extra="", mine=""):
+        """One farm game: both clubs, the winner in bold."""
+        box = QFrame()
+        box.setObjectName("tile")
+        if mine in (away, home):
+            box.setStyleSheet("QFrame#tile { border: 1px solid "
+                              f"{self._accent()}; }}")
+        grid = QGridLayout(box)
+        grid.setContentsMargins(12, 8, 12, 8)
+        grid.setVerticalSpacing(4)
+        done = home_goals is not None
+        for r, (club, goals, other) in enumerate((
+                (away, away_goals, home_goals),
+                (home, home_goals, away_goals))):
+            won = done and goals > other
+            disc = team_disc(self._parents.get(club, club), 22)
+            if disc is not None:
+                grid.addWidget(disc, r, 0)
+            name = text(club, "text_strong" if won or not done else "muted",
+                        13, 700 if won or club == mine else 400, wrap=False)
+            name.setMinimumWidth(1)
+            grid.addWidget(name, r, 1)
+            if done:
+                grid.addWidget(text(
+                    str(goals), "text_strong" if won else "muted", 15,
+                    700 if won else 400, wrap=False), r, 2)
+        if extra:
+            grid.addWidget(text(extra, "muted", 12, wrap=False), 2, 1, 1, 2)
+        grid.setColumnStretch(1, 1)
+        return box
+
+    def _game_cards(self, layout, title, cards):
+        layout.addWidget(text(title, "text_strong", 15, 700))
+        grid = QGridLayout()
+        grid.setSpacing(8)
+        for i, card in enumerate(cards):
+            grid.addWidget(card, i // 4, i % 4)
+        for c in range(4):
+            grid.setColumnStretch(c, 1)
+        layout.addLayout(grid)
 
     def _load_scores(self):
+        from ahl_league import get_ahl_recent_results, get_ahl_upcoming
         league = _league(self.game)
-        recent, upcoming = [], []
-        try:
-            from ahl_league import (get_ahl_recent_results,
-                                    get_ahl_upcoming)
-            teams = _ahl_teams(league)
-            for r in get_ahl_recent_results(league, n=20):
-                try:
-                    hn = _tname(teams, r["home"])
-                    an = _tname(teams, r["away"])
-                    final = f"{r['away_score']} – {r['home_score']}"
-                    if r.get("ot"):
-                        final += " (OT)"
-                    recent.append((str(r.get("date", ""))[5:],
-                                   an, final, hn))
-                except Exception:
-                    continue
-            today = safe_call(lambda: _gm(self.game).current_date, context="ahl/scores_today")
-            for g in get_ahl_upcoming(league, today, n=20):
-                try:
-                    upcoming.append((str(g.get("date", ""))[5:],
-                                     g.get("away_name", ""), "@",
-                                     g.get("home_name", "")))
-                except Exception:
-                    continue
-        except Exception:
-            pass
-        for table, rows in ((self._recent_table, recent),
-                            (self._upcoming_table, upcoming)):
-            table.setRowCount(len(rows))
-            for i, r in enumerate(rows):
-                for col, txt in enumerate(r):
-                    table.setItem(i, col, QTableWidgetItem(str(txt)))
-        self._scores_note.setText(
-            f"{len(recent)} recent finals — {len(upcoming)} games upcoming.")
-        clear_layout(self._scores_hero)
-        latest = recent[0] if recent else None
-        self._scores_hero.addWidget(soul_hero(
-            "AHL Scores",
-            (f"Latest final: {latest[1]} {latest[2]} {latest[3]}."
-             if latest else
-             "No finals yet — the farm schedule is still to come."),
-            [("Recent finals", len(recent)),
-             ("Upcoming", len(upcoming)),
-             ("Next up", f"{upcoming[0][1]} @ {upcoming[0][3]}"
-              if upcoming else "—")], self._accent()))
+        layout = self._scores_layout
+        self._clear_layout(layout)
+        teams = _ahl_teams(league)
+        self._parents = {t.team_name: affiliate_name(t, league)
+                         for t in teams}
+        mine = safe_call(lambda: _tname(
+            teams, _user_farm_idx(league, self.game)), "",
+            context="ahl/scores_mine") or ""
+        today = safe_call(lambda: _gm(self.game).current_date,
+                          context="ahl/scores_today")
+        finals = [dict(r, h=_tname(teams, r["home"]),
+                       a=_tname(teams, r["away"]))
+                  for r in get_ahl_recent_results(league, n=200)]
+        coming = list(get_ahl_upcoming(league, today, n=200))
+        ours = [r for r in finals if mine in (r["h"], r["a"])][:10]
+
+        def won(r):
+            return (r["home_score"] > r["away_score"]) == (r["h"] == mine)
+        wins = sum(won(r) for r in ours)
+        ahead = next((g for g in coming if mine in (
+            g.get("home_name"), g.get("away_name"))), None)
+        if ours:
+            r = ours[0]
+            us, them = ((r["home_score"], r["away_score"])
+                        if r["h"] == mine else
+                        (r["away_score"], r["home_score"]))
+            line = (f"{mine} {'beat' if us > them else 'lost to'} "
+                    f"{r['a'] if r['h'] == mine else r['h']} "
+                    f"{us}-{them} last time out.")
+        else:
+            line = (f"{mine or 'Your farm club'} "
+                    "has not played yet this season.")
+        layout.addWidget(soul_hero("AHL Scores", line, [
+            (f"Last {len(ours)}" if ours else "Form",
+             f"{wins}-{len(ours) - wins}" if ours else "—"),
+            ("Goals a game", f"{sum(r['home_score'] + r['away_score'] for r in finals) / len(finals):.1f}"
+             if finals else "—"),
+            ("Your next game", ("vs " + ahead["away_name"]
+                                if ahead["home_name"] == mine else
+                                "@ " + ahead["home_name"])
+             if ahead else "—")], self._accent()))
+
+        def day(d):
+            try:
+                from datetime import date
+                d = date.fromisoformat(str(d)[:10])
+                return f"{d:%A, %B} {d.day}"
+            except ValueError:
+                return str(d)
+        mine_first = lambda clubs: mine not in clubs
+        for rows, cap, key, build in (
+                (finals, "Results", ("a", "h"), lambda r: self._game_card(
+                    r["a"], r["h"], r["away_score"], r["home_score"],
+                    "Overtime" if r.get("ot") else "", mine)),
+                (coming, "Coming up", ("away_name", "home_name"),
+                 lambda g: self._game_card(
+                     g["away_name"], g["home_name"], mine=mine))):
+            dates = list(dict.fromkeys(str(r.get("date", ""))
+                                       for r in rows))[:2]
+            for d in dates:
+                night = sorted((r for r in rows if str(r.get("date")) == d),
+                               key=lambda r: mine_first([r[k] for k in key]))
+                self._game_cards(layout, f"{cap}: {day(d)}",
+                                 [build(r) for r in night[:16]])
+        if not finals and not coming:
+            layout.addWidget(self._empty(
+                "The farm schedule comes out before opening night."))
+        layout.addStretch(1)
 
     # --- Calder Cup -----------------------------------------------------
     def _make_calder_page(self):
         scroll, _inner, layout = self._scroll_host()
         self._calder_layout = layout
         return scroll
+
+    def _projected_calder(self, layout, league, teams):
+        """If the farm season ended tonight: eight first-round series."""
+        from ahl_league import _bracket_pairings, get_ahl_standings
+        rows = get_ahl_standings(league)
+        if len(rows) < 16 or not rows[0][1].get("gp"):
+            return
+        mine = _user_farm_idx(league, self.game)
+        seed = {idx: n for n, (idx, _r) in enumerate(rows, 1)}
+        rec = dict(rows)
+        layout.addWidget(text("If it started tonight", "text_strong",
+                              15, 700))
+        grid = QGridLayout()
+        grid.setSpacing(8)
+        for i, pair in enumerate(_bracket_pairings(
+                [idx for idx, _r in rows[:16]])):
+            box, lay = tile()
+            if mine in pair:
+                box.setStyleSheet("QFrame#tile { border: 1px solid "
+                                  f"{self._accent()}; }}")
+            for idx in pair:
+                line = QHBoxLayout()
+                disc = team_disc(affiliate_name(teams[idx], league), 26)
+                if disc is not None:
+                    line.addWidget(disc)
+                name = text(_tname(teams, idx), "text_strong", 13,
+                            700 if idx == mine else 400, wrap=False)
+                name.setMinimumWidth(1)
+                line.addWidget(name, 1)
+                line.addWidget(text(
+                    f"{rec[idx].get('pts', 0)} pts", "muted", 12,
+                    wrap=False))
+                line.addWidget(text(f"#{seed[idx]}", "gold", 12, 700,
+                                    wrap=False))
+                lay.addLayout(line)
+            grid.addWidget(box, i // 4, i % 4)
+        for c in range(4):
+            grid.setColumnStretch(c, 1)
+        layout.addLayout(grid)
+        if mine in seed and seed[mine] > 16:
+            gap = (rec[rows[15][0]].get("pts", 0)
+                   - rec[mine].get("pts", 0))
+            layout.addWidget(text(
+                f"{_tname(teams, mine)} sit #{seed[mine]}, {gap} points "
+                "off the last place.", "muted", 13))
 
     def _load_calder(self):
         league = _league(self.game)
@@ -629,7 +706,7 @@ class AHLScreen(BaseScreen):
              "The farm playoffs: top 16 by points, best-of-5 series. ")
             + ("The bracket is live below."
                if isinstance(bracket, dict) and bracket.get("rounds")
-               else "No bracket yet this season."),
+               else "It starts when the farm season ends."),
             [("Farm clubs", len(teams)),
              ("Champions on record", len(champs)),
              ("Field", "Top 16"), ("Series", "Best of 5")],
@@ -694,6 +771,8 @@ class AHLScreen(BaseScreen):
                             "Calder Cup Champions")
                 style_text(cl, "gold", 17, 800)
                 layout.addWidget(cl)
+        if not (isinstance(bracket, dict) and bracket.get("rounds")):
+            self._projected_calder(layout, league, teams)
         if champs:
             made = True
             h = QLabel("Past Champions")
@@ -739,7 +818,7 @@ class AHLScreen(BaseScreen):
             if contenders:
                 _cmax = max(contenders[0][1] - 50.0, 1.0)
                 layout.addWidget(_coloured_bar_panel(
-                    "Calder contenders — on paper (avg OVR, bars from 50)",
+                    "Strongest farm rosters",
                     [{"rank": i + 1, "label": name, "sub": aff,
                       "team": aff, "value": ovr - 50.0, "max": _cmax,
                       "right": f"{ovr:.1f} OVR",
@@ -750,9 +829,6 @@ class AHLScreen(BaseScreen):
                                     else "info")}
                      for i, (name, ovr, aff) in enumerate(contenders[:8])],
                     self._accent()))
-            layout.addWidget(self._empty(
-                "No Calder Cup played yet — the playoffs run when the "
-                "AHL regular season ends."))
 
     # --- Team -----------------------------------------------------------
     def _make_team_page(self):
@@ -948,119 +1024,91 @@ class AHLScreen(BaseScreen):
         return scroll
 
     def _load_prospects(self):
+        import ahl_system as _ahl
         league = _league(self.game)
-        teams = _ahl_teams(league)
-        farm = _farm_fake_league(teams)
         layout = self._prospects_layout
         self._clear_layout(layout)
-        try:
-            import ahl_system as _ahl
-        except Exception:
-            layout.addWidget(self._empty(
-                "Prospects module unavailable."))
-            return
+        # The NHL clubs hold the farm rosters; the farm clubs are shells.
+        skaters = list(_ahl.top_skaters(league, limit=40))
+        goalies = list(_ahl.top_goalies(league, limit=12))
+        hot = list(_ahl.cooking(league, limit=5))
+        club = user_team(self.game)
+        kids = list(getattr(club, "ahl_roster", None) or [])
 
-        counts = {"skaters": 0, "cooks": 0, "goalies": 0}
-        cook_entries = []
-        # top skaters
-        try:
-            skaters = []
-            for i, (p, tname, led) in enumerate(
-                    _ahl.top_skaters(farm, limit=20), 1):
-                gp = max(1, int(getattr(led, "games_played", 0) or 0))
-                pts = (int(getattr(led, "goals", 0) or 0)
-                       + int(getattr(led, "assists", 0) or 0))
-                skaters.append((
-                    str(i), p, tname, _pos_str(p),
-                    str(getattr(p, "age", "")),
-                    str(int(getattr(led, "games_played", 0) or 0)),
-                    str(int(getattr(led, "goals", 0) or 0)),
-                    str(int(getattr(led, "assists", 0) or 0)),
-                    str(pts), f"{round(pts / gp, 2):.2f}"))
-            counts["skaters"] = len(skaters)
+        def points(led):
+            return led.goals + led.assists
+        best = max((p for p in kids if getattr(p, "ahl_stats", None)
+                    and points(p.ahl_stats)), default=None,
+                   key=lambda p: points(p.ahl_stats))
+        if hot:
+            layout.addWidget(soul_hero(
+                "AHL Prospects",
+                f"{_pname(hot[0][0])} of {hot[0][1]} is the hottest hand on "
+                "the farm.", [
+                    ("Scoring leader", f"{_pname(skaters[0][0])}, "
+                     f"{points(skaters[0][2])} points"),
+                    ("Best in net", _pname(goalies[0][0])
+                     if goalies else "—"),
+                    ("Your best", f"{_pname(best)}, "
+                     f"{points(best.ahl_stats)} points"
+                     if best is not None else "—")], self._accent()))
+            cards = QHBoxLayout()
+            cards.setSpacing(10)
+            for p, farm, led, ppg in hot:
+                cards.addWidget(self._hot_card(p, farm, led, ppg,
+                                               p in kids), 1)
+            layout.addLayout(cards)
             self._prospect_section(
-                layout, "Top Skaters",
+                layout, "Top scorers",
                 ["#", "Player", "Team", "Pos", "Age", "GP", "G", "A",
-                 "PTS", "PPG"], skaters)
-        except Exception:
-            pass
-
-        # who's cooking
-        try:
-            cooks = []
-            for i, (p, tname, led, ppg) in enumerate(
-                    _ahl.cooking(farm, limit=12), 1):
-                pts = (int(getattr(led, "goals", 0) or 0)
-                       + int(getattr(led, "assists", 0) or 0))
-                cooks.append((
-                    str(i), p, tname, _pos_str(p),
-                    str(getattr(p, "age", "")),
-                    str(int(getattr(led, "games_played", 0) or 0)),
-                    str(pts), f"{round(float(ppg or 0), 2):.2f}"))
-                if len(cook_entries) < 5:
-                    from native_ui.team_colors import abbr as _abbr
-                    cook_entries.append(
-                        (p, f"{pts} PTS·{_abbr(tname)}"))
-            counts["cooks"] = len(cooks)
+                 "PTS", "PPG"],
+                [(str(i), p, farm, _pos_str(p), str(p.age),
+                  str(led.games_played), str(led.goals), str(led.assists),
+                  str(points(led)),
+                  f"{points(led) / max(1, led.games_played):.2f}")
+                 for i, (p, farm, led) in enumerate(skaters, 1)])
             self._prospect_section(
-                layout, "Who's Cooking \U0001F525",
-                ["#", "Player", "Team", "Pos", "Age", "GP", "PTS", "PPG"],
-                cooks)
-        except Exception:
-            pass
-
-        # top goalies
-        try:
-            goalies = []
-            for i, (p, tname, led) in enumerate(
-                    _ahl.top_goalies(farm, limit=12), 1):
-                goalies.append((
-                    str(i), p, tname,
-                    str(int(getattr(led, "games_played", 0) or 0)),
-                    str(int(getattr(led, "wins", 0) or 0)),
-                    f"{round(float(getattr(led, 'goals_against_avg', 0) or 0), 2):.2f}",
-                    f"{round(float(getattr(led, 'save_percentage', 0) or 0), 3):.3f}"))
-            counts["goalies"] = len(goalies)
-            self._prospect_section(
-                layout, "Top Goalies",
+                layout, "Top goalies",
                 ["#", "Player", "Team", "GP", "W", "GAA", "SV%"],
-                goalies)
-        except Exception:
-            pass
-        hot = cook_entries[0][0] if cook_entries else None
-        if not cook_entries:
-            # Preseason: ledgers are all zero, leaderboards empty.
-            # Best farm players on paper (real pool, labelled) fill
-            # the page instead of three empty tables.
-            pool = []
-            for farm_team in teams:
-                parent = affiliate_team(farm_team, league)
-                for pl in (getattr(parent, "ahl_roster", None)
-                           or []) if parent is not None else []:
-                    pool.append((pl, getattr(farm_team, "team_name", "")))
-            def _ovr_of(pl):
-                try:
-                    return _shown_ovr(pl, user_team(self.game))
-                except Exception:
-                    return float(getattr(pl, "overall", 0) or 0)
-            pool.sort(key=lambda r: _ovr_of(r[0]), reverse=True)
-            from native_ui.team_colors import abbr as _abbr
-            cook_entries = [(pl, f"{_abbr(tn)}·age "
-                             f"{getattr(pl, 'age', '?')}")
-                            for pl, tn in pool[:6]]
-        layout.insertWidget(0, soul_hero(
+                [(str(i), p, farm, str(led.games_played), str(led.wins),
+                  f"{led.goals_against_avg or 0:.2f}",
+                  f"{led.save_percentage or 0:.3f}")
+                 for i, (p, farm, led) in enumerate(goalies, 1)])
+            return
+        pool = sorted(_ahl._farm_rows(league), reverse=True,
+                      key=lambda r: _shown_ovr(r[1], club))
+        from native_ui.team_colors import abbr
+        layout.addWidget(soul_hero(
             "AHL Prospects",
-            (f"{_pname(hot)} is the hottest hand on the farm right "
-             "now. Full leaderboards below." if hot else
-             "No AHL games yet — leaderboards fill in once the farm "
-             "season starts. Best farm players on paper below."),
-            [("Top skaters", counts["skaters"]),
-             ("Who's cooking", counts["cooks"]),
-             ("Top goalies", counts["goalies"])], self._accent()))
-        if cook_entries:
-            layout.insertWidget(1, self._people(
-                "Who's cooking — hottest on the farm" if hot else
-                "Best on the farm — on paper", cook_entries))
+            "The farm season has not started. These are the men to watch "
+            "when it does.",
+            [("Men on the farm", len(pool)), ("Yours", len(kids))],
+            self._accent()))
+        layout.addWidget(self._people(
+            "Best on the farm", [(p, f"{abbr(farm)}·age {p.age}")
+                                 for farm, p in pool[:12]]))
+        layout.addStretch(1)
+
+    def _hot_card(self, p, farm, led, ppg, ours):
+        box, lay = tile()
+        box.setCursor(Qt.PointingHandCursor)
+        box.mousePressEvent = left_click(lambda q=p: self._open_player(q))
+        face = QLabel()
+        pic = portrait(p, 96, ring=self._accent() if ours else None)
+        if pic is not None:
+            face.setPixmap(pic)
+        face.setAlignment(Qt.AlignCenter)
+        lay.addWidget(face)
+        for words, tone, px, weight in (
+                (_pname(p), "text_strong", 14, 700),
+                (f"{_pos_str(p)}, {p.age}, {farm}", "muted", 12, 400),
+                (f"{led.goals + led.assists} points in "
+                 f"{led.games_played}", "text_soft", 13, 400),
+                (f"{ppg:.2f} a game", "good", 13, 700)):
+            lab = text(words, tone, px, weight)
+            lab.setAlignment(Qt.AlignCenter)
+            lay.addWidget(lab)
+        return box
 
     def _prospect_section(self, layout, title, headers, rows):
         h = QLabel(title)

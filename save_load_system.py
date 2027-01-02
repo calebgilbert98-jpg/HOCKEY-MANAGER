@@ -2404,6 +2404,7 @@ class GameSaveManager(SaveReferencesMixin):
                 # Standing line-control decision (coach vs GM). Missing =
                 # old save -> 'coach', matching the dataclass default.
                 'line_control': getattr(team, 'line_control', 'coach') or 'coach',
+                'lineup_fill_ins': sorted(map(str, getattr(team, 'lineup_fill_ins', None) or ())),
                 # Tactics choices + earned familiarity + saved preferences.
                 # Missing = old save -> defaults, same as a fresh club.
                 'tactics': {
@@ -5210,7 +5211,7 @@ class GameSaveManager(SaveReferencesMixin):
                         ((_sw.get(_w, None)) or {}).items()})
                 except Exception:
                     setattr(team, _w, {})
-            # Standing line-control decision. Absent = old save -> coach.
+            team.lineup_fill_ins = set(team_data.get('lineup_fill_ins') or ())
             team.line_control = team_data.get('line_control', None) or 'coach'
             # Tactics choices + earned familiarity + saved preferences.
             _tx = team_data.get('tactics', None) or {}

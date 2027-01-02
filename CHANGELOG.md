@@ -29,6 +29,9 @@ America/Halifax time.
 - Fixed: the trade block's Other Teams tab was always empty. It lists every man the other clubs would move, why, and how many clubs are asking. Interest shows which clubs want which of your men, and turning a club away now sticks.
 - Season Flow: your next game, one row of jumps, and the year's big dates, which you can click to play through to.
 - Lineups: an emergency no longer becomes the plan. Most clubs ended up with defencemen on the wing and forwards on defence for the rest of the season, and a star back from injury stayed on the fourth line. Coaches now put everyone back at his own position, move a clearly better man up, and call up a defenceman when they are short of one. Lines you set yourself are not touched.
+- AHL: Prospects showed "no games yet" all season and now shows the hottest hands, the scoring race and the goalies. Scores shows each night's games, and Calder Cup shows who would meet whom if it started tonight.
+- Settings: the league detail card is back on the Simulation tab (it had been hidden). The other tabs show what each switch changes, and you can hear every sound.
+- Salary Cap: full names and amounts, where the money goes by position, and whose contract is up this summer.
 - Ice time follows the lines: a fourth line can no longer get more ice than the first over a hair's difference in form. A clearly better one still can.
 - Practice and games share one tiredness. A hard week now takes something out of your players' condition, and a recovery week gives it back.
 - Staff: faces on every tab. Staff Report shows your best people, where you are thin and whose contract is ending; Assistants shows who each one makes better.

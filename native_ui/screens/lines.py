@@ -1845,6 +1845,7 @@ class LinesScreen(BaseScreen):
                 merged = dict(full_map)
                 merged.update(sim_map)
                 user_team.lineup = merged
+                user_team.lineup_fill_ins = set()
                 # Saving a completely empty lineup is a deliberate
                 # clear: don't auto-refill it on the next visit.
                 user_team._lines_cleared_by_gm = not any(

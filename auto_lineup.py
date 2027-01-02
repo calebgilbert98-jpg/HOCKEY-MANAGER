@@ -233,7 +233,7 @@ def build_auto_lineup(players):
 MOVE_UP_GAP = 6.0
 
 
-def settle_lines(forwards, defense, scratches):
+def settle_lines(forwards, defense, scratches, only=None):
     """Put a coach's lines back in order after injuries and call-ups.
 
     An emergency leaves a defenceman on the wing, and a star back from
@@ -242,6 +242,9 @@ def settle_lines(forwards, defense, scratches):
     plays on the higher line. `forwards` and `defense` are lists of lines,
     `scratches` healthy skaters not dressed (best first). All three are
     changed in place; returns how many moves it took, 0 when called again.
+
+    `only`: for a club a person runs, the ids of the men an emergency put
+    out of position. They go back; nothing else he set is touched.
     """
     def pos(p):
         return _pos_key(getattr(p, "primary_position", None)
@@ -266,7 +269,8 @@ def settle_lines(forwards, defense, scratches):
 
     def wrong(rows, is_back):
         return [(row, j) for row in rows for j, p in enumerate(row)
-                if p is not None and back(p) != is_back]
+                if p is not None and back(p) != is_back
+                and (only is None or str(getattr(p, "id", "")) in only)]
 
     # 1. Defenders off the wing and forwards off the blue line.
     strays, others = wrong(forwards, False), wrong(defense, True)
@@ -283,6 +287,8 @@ def settle_lines(forwards, defense, scratches):
             scratches.append(row[j])
             row[j] = pick
             moves += 1
+    if only is not None:
+        return moves
     # 2. Two men in each other's spots swap back.
     for rows, _is_back, wants in groups:
         spots = [(row, j) for row in rows for j in range(len(wants))

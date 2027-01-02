@@ -87,3 +87,46 @@ def test_a_club_keeps_its_sixth_defender():
               + [man("C", 60 + i) for i in range(14)])
     assert not rl.can_spare(team, team.roster[0])
     assert rl.can_spare(team, team.roster[-1])
+
+
+def test_a_persons_lines_are_his_but_fill_ins_go_back():
+    import roster_limits as rl
+
+    def p(name, pos, ovr):
+        m = man(pos, ovr)
+        m.id = m.full_name = name
+        m.contract = None
+        return m
+    fwd = [[p(f"{s}{i}", s, 80 - 4 * i) for s in ("LW", "C", "RW")]
+           for i in range(4)]
+    back = [[p(f"{s}{i}", s, 78 - 4 * i) for s in ("LD", "RD")]
+            for i in range(3)]
+    spare = p("LD9", "LD", 60)
+    goalies = [p("G1", "G", 85), p("G2", "G", 75)]
+    # His choices: the worst line on top, a defender on the fourth line.
+    fwd[0], fwd[3] = fwd[3], fwd[0]
+    mine, sat = back[2][0], fwd[3][0]
+    sat.is_injured = True
+    fwd[3][0], back[2][0] = mine, spare
+    team = NS(team_name="Testers", is_user_team=True, line_control="coach",
+              roster=[m for r in fwd + back for m in r if m] + goalies
+              + [sat], lineup={"Forwards": fwd, "Defense": back,
+                               "Goalies": goalies})
+
+    def names():
+        return [[m.id for m in r] for r in
+                team.lineup["Forwards"] + team.lineup["Defense"]]
+    before = names()
+    rl.scrub_team_lineup(team, injured_fill=False)
+    assert names() == before
+
+    # A winger goes down with no winger spare: a defender covers.
+    extra = p("RD9", "RD", 55)
+    team.roster.append(extra)
+    hurt = team.lineup["Forwards"][1][0]
+    hurt.is_injured = True
+    rl.scrub_team_lineup(team, injured_fill=False)
+    assert team.lineup["Forwards"][1][0] is extra
+    hurt.is_injured = False
+    rl.scrub_team_lineup(team, injured_fill=False)
+    assert names() == before

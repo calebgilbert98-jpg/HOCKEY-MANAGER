@@ -2457,6 +2457,18 @@ def scrub_team_lineup(team, lineup=None, write_back=True,
                     row[j] = was
                 if row[j] is not None:
                     seen.add(id(row[j]))
+        # Also while a holiday sim runs the club for him: still his lines.
+        theirs = (not injured_fill or _human_managed(team) or bool(
+            getattr(team, "is_user_team", False)
+            or getattr(team, "is_human_managed", False)))
+        if theirs:
+            fills = set(getattr(team, "lineup_fill_ins", None) or ())
+            fills |= {str(getattr(row[j], "id", "")) for row, j, group
+                      in holes if row[j] is not None
+                      and _pos_group(row[j]) != group}
+            team.lineup_fill_ins = fills & {
+                str(getattr(p, "id", "")) for _k, units in groups
+                for row in units for p in row if p is not None}
         fixed += sum(1 for row, j, _g in holes
                      if row[j] is not orig[id(row)][j])
         for key, units in groups:
@@ -2516,7 +2528,8 @@ def scrub_team_lineup(team, lineup=None, write_back=True,
                 fixed += 1
             lineup["Goalies"] = goalies
             def _settle():
-                """Everyone at his own position, better men higher."""
+                """Everyone at his own position, better men higher. In a
+                person's lines, only emergency fill-ins go back."""
                 from auto_lineup import settle_lines
                 rows = [row for key in ("Forwards", "Defense")
                         for row in (lineup.get(key) or [])]
@@ -2526,7 +2539,9 @@ def scrub_team_lineup(team, lineup=None, write_back=True,
                              key=lambda p: -_overall(p))
                 before = {id(p) for row in rows for p in row if p}
                 n = settle_lines(lineup.get("Forwards") or [],
-                                 lineup.get("Defense") or [], out)
+                                 lineup.get("Defense") or [], out,
+                                 only=team.lineup_fill_ins if theirs
+                                 else None)
                 after = {id(p) for row in rows for p in row if p}
                 seen.difference_update(before - after)
                 seen.update(after)

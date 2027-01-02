@@ -1051,13 +1051,20 @@ class RosterScreen(BaseScreen):
         self._cap_table.setEditTriggers(QTableWidget.NoEditTriggers)
         self._cap_table.setSelectionBehavior(QTableWidget.SelectRows)
         from .base import apply_table_layout
+        self._cap_table._keep_stretch = True
         apply_table_layout(self._cap_table,
-                           [248, 56, 64, 52, 110, 84, 52, 150])
+                           [200, 56, 64, 52, 110, 84, 52, 80])
+        self._cap_table.horizontalHeader().setSectionResizeMode(
+            0, QHeaderView.Stretch)
         self._cap_table.setSortingEnabled(True)
         self._cap_table.cellDoubleClicked.connect(self._on_cap_double_click)
         self._cap_table.cellClicked.connect(
             lambda r, c: c == 0 and self._on_cap_double_click(r, c))
-        cap_layout.addWidget(self._cap_table, 1)
+        cap_body = QHBoxLayout()
+        cap_body.addWidget(self._cap_table, 3)
+        self._cap_side = QVBoxLayout()
+        cap_body.addLayout(self._cap_side, 2)
+        cap_layout.addLayout(cap_body, 1)
         self._tabs.addTab(cap_w, "Salary Cap")
 
         self._tabs.currentChanged.connect(self._on_tab_changed)
@@ -2096,6 +2103,7 @@ class RosterScreen(BaseScreen):
                 "player": p,
             })
         contracts.sort(key=lambda c: c["salary"], reverse=True)
+        self._fill_cap_side(contracts, cap)
 
         self._cap_table.setSortingEnabled(False)
         self._cap_table.setRowCount(len(contracts))
@@ -2117,6 +2125,44 @@ class RosterScreen(BaseScreen):
                     item.setData(Qt.UserRole + 1, cinfo["player"])
                 self._cap_table.setItem(r, col, item)
         self._cap_table.setSortingEnabled(True)
+
+    def _fill_cap_side(self, contracts, cap):
+        """What the money buys by position, and who is up this summer."""
+        from .base import clear_layout
+        from .history_book import bar, man_row
+        from .tactics_boards import text, tile
+        clear_layout(self._cap_side)
+        box, lay = tile("Where the money goes")
+        for name, spots in (("Forwards", ("C", "LW", "RW", "F", "W")),
+                            ("Defence", ("LD", "RD", "D")),
+                            ("Goalies", ("G",))):
+            men = [c for c in contracts if c["pos"] in spots]
+            spent = sum(c["salary"] for c in men)
+            row = QHBoxLayout()
+            row.addWidget(text(f"{name}, {len(men)}", "text_strong", 13, 700,
+                               wrap=False), 1)
+            row.addWidget(text(
+                f"{_fmt_money(spent)}, {spent / max(1, cap):.0%} of the cap",
+                "text_soft", 13, wrap=False))
+            lay.addLayout(row)
+            lay.addWidget(bar(spent / max(1, cap)))
+        self._cap_side.addWidget(box)
+        ends = [c for c in contracts if c["yrs"] == 1]
+        box, lay = tile("Contracts up this summer")
+        if ends:
+            lay.addWidget(text(
+                f"{len(ends)} men, {_fmt_money(sum(c['salary'] for c in ends))}"
+                " coming off the books.", "muted", 12))
+        else:
+            lay.addWidget(text("Nobody's contract ends this summer.",
+                               "muted", 13))
+        for c in sorted(ends, key=lambda c: -c["ovr"])[:5]:
+            lay.addWidget(man_row(
+                c["player"], f"{c['pos']}, {c['ovr']} overall, "
+                f"{_fmt_money(c['salary'])}", "text_soft",
+                self._open_profile))
+        self._cap_side.addWidget(box)
+        self._cap_side.addStretch(1)
 
     def _on_cap_double_click(self, row, col):
         item = self._cap_table.item(row, 0)

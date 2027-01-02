@@ -284,4 +284,20 @@ def test_settings_tabs_have_fill(app):
     for idx in range(scr._tabs.count()):
         scr._tabs.setCurrentIndex(idx)
         app.processEvents()
-        assert "CURRENT SETUP" in _texts(scr._tabs.widget(idx))
+        want = ("YOUR LAST GAMES", "HOW IT LOOKS",
+                "HOW CLOSELY EACH LEAGUE IS PLAYED", "HEAR THEM",
+                "YOUR JOB")[idx]
+        assert want in _texts(scr._tabs.widget(idx)).upper()
+
+
+def test_league_detail_card_is_on_the_simulation_tab(app):
+    """It was hidden on every refresh and never shown again."""
+    from native_ui.screens.settings import SettingsScreen
+    game = _game()
+    scr = SettingsScreen(game, _mw(game))
+    scr.show()
+    for _ in range(2):
+        scr.refresh()
+        scr._tabs.setCurrentIndex(2)
+        app.processEvents()
+        assert scr._detail_card.isVisible()
