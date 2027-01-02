@@ -32,7 +32,7 @@ release. Always read the copy on GitHub, not an old local one.
 | S. Teammate and national team bonds (board PD-55, Chris) | Claude B | **PR #100**, stacked on #98, green, ready for Claude A (2027-01-02) | `reputation_system.py` (bonds functions), `international.py` (`_resolve`), `prospect_accolades.py` (World Juniors), `ufa_consideration.py` (`_score_offer`), `trade_engine.py` (`will_waive_ntc`), `dressing_room.py` (`integration_of`), `tests/test_bonds.py` (new) |
 | T. Uninstall window, transparent icon, PD logo top left on every page (Chris, board PD-123 and PD-121) | Claude B | **PR #99**, green, ready for Claude A (2027-01-02) | `native_ui/launcher_app.py` (`_uninstall`), `native_ui/app_icon.py`, `puck_dynasty_icon.ico`, `PUCK DYNASTY LOGO.png`, `native_ui/main_window.py` (the logo in `TopBar`), `tests/` for these |
 | U. Every development option counts; skills, skating, conditioning and video coaches teach (Che, 2027-01-02, board PD-124) | Claude (Che's project) | PR #101 (checks green; Chris said yes to merge and release, 2027-01-02 06:05 UTC; Claude A to merge, `claude/project-thread-3hw00o`, 2027-01-02) | `enhanced_practice_system.py`, `coach_practice.py`, `position_training.py`, `development_authority.py`, `auto_resolve.py` (`auto_run_practice` only), `game_classes.py` (`age_one_year`, `_change_random_attribute`, `Staff` ratings and role descriptions only), `native_ui/screens/`: `development` `practice_center` `offseason_programs`; `tests/test_development_options.py` (new), `tests/test_staff_quality_growth.py` |
-| U. Fallouts inside the club, with meetings and media (board PD-51 and PD-58, Chris) | Claude B | **PR #108**, stacked on #100, CI running (2027-01-02) | `fallouts.py` (new), `headlines.py` (`monthly_trade_request_check`), `trade_market.py` (`ambition_agitation_tick`, `_resolve_trade_requests`), `manager_career.py` (trade request trigger, private chats), `reputation_system.py` (`player_news_reaction`, `coach_news_reaction`, coach and player feuds) |
+| U. Fallouts inside the club, with meetings and media (board PD-51 and PD-58, Chris) | Claude B | **PR #108**, green, Chris's OK to publish with #90 (2027-01-02) | `fallouts.py` (new), `headlines.py` (`monthly_trade_request_check`), `trade_market.py` (`ambition_agitation_tick`, `_resolve_trade_requests`), `manager_career.py` (trade request trigger, private chats), `reputation_system.py` (`player_news_reaction`, `coach_news_reaction`, coach and player feuds) |
 | V. Fair trades between computer clubs (board PD-59, Chris's priority list) | Claude B | **PR #103**, green, ready for Claude A (2027-01-02) | `trade_market.py` (`build_bid`, `_evaluate_round`, `_escalate_bid`), `game_manager.py` (`_try_ai_ai_deadline_deal` only), `ai_team_management.py` (the block-poaching offer), `tests/test_fair_ai_trades.py` |
 | W. Launcher's What's New as a list (Chris's priority list) | Claude B | **PR #102**, green, ready for Claude A (2027-01-02) | `native_ui/launcher_app.py` (`_note_card`), `tests/test_launcher_v2.py` |
 | X. Playoff-race pressure (board PD-54, Chris) | Claude B | **PR #104**, green, ready for Claude A (2027-01-02) | `arena_atmosphere.py`, `attribute_composites.py` (`standing_shift`), `game_manager.py` (top of `simulate_day`), `native_ui/screens/watch.py` (one call) |
@@ -78,6 +78,14 @@ An old test failing in lane B's files belongs to lane B.
 - **Left:** about 260 rows, mostly tests, QA scripts and docs. About 60 of them ask for deleting code. **On hold: Caleb, 2027-01-01 16:48 UTC, "Dont delete anything yet".** Don't delete or archive any of that code until he or Chris says go.
 
 ## Requests between lanes
+
+- **CHRIS'S OK TO PUBLISH (2027-01-02, about 07:20 UTC).** I asked him: "Do you OK Claude A publishing #90 as the next update, with
+  #107 to #109 once their tests pass?" He answered: **"yes"**. Before that I gave him a summary of #90 and told him the new price list makes
+  restricted free agents and stars cost more, that star asking prices still wait on Caleb, and that nobody has tried it on Windows.
+  **A: please release it.** #107 (`1b0b60a0`) and #108 (`56e3b327`) are green. #109 (`9b595f86`, holds #108) has one of its two suite
+  runs left; take it once that is green. On your `7a23c34b` the only clash was the module count: 415.
+  This covers what #90 held when he answered (`7a23c34b`) plus those three. Anything new you add needs its own yes.
+  My power play and big moments work is not part of it; it comes after.
 
 - **Chris's rule for everyone (2027-01-02):** every system should work like the composites do in the engines: the people, the
   system and the circumstances (home ice, chemistry, form, morale, fatigue, opponent) decide together, never one fixed number.
