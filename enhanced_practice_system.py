@@ -72,6 +72,8 @@ class PracticeType(Enum):
     HOCKEY_IQ = "hockey_iq"
     TEAMWORK = "teamwork"
     LEADERSHIP = "leadership"
+    MENTAL = "mental_toughness"
+    POSITION = "position_skills"
 
 
 class PracticeIntensity(Enum):
@@ -128,6 +130,11 @@ def dump_histories(with_sessions=()):
                "by_type": {t.value: n for t, n in h.sessions_by_type.items()},
                "gains": dict(h.total_skill_gains),
                "last": h.last_practice_date and str(h.last_practice_date)[:10]}
+        if h.current_schedule:
+            row["schedule"] = {
+                **h.current_schedule,
+                "type": h.current_schedule["type"].value,
+                "intensity": h.current_schedule["intensity"].value}
         if str(pid) in with_sessions:
             row["recent"] = [
                 [s.practice_type.value, s.intensity.value, s.duration_minutes,
@@ -142,6 +149,10 @@ def load_histories(data):
     _SHARED_PLAYER_HISTORIES.clear()
     for pid, row in (data or {}).items():
         last = row.get("last")
+        sched = row.get("schedule")
+        if sched:
+            sched = {**sched, "type": PracticeType(sched["type"]),
+                     "intensity": PracticeIntensity(sched["intensity"])}
         _SHARED_PLAYER_HISTORIES[pid] = PlayerPracticeHistory(
             pid, total_sessions=row["sessions"],
             current_fatigue=row["fatigue"],
@@ -149,6 +160,7 @@ def load_histories(data):
                               for t, n in row["by_type"].items()},
             total_skill_gains=dict(row["gains"]),
             last_practice_date=last and date.fromisoformat(last),
+            current_schedule=sched or None,
             recent_sessions=[
                 PracticeSession(PracticeType(t), PracticeIntensity(i), mins,
                                 quality, date.fromisoformat(day), gain, tired,
@@ -168,19 +180,166 @@ FOCUS_TO_PRACTICE_TYPE = {
     "Passing & Vision": PracticeType.PASSING,
     "Defensive Positioning": PracticeType.DEFENSE,
     "Physical Conditioning": PracticeType.CONDITIONING,
-    "Mental Toughness": PracticeType.TEAMWORK,
-    "Position-Specific Skills": PracticeType.CHECKING,
+    "Mental Toughness": PracticeType.MENTAL,
+    "Position-Specific Skills": PracticeType.POSITION,
     "Hockey IQ Development": PracticeType.HOCKEY_IQ,
 }
 
 
 def drill_for(player, practice_type):
     """The drill this player actually runs. Goalies have no use for a
-    checking drill: theirs is reads and positioning."""
+    checking or faceoff drill: theirs is reads and positioning."""
     from position_utils import is_goalie
-    if practice_type is PracticeType.CHECKING and is_goalie(player):
+    if (practice_type in (PracticeType.CHECKING, PracticeType.FACEOFFS)
+            and is_goalie(player)):
         return PracticeType.HOCKEY_IQ
     return practice_type
+
+
+# What a goalie works on when he joins each drill. The skater lists below
+# are skills a goalie is not rated on.
+GOALIE_DRILLS = {
+    PracticeType.SKATING: {
+        'agility': 1.0, 'reflexes': 0.8, 'positioning': 0.6,
+        'balance': 0.5, 'acceleration': 0.4, 'speed': 0.3},
+    PracticeType.SHOOTING: {        # he faces the shooters
+        'glove_hand': 1.0, 'stick_side': 1.0, 'reflexes': 0.8,
+        'breakaway_skill': 0.8, 'rebound_control': 0.5},
+    PracticeType.PASSING: {
+        'puck_handling': 1.0, 'passing': 0.6, 'composure': 0.4,
+        'vision': 0.4, 'decision_making': 0.4},
+    PracticeType.DEFENSE: {
+        'positioning': 1.0, 'rebound_control': 0.9, 'goaltending': 0.8,
+        'anticipation': 0.5},
+    PracticeType.CONDITIONING: {
+        'endurance': 1.0, 'stamina': 0.8, 'durability': 0.6,
+        'focus': 0.5, 'strength': 0.4, 'agility': 0.4},
+    PracticeType.HOCKEY_IQ: {
+        'positioning': 1.0, 'anticipation': 0.8, 'focus': 0.7,
+        'decision_making': 0.6, 'hockey_iq': 0.5},
+    PracticeType.TEAMWORK: {
+        'teamwork': 1.0, 'leadership': 0.6, 'discipline': 0.5,
+        'confidence': 0.5, 'puck_handling': 0.3},
+    PracticeType.LEADERSHIP: {
+        'leadership': 1.0, 'determination': 0.8, 'composure': 0.7,
+        'confidence': 0.5, 'teamwork': 0.5},
+}
+# Position-specific work, by position group.
+POSITION_DRILLS = {
+    "G": {'goaltending': 0.9, 'reflexes': 0.8, 'rebound_control': 0.8,
+          'positioning': 0.7, 'glove_hand': 0.5, 'stick_side': 0.5,
+          'breakaway_skill': 0.4},
+    "C": {'faceoffs': 1.0, 'faceoff_wins': 0.9, 'vision': 0.6,
+          'deking': 0.6, 'defensive_awareness': 0.6, 'loose_puck': 0.5},
+    "W": {'deking': 1.0, 'stickhandling': 0.9, 'off_the_puck': 0.7,
+          'one_timer': 0.6, 'puck_protection': 0.6, 'forechecking': 0.5},
+    "D": {'defensive_awareness': 0.9, 'pokecheck': 0.8,
+          'shot_blocking': 0.7, 'bodycheck': 0.7, 'first_pass': 0.6,
+          'pressure_player': 0.5},
+}
+
+
+def position_group(player):
+    """'G', 'C', 'W' or 'D'."""
+    from position_training import _pos_key
+    key = _pos_key(getattr(player, 'primary_position', None))
+    if key in ("LW", "RW"):
+        return "W"
+    if key in ("LD", "RD", "D"):
+        return "D"
+    return key if key in ("G", "C") else "C"
+
+
+def drill_skills(player, practice_type):
+    """{skill: weight} this drill builds in this player."""
+    practice_type = drill_for(player, practice_type)
+    group = position_group(player)
+    if practice_type is PracticeType.POSITION:
+        return POSITION_DRILLS[group]
+    if group == "G" and practice_type in GOALIE_DRILLS:
+        return GOALIE_DRILLS[practice_type]
+    return SKATER_DRILLS[practice_type]
+
+
+# What each drill builds in a skater.
+SKATER_DRILLS = {
+    PracticeType.SKATING: {
+        'skating': 1.0, 'speed': 0.8, 'acceleration': 0.8, 'agility': 0.6,
+        'balance': 0.4, 'stamina': 0.3
+    },
+    PracticeType.SHOOTING: {
+        'shooting': 1.0, 'shooting_accuracy': 0.9, 'shooting_power': 0.8,
+        'wristshot': 0.6, 'slapshot': 0.6, 'one_timer': 0.5,
+        'backhand': 0.4
+    },
+    PracticeType.PASSING: {
+        'passing': 1.0, 'passing_accuracy': 0.9, 'passing_creativity': 0.8,
+        'vision': 0.6, 'stickhandling': 0.4, 'hockey_iq': 0.3
+    },
+    PracticeType.CHECKING: {
+        'checking': 1.0, 'strength': 0.8, 'aggressiveness': 0.7,
+        'bodycheck': 0.9, 'balance': 0.5, 'forechecking': 0.4
+    },
+    PracticeType.DEFENSE: {
+        'defensive_positioning': 1.0, 'defensive_awareness': 0.9,
+        'pokecheck': 0.8, 'off_the_puck': 0.6,
+        'shot_blocking': 0.6, 'anticipation': 0.5
+    },
+    PracticeType.FACEOFFS: {
+        'faceoffs': 1.0, 'faceoff_wins': 0.8, 'strength': 0.4,
+        'hockey_iq': 0.3, 'determination': 0.3
+    },
+    PracticeType.CONDITIONING: {
+        'endurance': 1.0, 'stamina': 0.9, 'strength': 0.7,
+        'durability': 0.6, 'speed': 0.4, 'acceleration': 0.3
+    },
+    PracticeType.HOCKEY_IQ: {
+        'hockey_iq': 1.0, 'vision': 0.8, 'anticipation': 0.8,
+        'offensive_awareness': 0.7, 'defensive_awareness': 0.6
+    },
+    PracticeType.TEAMWORK: {
+        'teamwork': 1.0, 'leadership': 0.6, 'discipline': 0.5,
+        'passing': 0.3, 'defensive_awareness': 0.4
+    },
+    PracticeType.LEADERSHIP: {
+        'leadership': 1.0, 'determination': 0.8, 'composure': 0.7,
+        'teamwork': 0.6, 'discipline': 0.5
+    },
+    PracticeType.MENTAL: {
+        'composure': 1.0, 'determination': 0.8, 'focus': 0.7,
+        'confidence': 0.6, 'pressure_player': 0.5, 'discipline': 0.3
+    },
+    PracticeType.POSITION: POSITION_DRILLS["C"],  # see drill_skills
+}
+
+def training_read(player, practice_type, team=None):
+    """What this work builds in him, who runs it, and whether it can still
+    add points: {'trains', 'coach', 'room', 'can_grow'}, plain text."""
+    import development_authority as _da
+    drill = drill_for(player, practice_type)
+    skills = [a for a in drill_skills(player, drill)
+              if getattr(player, a, None) is not None]
+    trains = ", ".join(a.replace("_", " ") for a in skills)
+    if drill is not practice_type:
+        trains += (f" (goalies do {drill.value.replace('_', ' ')} work "
+                   "instead)").replace("iq", "IQ")
+    coach = ""
+    if team is not None:
+        import coach_practice as _cp
+        who, role = _cp.session_coach(team, player, drill.value)
+        if who is not None:
+            rating, _why = _cp.coach_drill_rating(who, player, drill.value)
+            coach = f"{_cp._staff_name(who)}, {role.lower()} ({rating:.0f})"
+    can_grow, room = _da.room_to_grow(player)
+    return {"trains": trains.replace("hockey iq", "hockey IQ"),
+            "coach": coach or "nobody on staff",
+            "room": room, "can_grow": can_grow}
+
+
+_WORK_BY_INTENSITY = {PracticeIntensity.LIGHT: 0.5,
+                      PracticeIntensity.MODERATE: 1.0,
+                      PracticeIntensity.INTENSE: 1.5,
+                      PracticeIntensity.EXTREME: 2.0}
 
 
 # Development-Center intensity label -> PracticeIntensity
@@ -256,51 +415,10 @@ class PracticeEngine:
         self.fatigue_recovery_rate = 5  # Points per day (Caleb, 2027-01-01: moderate at 3 a week runs in full; intense wears players down)
         
     def _initialize_effectiveness_map(self) -> Dict[PracticeType, Dict[str, float]]:
-        """Map practice types to attribute improvements"""
-        return {
-            PracticeType.SKATING: {
-                'skating': 1.0, 'speed': 0.8, 'acceleration': 0.8, 'agility': 0.6,
-                'balance': 0.4, 'stamina': 0.3
-            },
-            PracticeType.SHOOTING: {
-                'shooting': 1.0, 'shooting_accuracy': 0.9, 'shooting_power': 0.8,
-                'wristshot': 0.7, 'slapshot': 0.7, 'composure': 0.3
-            },
-            PracticeType.PASSING: {
-                'passing': 1.0, 'passing_accuracy': 0.9, 'passing_creativity': 0.8,
-                'vision': 0.6, 'hockey_iq': 0.4, 'anticipation': 0.3
-            },
-            PracticeType.CHECKING: {
-                'checking': 1.0, 'strength': 0.8, 'aggressiveness': 0.7,
-                'bodycheck': 0.9, 'balance': 0.5, 'forechecking': 0.4
-            },
-            PracticeType.DEFENSE: {
-                'defensive_positioning': 1.0, 'defensive_awareness': 0.9,
-                'pokecheck': 0.8, 'off_the_puck': 0.6,
-                'shot_blocking': 0.6, 'anticipation': 0.5
-            },
-            PracticeType.FACEOFFS: {
-                'faceoffs': 1.0, 'anticipation': 0.6, 'strength': 0.4,
-                'hockey_iq': 0.3, 'determination': 0.3
-            },
-            PracticeType.CONDITIONING: {
-                'stamina': 1.0, 'strength': 0.7, 'speed': 0.5,
-                'acceleration': 0.4, 'durability': 0.6
-            },
-            PracticeType.HOCKEY_IQ: {
-                'hockey_iq': 1.0, 'vision': 0.8, 'anticipation': 0.8,
-                'defensive_awareness': 0.6, 'positioning': 0.7
-            },
-            PracticeType.TEAMWORK: {
-                'teamwork': 1.0, 'leadership': 0.6, 'discipline': 0.5,
-                'passing': 0.3, 'defensive_awareness': 0.4
-            },
-            PracticeType.LEADERSHIP: {
-                'leadership': 1.0, 'determination': 0.8, 'composure': 0.7,
-                'teamwork': 0.6, 'discipline': 0.5
-            }
-        }
-    
+        """Map practice types to attribute improvements (skaters; ask
+        drill_skills for what a given player works on)."""
+        return dict(SKATER_DRILLS)
+
     def get_player_history(self, player_id: str) -> PlayerPracticeHistory:
         """Get or create practice history for a player"""
         if player_id not in self.player_histories:
@@ -398,7 +516,18 @@ class PracticeEngine:
 
         # Apply improvements to relevant attributes
         skill_gains = {}
-        practice_map = self.practice_effectiveness[practice_type]
+        practice_map = drill_skills(player, practice_type)
+        # What he works on also steers his yearly growth and, late in his
+        # career, what he holds on to (development_authority.focus_weights).
+        try:
+            import development_authority as _da
+            _da.log_work(player, practice_map,
+                         _WORK_BY_INTENSITY[intensity]
+                         * min(1.5, duration_minutes / 60.0)
+                         * (coaching_mult if coaching_mult is not None
+                            else 1.0))
+        except Exception:
+            pass
 
         for attribute, multiplier in practice_map.items():
             # None: a skill his position isn't rated on.
@@ -603,9 +732,10 @@ class PracticeEngine:
         # Weakness per practice type: average the mapped attributes.
         scored = []
         for ptype in PracticeType:
-            attr_map = self.practice_effectiveness.get(ptype, {})
-            vals = [getattr(player, a, 50) for a in attr_map
-                    if hasattr(player, a)]
+            if drill_for(player, ptype) is not ptype:
+                continue
+            vals = [getattr(player, a) for a in drill_skills(player, ptype)
+                    if getattr(player, a, None) is not None]
             if not vals:
                 continue
             weakness = 100.0 - sum(vals) / len(vals)  # 0..~75
@@ -774,6 +904,10 @@ class PracticeEngine:
                 if hit is None:
                     continue  # traded away, released: keep it for now
                 player, team = hit
+                if (today is not None and hasattr(today, "weekday")
+                        and today.weekday() == 6
+                        and player_id in ACTIVE_TRAINING_PROGRAMS):
+                    continue  # Sunday belongs to his weekly program
                 if gate is not None and not gate(player)[0]:
                     continue
                 ptype, intensity = sched["type"], sched["intensity"]
@@ -793,6 +927,11 @@ class PracticeEngine:
                     history.current_schedule = None
             except Exception:
                 continue
+        try:
+            from position_training import run_weekly_position_training
+            run_weekly_position_training(players.values(), today)
+        except Exception:
+            pass
         return ran
 
 

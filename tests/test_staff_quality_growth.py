@@ -26,7 +26,8 @@ from game_classes import StaffRole, is_human_managed  # noqa: E402
 
 TEACHING = ("coaching_forwards", "coaching_defensemen", "coaching_goalies",
             "player_development", "working_with_youngsters",
-            "technical_coaching")
+            "technical_coaching", "tactical_knowledge", "discipline",
+            "mental_coaching", "attacking_coaching", "defensive_coaching")
 JULY = datetime.date(2027, 7, 1)
 
 

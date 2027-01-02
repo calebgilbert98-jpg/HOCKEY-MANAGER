@@ -229,6 +229,47 @@ def train_position(player, target_pos, coaching_quality=50, on_date=None):
     return new_fam, new_fam - current
 
 
+def start_position_training(player, target_pos):
+    """He works on this position once a week until he knows it or is told
+    to stop."""
+    player.position_training_target = _pos_key(target_pos)
+    # The daily practice tick only runs once somebody has a history.
+    import importlib
+    importlib.import_module("enhanced_practice_system").PracticeEngine(
+        ).get_player_history(getattr(player, "id", None))
+
+
+def stop_position_training(player):
+    player.position_training_target = ""
+
+
+def run_weekly_position_training(players_and_teams, today):
+    """One session for every (player, team) with a target whose last one was
+    a week or more ago. Returns how many ran."""
+    from datetime import date
+    if today is None:
+        return 0
+    ran = 0
+    for player, team in players_and_teams:
+        target = getattr(player, "position_training_target", "")
+        if not target or getattr(player, "is_injured", False):
+            continue
+        if target not in eligible_training_positions(player):
+            stop_position_training(player)
+            continue
+        last = str(getattr(player, "last_position_training", "") or "")[:10]
+        if last and (date.fromisoformat(str(today)[:10])
+                     - date.fromisoformat(last)).days < 7:
+            continue
+        from coach_practice import position_teaching
+        known, _gain = train_position(player, target,
+                                      position_teaching(team), on_date=today)
+        ran += 1
+        if known >= 99.5:
+            stop_position_training(player)
+    return ran
+
+
 def eligible_training_positions(player):
     """Positions a player can realistically train (not goalie swaps)."""
     try:

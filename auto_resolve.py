@@ -277,7 +277,7 @@ def auto_run_practice(team, app=None):
         except Exception:
             age = 25
         try:
-            fatigue = float(getattr(p, 'fatigue', 0) or 0)
+            fatigue = float(ps.get_player_history(p.id).current_fatigue or 0)
         except Exception:
             fatigue = 0
 
@@ -285,9 +285,11 @@ def auto_run_practice(team, app=None):
         if _is_goalie(p):
             # Goalies: weakest of the key goalie attributes
             cands = [
-                (PracticeType.DEFENSE, _attr(p, 'positioning', 50)),
-                (PracticeType.CONDITIONING, _attr(p, 'agility', 50)),
-                (PracticeType.HOCKEY_IQ, _attr(p, 'rebound_control', 50)),
+                (PracticeType.POSITION, _attr(p, 'goaltending', 50)),
+                (PracticeType.DEFENSE, _attr(p, 'rebound_control', 50)),
+                (PracticeType.SHOOTING, _attr(p, 'glove_hand', 50)),
+                (PracticeType.SKATING, _attr(p, 'agility', 50)),
+                (PracticeType.HOCKEY_IQ, _attr(p, 'positioning', 50)),
             ]
         elif _is_defense(p):
             cands = [
@@ -308,7 +310,7 @@ def auto_run_practice(team, app=None):
         # Veterans: maintenance focus overrides development
         if age >= 32:
             cands = [
-                (PracticeType.CONDITIONING, _attr(p, 'conditioning', 50)),
+                (PracticeType.CONDITIONING, _attr(p, 'endurance', 50)),
                 (PracticeType.HOCKEY_IQ,
                  _attr(p, 'offensive_awareness', 50)),
             ] + cands

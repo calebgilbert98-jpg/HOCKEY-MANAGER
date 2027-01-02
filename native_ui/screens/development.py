@@ -52,13 +52,13 @@ class DevelopmentScreen(BaseScreen):
         "C": ["skating", "passing", "faceoffs", "hockey_iq", "vision",
               "determination"],
         "LW": ["skating", "shooting", "passing", "checking", "determination",
-               "conditioning"],
+               "endurance"],
         "RW": ["skating", "shooting", "passing", "checking", "determination",
-               "conditioning"],
-        "D": ["skating", "defense", "passing", "checking", "positioning",
-              "hockey_iq"],
+               "endurance"],
+        "D": ["skating", "defensive_awareness", "passing", "checking",
+              "shot_blocking", "hockey_iq"],
         "G": ["goaltending", "reflexes", "positioning", "rebound_control",
-              "mental_toughness", "consistency"],
+              "composure", "focus"],
     }
 
     # ------------------------------------------------------------------
@@ -258,28 +258,6 @@ class DevelopmentScreen(BaseScreen):
     def _pos_str(p):
         from .base import player_pos
         return player_pos(p)
-
-    def _coaching_quality(self, team):
-        """Teaching quality for positional training -- web parity:
-        _batchd_coaching_quality."""
-        try:
-            import coach_practice as _cp
-            hc = _cp.head_coach_of(team)
-            if hc is not None:
-                vals = []
-                for a in ("technical_coaching", "tactical_knowledge",
-                          "player_development"):
-                    try:
-                        v = getattr(hc, a, None)
-                        if v is not None:
-                            vals.append(float(v))
-                    except Exception:
-                        continue
-                if vals:
-                    return max(1.0, min(100.0, sum(vals) / len(vals)))
-        except Exception:
-            pass
-        return 50.0
 
     def _find_player(self, pid):
         """Player object across the user's squads, or None."""
@@ -484,6 +462,7 @@ class DevelopmentScreen(BaseScreen):
             rb = QRadioButton(f.replace("&", "&&"))  # & = mnemonic
             if i == 0:
                 rb.setChecked(True)
+            rb.toggled.connect(self._update_assign_note)
             self._focus_btns.addButton(rb, i)
             fgrid.addWidget(rb, i // 2, i % 2)
         lay.addWidget(focus_grp)
@@ -505,11 +484,37 @@ class DevelopmentScreen(BaseScreen):
         self._assign_btn.setCursor(Qt.PointingHandCursor)
         self._assign_btn.clicked.connect(self._assign_program)
         btn_row.addWidget(self._assign_btn)
+        btn_row.addStretch()
         self._assign_note = self._dim("", 12)
-        btn_row.addWidget(self._assign_note, 1)
+        lay.addWidget(self._assign_note)
         lay.addLayout(btn_row)
 
+    def _training_read(self, player, practice_type):
+        """Who runs it, what it builds and whether there's room, or None."""
+        try:
+            read = importlib.import_module(
+                "enhanced_practice_system").training_read
+            return read(player, practice_type,
+                        self._player_team(self._gm_team()[1], player))
+        except Exception:
+            return None
+
+    def _focus_text(self, player, focus):
+        """The same, in lines, for a program focus."""
+        try:
+            ptype = importlib.import_module(
+                "enhanced_practice_system").FOCUS_TO_PRACTICE_TYPE[focus]
+        except Exception:
+            return ""
+        read = self._training_read(player, ptype)
+        if read is None:
+            return ""
+        return (f"Builds {read['trains']}.\nRun by {read['coach']}.\n"
+                f"{read['room']}")
+
     def _update_assign_note(self, _idx=None):
+        if not hasattr(self, "_assign_note"):
+            return      # the form is still being built
         player = self._assign_player.currentData()
         if player is None:
             self._assign_note.setText("")
@@ -522,9 +527,11 @@ class DevelopmentScreen(BaseScreen):
                     getattr(player, "id", None)).current_fatigue
             except Exception:
                 fatigue = "?"
+        focus = self.DEV_FOCUSES[max(0, self._focus_btns.checkedId())]
         self._assign_note.setText(
+            f"{self._focus_text(player, focus)}\n"
             f"Fatigue {fatigue}% · Program runs weekly for 30 days; "
-            "a first session runs immediately.")
+            "a first session runs immediately.".lstrip())
 
     def _assign_program(self):
         """Web parity: /api/development/assign-program op -- records the
@@ -633,14 +640,21 @@ class DevelopmentScreen(BaseScreen):
         prev.addWidget(QLabel("Trains"), 0, 0)
         self._prac_trains = self._dim("", 12)
         prev.addWidget(self._prac_trains, 0, 1)
-        prev.addWidget(QLabel("Cost"), 1, 0)
+        prev.addWidget(QLabel("Run by"), 1, 0)
+        self._prac_coach_lbl = self._dim("", 12)
+        prev.addWidget(self._prac_coach_lbl, 1, 1)
+        prev.addWidget(QLabel("Room to grow"), 2, 0)
+        self._prac_room = self._dim("", 12)
+        prev.addWidget(self._prac_room, 2, 1)
+        prev.addWidget(QLabel("Cost"), 3, 0)
         self._prac_cost = self._dim("", 12)
-        prev.addWidget(self._prac_cost, 1, 1)
-        prev.addWidget(QLabel("Eligibility"), 2, 0)
+        prev.addWidget(self._prac_cost, 3, 1)
+        prev.addWidget(QLabel("Eligibility"), 4, 0)
         self._prac_elig = QLabel("")
         style_text(self._prac_elig, None, 13, 700)
         self._prac_elig.setWordWrap(True)
-        prev.addWidget(self._prac_elig, 2, 1)
+        prev.addWidget(self._prac_elig, 4, 1)
+        prev.setColumnStretch(1, 1)
         lay.addLayout(prev)
         self._prac_current = self._dim("", 12)
         lay.addWidget(self._prac_current)
@@ -695,17 +709,10 @@ class DevelopmentScreen(BaseScreen):
             return [], [], {}
         drills = []
         for pt in PracticeType:
-            attrs = []
-            if engine is not None:
-                try:
-                    eff = engine.practice_effectiveness.get(pt) or {}
-                    attrs = sorted(eff.keys())
-                except Exception:
-                    attrs = []
             drills.append({
                 "key": pt.value,
-                "label": pt.value.replace("_", " ").title(),
-                "trains": attrs[:6],
+                "label": pt.value.replace("_", " ").title()
+                .replace("Iq", "IQ"),
             })
         intensities = [pi.value for pi in PracticeIntensity]
         costs = {}
@@ -745,7 +752,6 @@ class DevelopmentScreen(BaseScreen):
                 self._prac_intensity.setCurrentIndex(idx)
         self._prac_drill.blockSignals(False)
         self._prac_intensity.blockSignals(False)
-        self._prac_drills = {d["key"]: d for d in drills}
         engine_ok = self._engine() is not None
         for b in (self._prac_run, self._prac_sched, self._prac_stop):
             b.setEnabled(engine_ok)
@@ -764,8 +770,12 @@ class DevelopmentScreen(BaseScreen):
         player = self._prac_player.currentData()
         drill_key = self._prac_drill.currentData()
         int_key = self._prac_intensity.currentData()
-        d = getattr(self, "_prac_drills", {}).get(drill_key, {})
-        self._prac_trains.setText(", ".join(d.get("trains", [])) or "—")
+        read = (self._training_read(player, PracticeType(str(drill_key)))
+                if player is not None and drill_key is not None else None)
+        read = read or {"trains": "—", "coach": "—", "room": "—"}
+        self._prac_trains.setText(read["trains"])
+        self._prac_coach_lbl.setText(read["coach"])
+        self._prac_room.setText(read["room"])
         # Current schedule
         sched_txt = ""
         fatigue = "?"
@@ -890,10 +900,13 @@ class DevelopmentScreen(BaseScreen):
         if self._mp_send_or_warn("Practice", "start_practice_plan", {
                 "player_id": str(getattr(player, "id", "")),
                 "practice_type": drill.value, "intensity": pint.value,
-                "total_sessions": total}):
+                "total_sessions": total,
+                "per_week": self._prac_per_week.value()}):
             return
         try:
-            result = eng.schedule_practice(player, drill, pint, total)
+            result = eng.schedule_practice(
+                player, drill, pint, total,
+                per_week=self._prac_per_week.value())
         except Exception as e:
             modal.warning(self, "Practice", f"Failed: {e}")
             return
@@ -988,17 +1001,26 @@ class DevelopmentScreen(BaseScreen):
             "near 100.", 12)
         lay.addWidget(self._pos_note)
 
-        self._pos_train_btn = QPushButton("Run Training Session")
+        self._pos_train_btn = QPushButton("Start Weekly Training")
         self._pos_train_btn.setObjectName("primary-btn")
         self._pos_train_btn.setCursor(Qt.PointingHandCursor)
         self._pos_train_btn.clicked.connect(self._position_train)
-        lay.addWidget(self._pos_train_btn)
+        self._pos_stop_btn = QPushButton("Stop Training")
+        self._pos_stop_btn.setCursor(Qt.PointingHandCursor)
+        self._pos_stop_btn.clicked.connect(self._position_stop)
+        row = QHBoxLayout()
+        row.addWidget(self._pos_train_btn)
+        row.addWidget(self._pos_stop_btn)
+        row.addStretch()
+        lay.addLayout(row)
 
     def _render_pos_fam(self, _idx=None):
         self._clear(self._pos_fam_lay)
         for btn in list(self._pos_target_btns.buttons()):
             self._pos_target_btns.removeButton(btn)
         player = self._pos_player.currentData()
+        self._pos_stop_btn.setEnabled(
+            bool(getattr(player, "position_training_target", "")))
         if player is None:
             self._pos_fam_lay.addWidget(
                 self._dim("No player selected.", 12))
@@ -1029,8 +1051,9 @@ class DevelopmentScreen(BaseScreen):
                 self._dim("No trainable positions.", 12))
             return
         self._pos_note.setText(
-            f"Primary {primary}. Young, high-IQ players learn fastest. "
-            "Diminishing returns near 100.")
+            f"Primary {primary}. One session now, then one a week until he "
+            "knows the position. Young, high-IQ players learn fastest, and "
+            "a good head coach or skills coach helps.")
         for pos in eligible:
             try:
                 v = float(_pt.get_familiarity(player, pos))
@@ -1096,22 +1119,31 @@ class DevelopmentScreen(BaseScreen):
                     "session today. Advance a day first.")
                 return
             old_fam = _pt.get_familiarity(player, target)
-            cq = self._coaching_quality(team)
+            from coach_practice import position_teaching
+            cq = position_teaching(team)
             new_fam, gain = _pt.train_position(
                 player, target, cq, on_date=today)
-            try:
-                player.position_training_target = target
-            except Exception:
-                pass
+            if new_fam < 99.5:
+                _pt.start_position_training(player, target)
             modal.information(
                 self, "Positional Training",
                 f"{getattr(player, 'full_name', 'Player')}: {target} "
                 f"familiarity {old_fam:.0f} → {new_fam:.0f} "
-                f"(+{gain:.1f} this session).")
+                f"(+{gain:.1f} this session)."
+                + (" He'll work on it every week."
+                   if new_fam < 99.5 else ""))
         except Exception as e:
             modal.warning(self, "Positional Training",
                                 f"Failed: {e}")
         self.refresh()
+
+    def _position_stop(self):
+        player = self._pos_player.currentData()
+        if player is None or self._mp_host_only("Positional Training"):
+            return
+        import position_training as _pt
+        _pt.stop_position_training(player)
+        self._render_pos_fam()
 
     # ------------------------------------------------------------------
     # section: offseason programs (inline panel, seasonal)
@@ -1167,8 +1199,8 @@ class DevelopmentScreen(BaseScreen):
         self._off_note = self._dim("", 12)
         self._off_list.addWidget(self._off_note)
         self._fill_player_combo(self._off_player)
-        self._off_player.currentIndexChanged.connect(
-            self._update_offseason_note)
+        for combo in (self._off_player, self._off_focus):
+            combo.currentIndexChanged.connect(self._update_offseason_note)
         self._update_offseason_note()
 
         btns = QHBoxLayout()
@@ -1197,10 +1229,12 @@ class DevelopmentScreen(BaseScreen):
             import offseason_programs as _osp
             p = player.currentData()
             osp = _osp.get_offseason_program(p) if p else None
-            note.setText(
-                f"{getattr(p, 'full_name', '')}: {osp.get('focus')} "
-                f"({osp.get('intensity')})"
-                if isinstance(osp, dict) else "")
+            lines = [self._focus_text(p, self._off_focus.currentText())
+                     if p else ""]
+            if isinstance(osp, dict):
+                lines.insert(0, f"Set now: {osp.get('focus')} "
+                                f"({osp.get('intensity')})")
+            note.setText("\n".join(lines))
         except Exception:
             note.setText("")
 
@@ -1355,6 +1389,13 @@ class DevelopmentScreen(BaseScreen):
         return "D"
 
     @staticmethod
+    def _focus_for(p, attr):
+        """The program that builds this skill most in him."""
+        eps = importlib.import_module("enhanced_practice_system")
+        return max(eps.FOCUS_TO_PRACTICE_TYPE, key=lambda f: eps.drill_skills(
+            p, eps.FOCUS_TO_PRACTICE_TYPE[f]).get(attr, 0.0))
+
+    @staticmethod
     def _dev_recommendations(p, key_attrs):
         """Desktop _generate_recommendations parity: weakness-first,
         age and position aware, top 3 with HIGH/MED/LOW priority."""
@@ -1372,8 +1413,9 @@ class DevelopmentScreen(BaseScreen):
             if lowest_val < 70:
                 recs.append({
                     "area": lowest_attr.replace("_", " ").title(),
-                    "reason": f"Currently {lowest_val}/100 -- below "
-                              "team standard",
+                    "reason": f"Currently {lowest_val}/100, below team "
+                              "standard. Try "
+                              + DevelopmentScreen._focus_for(p, lowest_attr),
                 })
         try:
             age = int(getattr(p, "age", 26) or 26)
