@@ -779,6 +779,29 @@ class LauncherWindow(QWidget):
         self._render_state()
         self._start_install()
 
+    def _uninstall_box(self):
+        """(the question, its yes button). A pop-up takes this window's
+        dark background but not its text colour, so it needs its own."""
+        box = QMessageBox(self)
+        box.setWindowTitle("Uninstall Puck Dynasty")
+        box.setIcon(QMessageBox.Question)
+        box.setText(f"Remove the game from {self.target}?")
+        box.setInformativeText("Your saved careers and settings are kept.")
+        box.setStyleSheet(
+            f"QMessageBox{{background:{PANEL};}}"
+            f"QLabel{{background:transparent;color:{TEXT};"
+            f"font-family:{FONT};font-size:14px;}}"
+            f"QPushButton{{background:{PANEL2};color:{TEXT};"
+            f"border:1px solid {BORDER};border-radius:8px;"
+            f"font-family:{FONT};font-size:14px;font-weight:700;"
+            "padding:8px 18px;min-width:90px;}"
+            f"QPushButton:hover,QPushButton:focus{{background:{NAVY};}}")
+        yes = box.addButton("Uninstall", QMessageBox.DestructiveRole)
+        keep = box.addButton("Keep the game", QMessageBox.RejectRole)
+        box.setDefaultButton(keep)
+        box.setEscapeButton(keep)
+        return box, yes
+
     def _uninstall(self):
         self.status_head.setText("Uninstall")
         self.status_detail.setText(
@@ -786,10 +809,9 @@ class LauncherWindow(QWidget):
             "careers and settings are kept.")
         if self.demo or self.state.state in ("installing", "updating"):
             return
-        if QMessageBox.question(
-                self, "Uninstall Puck Dynasty",
-                f"Remove the game from {self.target}?\n\nYour saved "
-                "careers and settings are kept.") != QMessageBox.Yes:
+        box, yes = self._uninstall_box()
+        box.exec()
+        if box.clickedButton() is not yes:
             return
         try:
             launcher_core.uninstall(

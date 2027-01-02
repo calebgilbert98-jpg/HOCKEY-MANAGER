@@ -184,5 +184,32 @@ class LauncherScreenRender(unittest.TestCase):
         self.assertEqual(len(menu._club_chips), 32)
 
 
+@unittest.skipUnless(HAVE_QT, "PySide6 unavailable")
+class UninstallQuestion(unittest.TestCase):
+    def test_it_can_be_read(self):
+        """Chris, 2027-01-02: it was black text on a black window."""
+        from PySide6.QtGui import QPalette
+        from PySide6.QtWidgets import QLabel, QPushButton
+
+        from native_ui.hub_theme import contrast_ratio
+        from native_ui.launcher_app import LauncherWindow
+        win = LauncherWindow(demo=True)
+        box, yes = win._uninstall_box()
+        box.show()
+        _APP.processEvents()
+        paper = box.grab().toImage().pixelColor(4, 4).name()
+        words = [w for w in box.findChildren(QLabel) if w.text()]
+        buttons = box.findChildren(QPushButton)
+        self.assertGreaterEqual(len(words), 2)
+        self.assertEqual(len(buttons), 2)
+        for w in words + buttons:
+            ink = w.palette().color(QPalette.WindowText if w in words
+                                    else QPalette.ButtonText).name()
+            self.assertGreater(contrast_ratio(ink, paper), 7, w.text())
+        self.assertIsNot(box.defaultButton(), yes)
+        box.close()
+        win.close()
+
+
 if __name__ == "__main__":
     unittest.main()
