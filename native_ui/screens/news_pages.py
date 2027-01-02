@@ -212,7 +212,7 @@ class NewsPagesMixin:
                 face = QLabel()
                 face.setPixmap(avatar_icon(SimpleNamespace(
                     full_name=r["name"], id=r["name"]),
-                    size=64).pixmap(64, 64))
+                    size=64, faces=False).pixmap(64, 64))
                 line.addWidget(face, 0, Qt.AlignTop)
                 words = QVBoxLayout()
                 words.setSpacing(2)

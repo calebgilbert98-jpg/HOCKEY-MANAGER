@@ -70,7 +70,7 @@ def main():
     scr.show()
     app.processEvents()
     assert scr._name_lbl.text() == "John Adams"
-    assert scr._portrait.text() == "JA"
+    assert not scr._portrait.pixmap().isNull()
     assert scr._tabs.tabText(0) == "Overview", scr._tabs.tabText(0)
     texts = [b.text() for b in scr.findChildren(QPushButton)]
     assert not any("Edit" in t for t in texts), texts

@@ -797,7 +797,65 @@ _PORTRAIT_FILES = None
 _PORTRAIT_FACE_CACHE = {}
 
 
-def avatar_icon(player, team_colours=None, size=28):
+# The bundled faces that have some years on them: staff wear these.
+_OLDER = {2, 4, 6, 9, 11, 16, 17, 19}
+
+
+def portrait_file(person):
+    """His picture: always the same one, picked by his id. Staff get a
+    face of their age, not a junior's. None without the picture set."""
+    global _PORTRAIT_FILES
+    import hashlib
+    import os
+    root = os.path.dirname(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))))
+    d = os.path.join(root, "assets", "web_portraits")
+    if _PORTRAIT_FILES is None:
+        _PORTRAIT_FILES = sorted(
+            f for f in os.listdir(d)
+            if f.lower().endswith((".webp", ".png", ".jpg", ".jpeg")))
+    files = _PORTRAIT_FILES
+    if hasattr(person, "role") and not hasattr(person, "stats"):
+        files = [f for f in files if int(
+            "".join(c for c in f if c.isdigit()) or 0) in _OLDER] or files
+    if not files:
+        return None
+    key = str(getattr(person, "id", "")
+              or getattr(person, "full_name", "?") or "?")
+    at = int(hashlib.md5(key.encode("utf-8")).hexdigest(), 16)
+    return os.path.join(d, files[at % len(files)])
+
+
+def portrait(person, size=84, radius=12, ring=None):
+    """The whole picture with rounded corners: nothing cut off. None when
+    there is no picture of him."""
+    from PySide6.QtCore import QRectF
+    from PySide6.QtGui import QPainter, QPainterPath, QPen, QPixmap
+    from native_ui.skin import QColor
+    try:
+        src = QPixmap(portrait_file(person) or "")
+    except OSError:
+        return None
+    if src.isNull():
+        return None
+    out = QPixmap(size, size)
+    out.fill(Qt.transparent)
+    pt = QPainter(out)
+    pt.setRenderHint(QPainter.Antialiasing)
+    box = QRectF(1, 1, size - 2, size - 2)
+    path = QPainterPath()
+    path.addRoundedRect(box, radius, radius)
+    pt.setClipPath(path)
+    pt.drawPixmap(1, 1, src.scaled(size - 2, size - 2, Qt.KeepAspectRatio,
+                                   Qt.SmoothTransformation))
+    pt.setClipping(False)
+    pt.setPen(QPen(QColor(ring or TOKENS["border_strong"]), 2))
+    pt.drawPath(path)
+    pt.end()
+    return out
+
+
+def avatar_icon(player, team_colours=None, size=28, faces=True):
     """Face thumb (assets/web_portraits, md5 pick like profile/roster)
     or initials disc in club colour. Cached QIcon."""
     from PySide6.QtGui import (QIcon, QPixmap, QPainter, QBrush, QPen, QFont,
@@ -808,35 +866,22 @@ def avatar_icon(player, team_colours=None, size=28):
     pid = str(getattr(player, "id", "") or name)
     bg = (team_colours or {}).get("primary") or POS_PILL.get(
         player_pos(player), ("#263449", ""))[0]
-    key = (pid, bg, size, bool((team_colours or {}).get("primary")))
+    key = (pid, bg, size, bool((team_colours or {}).get("primary")), faces)
     if key in _AVATAR_CACHE:
         return _AVATAR_CACHE[key]
     pm = QPixmap(size, size)
     pm.fill(Qt.transparent)
     face = None
-    global _PORTRAIT_FILES
     try:
-        import hashlib, os
-        root = os.path.dirname(os.path.dirname(
-            os.path.dirname(os.path.abspath(__file__))))
-        d = os.path.join(root, "assets", "web_portraits")
-        if _PORTRAIT_FILES is None:
-            _PORTRAIT_FILES = sorted(
-                f for f in os.listdir(d)
-                if f.lower().endswith((".webp", ".png", ".jpg", ".jpeg")))
-        if _PORTRAIT_FILES:
-            h = hashlib.md5(pid.encode("utf-8")).hexdigest()
-            fname = _PORTRAIT_FILES[int(h, 16) % len(_PORTRAIT_FILES)]
-            face = _PORTRAIT_FACE_CACHE.get((fname, size))
+        path = portrait_file(player) if faces else None
+        if path:
+            face = _PORTRAIT_FACE_CACHE.get((path, size))
             if face is None:
-                src = QPixmap(os.path.join(d, fname))
+                src = QPixmap(path)
                 if not src.isNull():
-                    side = min(src.width(), src.height())
-                    face = src.copy(
-                        (src.width() - side) // 2, 0, side, side)\
-                        .scaled(size, size, Qt.KeepAspectRatio,
-                                Qt.SmoothTransformation)
-                    _PORTRAIT_FACE_CACHE[(fname, size)] = face
+                    face = src.scaled(size, size, Qt.KeepAspectRatio,
+                                      Qt.SmoothTransformation)
+                    _PORTRAIT_FACE_CACHE[(path, size)] = face
     except Exception:
         face = None
     pt = QPainter(pm)

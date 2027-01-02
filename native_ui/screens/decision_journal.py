@@ -70,7 +70,7 @@ def day_words(entry):
         return f"{d:%b} {d.day}, {d.year}"
     except ValueError:
         season = entry.get("season")
-        return f"Season {season}-{(season + 1) % 100:02d}" if season else ""
+        return f"{season}-{(season + 1) % 100:02d}" if season else ""
 
 
 def _gm(game):
@@ -86,6 +86,15 @@ def _user_team_name(game):
     gm = _gm(game)
     t = getattr(gm, "user_team", None) or getattr(game, "user_team", None)
     return getattr(t, "team_name", "") or ""
+
+
+def pick_words(name):
+    """`2029 R4 (Vancouver Canucks)` -> `Vancouver Canucks 4th round, 2029`."""
+    m = re.match(r"(\d{4}) R(\d)(?: \((.+)\))?$", str(name))
+    if not m:
+        return tidy(name)
+    nth = {"1": "1st", "2": "2nd", "3": "3rd"}.get(m[2], m[2] + "th")
+    return f"{nth} round, {m[1]}" + (f" ({m[3]})" if m[3] else "")
 
 
 def trade_words(audit, other):
@@ -345,7 +354,7 @@ class DecisionJournalScreen(BaseScreen):
             line.addWidget(face, 0, Qt.AlignTop)
         words = QVBoxLayout()
         words.setSpacing(1)
-        name = row["name"]
+        name = pick_words(row["name"])
         if row.get("resolved_name") and row["resolved_name"] not in name:
             name = f"{name} ({row['resolved_name']})"
         if hit:
@@ -365,11 +374,12 @@ class DecisionJournalScreen(BaseScreen):
                 then.append(f"{snap['pot']} potential")
             if snap.get("aav") and kind != "draft":
                 then.append(f"${snap['aav'] / 1e6:.2f}M")
-            lab = QLabel("Then: " + ", ".join(x for x in then if x))
+            lab = QLabel("Then " + ", ".join(x for x in then if x))
             lab.setWordWrap(True)
             style_text(lab, "muted", 12)
             words.addWidget(lab)
-        lab = QLabel("Since: " + plain(row["since_text"]))
+        lab = QLabel("Not used yet" if "not yet used" in row["since_text"]
+                     else "Since: " + plain(row["since_text"]))
         lab.setWordWrap(True)
         style_text(lab, "text_soft", 12, 600)
         words.addWidget(lab)
@@ -406,6 +416,7 @@ class DecisionJournalScreen(BaseScreen):
         style_text(line, "text", 13, 600)
         lay.addWidget(line)
         sides = QHBoxLayout()
+        sides.setAlignment(Qt.AlignTop)
         sides.setSpacing(10)
         for way, head in (("in", f"{ours} got" if kind == "trade" else ""),
                           ("out", f"{theirs} got")):
@@ -541,8 +552,8 @@ class DecisionJournalScreen(BaseScreen):
                 table.setItem(i, c, item)
         head_like_column(table)
         table.setSortingEnabled(True)
-        if drafted:
-            table.sortByColumn(1, Qt.DescendingOrder)
+        # Best man on top: the newest pick, or whoever has done most.
+        table.sortByColumn(1 if drafted else 5, Qt.DescendingOrder)
         if rows:
             table.selectRow(0)
             self._on_home()

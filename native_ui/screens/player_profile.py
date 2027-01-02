@@ -8,7 +8,6 @@ modern_profile.py. Calls the game object directly -- no Flask/HTTP.
 The Overview tab is complete (stats, contract, attribute
 bars). Other tabs pull real game data with defensive fallbacks.
 """
-import hashlib
 import os
 
 import logging
@@ -155,33 +154,6 @@ _UNSCALED_FLAVOUR_ATTRS = {
 
 _REPO_ROOT = os.path.dirname(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-
-_PORTRAIT_FILES = None
-
-
-def _portrait_path(player_id):
-    """md5(player id) -> portrait file in assets/web_portraits/.
-
-    (R17 2026-10-16: moved from web_ui/static/img/portraits/ when the dead
-    web_ui tree was archived; assets/ is bundled by puck_dynasty_native.spec
-    so portraits now work in the shipped build too.)"""
-    global _PORTRAIT_FILES
-    try:
-        d = os.path.join(_REPO_ROOT, "assets", "web_portraits")
-        # Beta9 perf: listdir+sort of the portrait dir on every
-        # profile open; the bundled asset set is static per install.
-        if _PORTRAIT_FILES is None:
-            _PORTRAIT_FILES = sorted(
-                f for f in os.listdir(d)
-                if f.lower().endswith((".webp", ".png", ".jpg", ".jpeg")))
-        files = _PORTRAIT_FILES
-        if not files:
-            return None
-        h = hashlib.md5(str(player_id).encode("utf-8")).hexdigest()
-        return os.path.join(d, files[int(h, 16) % len(files)])
-    except Exception:
-        return None
 
 
 def _league_of(team, p):
@@ -621,14 +593,14 @@ class PlayerProfileScreen(PlayTabs, PersonTabs, BaseScreen):
                              "Unknown Player", context='player_profile/_build_header'))
         self._name.setText(name)
 
-        # portrait
-        path = _portrait_path(pid)
-        pix = QPixmap(path) if path else QPixmap()
-        if not pix.isNull():
-            self._portrait.setPixmap(
-                pix.scaled(184, 184, Qt.KeepAspectRatioByExpanding,
-                           Qt.SmoothTransformation))
+        # The whole face, ringed in his club's colour.
+        from .base import portrait
+        from native_ui.team_colors import colors as _ring
+        pix = portrait(p, 84, ring=_ring(
+            getattr(team, "team_name", "") or "")["primary"])
+        if pix is not None:
             self._portrait.setText("")
+            self._portrait.setPixmap(pix)
         else:
             initials = safe_call(
                 lambda: f"{p.first_name[0]}{p.last_name[0]}".upper(), "?", context='player_profile/_build_header')
@@ -648,7 +620,7 @@ class PlayerProfileScreen(PlayTabs, PersonTabs, BaseScreen):
                 f" border-left: 6px solid {_c['primary']};"
                 f" background: {TOKENS['panel_alt']};"
                 f" border-radius: 12px; }}")
-            style_text(self._portrait, "text_strong", 30, 800, extra=f"background:{TOKENS['surface']}; border:2px solid {_c['primary']}; border-radius:12px;")
+            style_text(self._portrait, "text_strong", 30, 800, extra="background: transparent; border: none;")
             self._team_chip = (_tname, _c)
         except Exception as e:
             print(f"[profile] team identity failed: {e}")

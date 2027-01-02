@@ -510,9 +510,6 @@ class StaffDetailScreen(BaseScreen):
         from native_ui.palette import rating_color
         name = _staff_name(s)
         self._name_lbl.setText(name)
-        parts = [p for p in name.replace(".", " ").split() if p]
-        initials = "".join(p[0] for p in parts[:2]).upper() or "?"
-        self._portrait.setText(initials)
 
         # Team-colour identity: neutral panel, club colour accent
         # rule only (same call as the player card).
@@ -527,10 +524,12 @@ class StaffDetailScreen(BaseScreen):
                 f" border-left: 6px solid {_c['primary']};"
                 f" background: {TOKENS['panel_alt']};"
                 f" border-radius: 12px; }}")
+            from .base import portrait
             style_text(self._portrait, "text_strong", 30, 800,
-                       extra=f"background:{TOKENS['surface']};"
-                             f" border:2px solid {_c['primary']};"
-                             " border-radius:12px;")
+                       extra="background: transparent; border: none;")
+            face = portrait(s, 84, ring=_c["primary"])
+            if face is not None:
+                self._portrait.setPixmap(face)
             self._team_chip = (_tname, _c)
         except Exception as e:
             print(f"[staff_detail] team identity failed: {e}")
@@ -602,20 +601,15 @@ class StaffDetailScreen(BaseScreen):
             self._hero_tiles.addWidget(
                 self._hero_tile(int(rep), "REPUTATION",
                                 rating_color(rep)))
-        self._hero_tiles.addWidget(
-            self._hero_tile(_staff_role_value(s), "ROLE",
-                            TOKENS["text_strong"], width=150))
 
     def _render_tabs(self, s):
         clear_tab_pages(self._tabs)  # clear() leaks pages (+124/refresh)
         tabs = _staff_tabs(s)
         # Overview first, like the player card; attributes live there.
-        # A coach's Record holds what he's like and where he stands;
-        # the others have a page for it.
         about = [] if "record" in tabs else ["about"]
         tabs["about"] = []
         order = ["overview", *about, "record", "track_record", "analytics"]
-        labels = {"overview": "Overview", "about": "About him",
+        labels = {"overview": "Overview", "about": "Colleagues",
                   "record": "Record",
                   "track_record": "Track Record",
                   "analytics": "Analytics"}
@@ -629,56 +623,26 @@ class StaffDetailScreen(BaseScreen):
             self._tabs.addTab(scroll, labels[k])
 
     def _render_overview(self, s, tabs, lay):
-        from native_ui.palette import rating_color
-        # Top band: stat cards left, contract panel right (player
-        # overview parity).
-        top = QHBoxLayout()
-        top.setSpacing(12)
-        left = QVBoxLayout()
-        left.setSpacing(4)
-        left.addWidget(self._section_title("Staff Stats"))
-        self._stat_cards(left, [
-            ("EXP", f"{_safe(lambda: getattr(s, 'experience', 0), 0)}y"),
-            ("AGE", _safe(lambda: getattr(s, "age", 0), 0) or "—"),
-            ("MORALE", _safe(lambda: getattr(s, "morale", 0), 0) or "—"),
-            ("WITH TEAM",
-             f"{_safe(lambda: getattr(s, 'years_with_team', 0), 0)}y"),
-        ])
-        top.addLayout(left, 5)
-        panel, pv = self._card()
-        pv.addWidget(self._section_title("Contract"))
         cy = _safe(lambda: getattr(s, "contract_years", 0), 0) or 0
-        rows = [
-            ("Role", _staff_role_value(s)),
-            ("Salary", _fmt_money(_safe(
-                lambda: getattr(s, "salary", 0), 0))),
-            ("Term", f"{cy} yr{'s' if cy != 1 else ''} left"
-             if cy else "—"),
-            ("Years with team", _safe(
-                lambda: getattr(s, "years_with_team", 0), 0) or "—"),
-            ("Nationality", _safe(
-                lambda: getattr(s, "nationality", ""), "") or "—"),
-            ("Specialty", _safe(
-                lambda: getattr(s, "specialty", ""), "") or "—"),
-            ("Reputation", _safe(
-                lambda: getattr(s, "reputation", ""), "") or "—"),
-        ]
-        cgrid = QGridLayout()
-        cgrid.setHorizontalSpacing(22)
-        cgrid.setVerticalSpacing(2)
-        for i, (k, v) in enumerate(rows):
-            cgrid.addWidget(self._kv(k, v), i // 3, i % 3)
-        pv.addLayout(cgrid)
-        pv.addStretch()
-        top.addWidget(panel, 4)
-        lay.addLayout(top)
+        with_us = _safe(lambda: getattr(s, "years_with_team", 0), 0) or 0
+        deal = [f"{_fmt_money(_safe(lambda: getattr(s, 'salary', 0), 0))}"
+                " a year",
+                f"{cy} year{'s' if cy != 1 else ''} left" if cy
+                else "No deal beyond this season",
+                f"{with_us} year{'s' if with_us != 1 else ''} at the club"
+                if with_us else "New to the club"]
+        happy = _safe(lambda: getattr(s, "morale", 0), 0) or 0
+        if happy:
+            deal.append("Happy here" if happy >= 70 else
+                        "Settled" if happy >= 50 else "Not happy here")
+        self._about_row(lay, tabs, [("His deal", deal)])
 
         # Attribute groups: dense panels, card bars (40-100 fill,
         # red/white/green/gold), top/low footer -- the
         # player overview attribute grid, staff edition. Read-only.
         # No category averages anywhere (PD-15).
         lay.addWidget(self._section_title(
-            "Attributes  \u00b7  bar scale 40\u2013100"))
+            "Attributes, 40 to 100"))
         data = tabs.get("attributes") or []
         if not data:
             lay.addWidget(QLabel("No attribute data."))
@@ -713,49 +677,22 @@ class StaffDetailScreen(BaseScreen):
                            extra="background: transparent;")
                 cl.addWidget(foot)
             grid.addWidget(card, gi // 3, gi % 3)
-        if len(data) == 5:
-            # Sixth cell: room standing, instead of a void panel.
+        if all_vals:
+            ranked = sorted(all_vals, key=lambda kv: -kv[1])
             card, cl = self._card()
-            cl.setSpacing(1)
-            sub_h = QLabel("Where he stands")
-            style_text(sub_h, "text_strong", 15, 800,
-                       extra="letter-spacing: 1px;"
-                             " background: transparent;")
-            cl.addWidget(sub_h)
-            colors = {"ok": TOKENS["good"],
-                      "warn": TOKENS["danger_light"],
-                      "info": TOKENS["muted2"]}
-            for line in tabs.get("standing") or []:
-                lbl = QLabel(f"•  {line['text']}")
-                style_text(lbl, colors.get(line.get('kind'),
-                                           TOKENS["muted2"]), 13)
-                lbl.setWordWrap(True)
-                cl.addWidget(lbl)
+            for title, some, tone in (
+                    ("What he does best", ranked[:3], "good"),
+                    ("Where he needs help", ranked[-3:][::-1], "danger")):
+                cl.addWidget(self._section_title(title))
+                for n, v in some:
+                    lab = QLabel(f"{n}  {v}")
+                    style_text(lab, tone, 13, 700)
+                    cl.addWidget(lab)
             cl.addStretch()
-            grid.addWidget(card, 1, 2)
+            grid.addWidget(card, len(data) // 3, len(data) % 3)
         for c in range(3):
             grid.setColumnStretch(c, 1)
         lay.addLayout(grid, 1)
-        if all_vals:
-            ranked = sorted(all_vals, key=lambda kv: kv[1],
-                            reverse=True)
-            top5 = "   ".join(f"{n} {v}" for n, v in ranked[:5])
-            bot5 = "   ".join(f"{n} {v}" for n, v in ranked[-5:][::-1])
-            tile, tv = self._card()
-            row = QHBoxLayout()
-            row.setSpacing(28)
-            for title, body, color in (
-                    ("STRENGTHS", top5, TOKENS["good"]),
-                    ("WATCH", bot5, TOKENS["danger_light"])):
-                lab = QLabel(
-                    f"<span style='color:{color}'><b>{title}</b></span>"
-                    f"  <b>{body}</b>")
-                style_text(lab, "text_strong", 14, 700,
-                           extra="background: transparent;")
-                lab.setWordWrap(True)
-                row.addWidget(lab, 1)
-            tv.addLayout(row)
-            lay.addWidget(tile)
 
     def _render_tab_page(self, key, data, s=None, tabs=None):
         page = QWidget()
@@ -766,7 +703,6 @@ class StaffDetailScreen(BaseScreen):
         if key == "overview":
             self._render_overview(s, tabs or {}, lay)
         elif key == "about":
-            self._about_row(lay, tabs or {})
             self._day_to_day(lay, s)
         elif key == "record":
             # Stats page in player-card language: hero tiles first,
@@ -780,17 +716,27 @@ class StaffDetailScreen(BaseScreen):
                 except Exception:
                     pass
                 cups += 1 if se.get("cup") else 0
+            now = self._this_season(s)
+            if not seasons and now:
+                w, l, otl = (int(x) for x in now["wl"].split("-"))
             gp = w + l + otl
             pct = f"{(w + 0.5 * otl) / gp:.3f}" if gp else "—"
             self._hero_row(lay, [
-                (f"{w}-{l}-{otl}" if gp else "—", "Career W-L-OTL",
+                (f"{w}-{l}-{otl}" if gp else "—", "Career W-L-OTL" if seasons else "This season",
                  TOKENS["text_strong"]),
                 (pct, "Points %", TOKENS["text_strong"]),
-                (len(seasons), "Seasons", TOKENS["text_strong"]),
+                (len(seasons) + bool(now), "Seasons", TOKENS["text_strong"]),
                 (cups, "Stanley Cups", TOKENS["gold"]),
             ])
-            self._about_row(lay, tabs or {}, data.get("honours", []))
-            now = self._this_season(s)
+            won = data.get("honours") or []
+            if won:
+                card, cl = self._card()
+                cl.addWidget(self._section_title("Honours"))
+                line = QLabel(", ".join(won))
+                line.setWordWrap(True)
+                style_text(line, "gold", 14, 700)
+                cl.addWidget(line)
+                lay.addWidget(card)
             if now:
                 seasons = [now, *seasons]
             if seasons:
@@ -895,7 +841,7 @@ class StaffDetailScreen(BaseScreen):
         lay.addStretch()
         return page
 
-    def _about_row(self, lay, tabs, honours=None):
+    def _about_row(self, lay, tabs, extra=()):
         """What he's like, where he stands and what he has won, side by
         side."""
         row = QHBoxLayout()
@@ -906,8 +852,7 @@ class StaffDetailScreen(BaseScreen):
                    *what.get("lines", [])], what.get("style", "")),
                  ("Where he stands",
                   [x["text"] for x in tabs.get("standing") or []], "")]
-        if honours is not None:
-            cards.append(("Honours", honours or ["None yet."], ""))
+        cards += [(title, lines, "") for title, lines in extra]
         for title, lines, strong in cards:
             card, cl = self._card()
             cl.addWidget(self._section_title(title))

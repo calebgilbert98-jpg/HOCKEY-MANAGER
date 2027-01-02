@@ -3,8 +3,6 @@
 Native port of web_ui roster (templates/roster.html + screens/roster.py +
 static/js/roster.js). Calls the game object directly -- no Flask/HTTP.
 """
-import hashlib
-import os
 import re
 
 from PySide6.QtWidgets import (
@@ -20,7 +18,8 @@ from PySide6.QtGui import (QBrush, QFont, QIcon, QLinearGradient, QPainter,
                            QPen, QPixmap)
 from native_ui.skin import QColor, paint_badge
 
-from .base import BaseScreen, FlowLayout, clear_layout, tier_label
+from .base import (BaseScreen, FlowLayout, avatar_icon, clear_layout,
+                   tier_label)
 from .fog_display import (archetype_label, morale_tip, morale_word,
                           pot_band, slot_label)
 from ..widgets.player_table import PlayerTable
@@ -416,75 +415,6 @@ def _status_icon(kind, colour):
     pt.end()
     icon = QIcon(pm)
     _ICON_CACHE[key] = icon
-    return icon
-
-
-_PORTRAIT_FILES = None
-_AVATAR_CACHE = {}
-
-
-def _avatar_icon(p, team_colours=None):
-    """Face thumb from assets/web_portraits (same md5 pick as the
-    player profile) when available, else an initials disc in the
-    team/position colour. Cached; 28px."""
-    name = str(getattr(p, "full_name", "?") or "?")
-    pid = str(getattr(p, "id", "") or name)
-    bg = (team_colours or {}).get("primary") or _POS_PILL.get(
-        _clean_position(getattr(p, "primary_position", "")),
-        ("#263449", ""))[0]
-    key = (pid, bg)
-    if key in _AVATAR_CACHE:
-        return _AVATAR_CACHE[key]
-    pm = QPixmap(28, 28)
-    pm.fill(Qt.transparent)
-    face = None
-    global _PORTRAIT_FILES
-    try:
-        root = os.path.dirname(os.path.dirname(
-            os.path.dirname(os.path.abspath(__file__))))
-        d = os.path.join(root, "assets", "web_portraits")
-        if _PORTRAIT_FILES is None:
-            _PORTRAIT_FILES = sorted(
-                f for f in os.listdir(d)
-                if f.lower().endswith((".webp", ".png", ".jpg", ".jpeg")))
-        if _PORTRAIT_FILES:
-            h = hashlib.md5(pid.encode("utf-8")).hexdigest()
-            src = QPixmap(os.path.join(
-                d, _PORTRAIT_FILES[int(h, 16) % len(_PORTRAIT_FILES)]))
-            if not src.isNull():
-                side = min(src.width(), src.height())
-                face = src.copy((src.width() - side) // 2, 0, side, side) \
-                    .scaled(28, 28, Qt.KeepAspectRatio,
-                            Qt.SmoothTransformation)
-    except Exception:
-        face = None
-    pt = QPainter(pm)
-    pt.setRenderHint(QPainter.Antialiasing)
-    if face is not None and not face.isNull():
-        from PySide6.QtGui import QPainterPath
-        path = QPainterPath()
-        path.addEllipse(QRectF(1, 1, 26, 26))
-        pt.setClipPath(path)
-        pt.drawPixmap(0, 0, face)
-        pt.setClipping(False)
-        pt.setPen(QPen(QColor(bg), 2))
-        pt.setBrush(Qt.NoBrush)
-        pt.drawEllipse(QRectF(1, 1, 26, 26))
-    else:
-        pt.setBrush(QBrush(QColor(bg)))
-        pt.setPen(Qt.NoPen)
-        pt.drawEllipse(QRectF(1, 1, 26, 26))
-        fg = (team_colours or {}).get("on_primary") or "#ffffff"
-        pt.setPen(QColor(fg))
-        f = QFont()
-        f.setBold(True)
-        f.setPixelSize(11)
-        pt.setFont(f)
-        pt.drawText(pm.rect(), Qt.AlignCenter, _initials(name))
-    pt.end()
-    icon = QIcon(pm)
-    if len(_AVATAR_CACHE) < 512:
-        _AVATAR_CACHE[key] = icon
     return icon
 
 
@@ -908,7 +838,7 @@ class RosterTable(PlayerTable):
                 item.setData(Qt.UserRole, numeric[key])
             if key == "name":
                 item.setData(Qt.UserRole + 1, p)
-                item.setIcon(_avatar_icon(p, self.team_colours))
+                item.setIcon(avatar_icon(p, self.team_colours))
                 item.setToolTip("Click to open profile")
                 f = QFont(); f.setBold(True); item.setFont(f)
             elif key == "jersey":

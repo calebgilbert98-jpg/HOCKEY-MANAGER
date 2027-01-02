@@ -173,7 +173,10 @@ def test_wrapped_locked_preview(app):
     game,_t,_r=_game(); scr=SeasonWrappedScreen(game,_mw()); scr.refresh()
     txt=_texts(scr)
     assert "The season so far" in txt
-    assert "Alpha Centre" in txt and not scr.export_btn.isEnabled()
+    assert not scr.export_btn.isEnabled()
+    from PySide6.QtWidgets import QPushButton
+    assert any("Alpha Centre" in b.text()
+               for b in scr.findChildren(QPushButton))
 
 def test_awards_no_fake_finalists(app):
     from native_ui.screens.awards_ceremony import AwardsCeremonyScreen
