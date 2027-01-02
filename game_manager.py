@@ -11257,6 +11257,27 @@ NHL League Office""",
 
     # --- Critical sim methods from HockeyManagerGUI ---
 
+    def _clubs_remember(self, game_result, team_stats):
+        """What both clubs take out of a game: the power play, who skated
+        with whom, what the coach makes of it, and the calls."""
+        import pair_chemistry
+        import power_play
+        import reputation_system
+        home, away = game_result.get('home_team'), game_result.get('away_team')
+        calls = 0
+        for club in (home, away):
+            if club is None:
+                continue
+            row = team_stats.get(getattr(club, 'team_name', '')) or {}
+            chances = int(row.get('power_play_opportunities', 0) or 0)
+            calls += chances
+            power_play.remember(club, row.get('power_play_goals', 0), chances)
+            power_play.coach_decides(club)
+            pair_chemistry.remember(club)
+            pair_chemistry.coach_tries(club)
+        reputation_system.remember_calls(
+            getattr(self.league, 'rivalries', None), home, away, calls)
+
     def _record_game_result(self, game_result):
         """Append a game result and keep the derived indexes in sync."""
         # Item 6: stamp the tactical why-report (focus = user club
@@ -11435,19 +11456,12 @@ NHL League Office""",
         try:
             if not game_result.get('preseason'):
                 _ts_all = game_result.get('team_stats') or {}
+                self._clubs_remember(game_result, _ts_all)
                 for _t in (game_result.get('home_team'),
                            game_result.get('away_team')):
                     if _t is None:
                         continue
                     _ts = _ts_all.get(getattr(_t, 'team_name', '')) or {}
-                    import power_play
-                    power_play.remember(
-                        _t, _ts.get('power_play_goals', 0),
-                        _ts.get('power_play_opportunities', 0))
-                    power_play.coach_decides(_t)
-                    import pair_chemistry
-                    pair_chemistry.remember(_t)
-                    pair_chemistry.coach_tries(_t)
                     for _k in ('power_play_goals',
                                'power_play_opportunities',
                                'penalty_kill_opportunities',

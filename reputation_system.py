@@ -5614,6 +5614,20 @@ def _roster_chippiness(roster: Any) -> float:
         return 30.0
 
 
+#: Penalties in an ordinary game, both clubs together.
+ORDINARY_CALLS = 6
+
+
+def remember_calls(rivalries: list, home: Any, away: Any, calls: int) -> None:
+    """How chippy two rivals' last meeting was, kept on their rivalry so the
+    next one starts from it. Fights and injuries are kept as incidents."""
+    names = {getattr(home, "team_name", ""), getattr(away, "team_name", "")}
+    for r in rivalries or ():
+        if r.get("kind") == "team_team" \
+                and {r.get("a_name"), r.get("b_name")} == names:
+            r["last_calls"] = int(calls)
+
+
 def game_tension_breakdown(home_team: Any, away_team: Any, rivalries: list,
                            is_playoff: bool = False, series_game: int = 0,
                            recent_fights: int = 0, recent_pim: int = 0,
@@ -5656,6 +5670,9 @@ def game_tension_breakdown(home_team: Any, away_team: Any, rivalries: list,
             rivalry_pts += contrib
             for inc in (r.get("incidents") or []):
                 incidents.append(inc)
+            # Two minutes for every call past an ordinary night's.
+            recent_pim = recent_pim or 2 * max(
+                0, int(r.get("last_calls") or 0) - ORDINARY_CALLS)
         t += rivalry_pts
         # Hostile homecomings: an away player the home fans hate (betrayal),
         # back for the first time. Read-only -- the sim consumes the

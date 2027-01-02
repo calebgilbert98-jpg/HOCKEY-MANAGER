@@ -108,3 +108,17 @@ def test_every_engine_asks():
         text = open(f"{name}.py", encoding="utf-8").read()
         assert "game_intensity.whistles(" in text, name
         assert "hit_factor(" in text, name
+
+
+def test_a_chippy_last_meeting_carries_over():
+    import reputation_system as rs
+    from types import SimpleNamespace as NS
+    a, b = NS(team_name="A", roster=[]), NS(team_name="B", roster=[])
+
+    def heat(calls):
+        feud = {"kind": "team_team", "a_name": "B", "b_name": "A",
+                "intensity": 40}
+        rs.remember_calls([feud], a, b, calls)
+        return rs.game_tension(a, b, [feud])
+    assert heat(16) > heat(6) == heat(3)
+    assert heat(60) - heat(6) <= 15
