@@ -381,7 +381,16 @@ def _simulate_offers(game):
         # club's. Hand it the players you can see here.
         gm = getattr(game, "game_manager", None) or game
         gm.trade_block = list(_team_block_list(game) or [])
+        # One round of calls a day for the same men. Each press used to
+        # bring three new offers a man, until one was a gift.
+        club = _user_team(game)
+        asked = [str(getattr(gm, "current_date", "")),
+                 sorted(str(getattr(p, "id", "")) for p in gm.trade_block)]
+        if getattr(club, "block_calls_made", None) == asked:
+            return False, ("The clubs have answered for today. Continue to "
+                           "another day and they will look again.")
         fn()
+        club.block_calls_made = asked
         return True, ""
     except Exception as e:
         return False, f"Simulation failed: {e}"

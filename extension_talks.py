@@ -54,23 +54,34 @@ def refusal(player, today) -> str:
     return ""
 
 
-def agent_closed(player, today) -> str:
-    """The same limit for a free agent, per club that keeps asking."""
-    talks = _state(player, today)
-    if talks["refused"] < OFFERS:
+def _heard(player, today, club) -> dict:
+    """What this club's offers have got from him lately."""
+    row = (getattr(player, "offers_heard", None) or {}).get(club) or {}
+    last, now = _day(row.get("last")), _day(today)
+    if last is None or now is None or not 0 <= (now - last).days < REST_DAYS:
+        return {"refused": 0, "last": None}
+    return row
+
+
+def agent_closed(player, today, club="") -> str:
+    """The same limit for another club's player or a free agent, counted
+    for each club that asks: one club's low offers don't shut out others."""
+    heard = _heard(player, today, club)
+    if heard["refused"] < OFFERS:
         return ""
-    days = REST_DAYS - (_day(today) - _day(talks["last"])).days
+    days = REST_DAYS - (_day(today) - _day(heard["last"])).days
     return (f"{getattr(player, 'full_name', 'He')}'s agent has turned down "
             f"{OFFERS} offers from you and stopped listening. Try again in "
             f"{days} day{'' if days == 1 else 's'}, or sign his counter-offer "
             "if he made one.")
 
 
-def note_refusal(player, today) -> None:
-    """One more offer he didn't take."""
-    player.extension_talks = {
-        "refused": _state(player, today)["refused"] + 1,
-        "last": str(today)[:10]}
+def note_refusal(player, today, club="") -> None:
+    """One more offer from this club that he didn't take."""
+    heard = dict(getattr(player, "offers_heard", None) or {})
+    heard[club] = {"refused": _heard(player, today, club)["refused"] + 1,
+                   "last": str(today)[:10]}
+    player.offers_heard = heard
 
 
 def offers_left(player, today) -> int:
@@ -85,5 +96,7 @@ def decide(player, salary, years, today) -> bool:
         player.extension_talks = None
         player.transfer_requested = False
         return True
-    note_refusal(player, today)
+    player.extension_talks = {
+        "refused": _state(player, today)["refused"] + 1,
+        "last": str(today)[:10]}
     return False

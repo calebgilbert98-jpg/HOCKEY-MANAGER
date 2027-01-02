@@ -297,7 +297,12 @@ class ContractHandlers:
             return False, f"Not enough cap space: ${_space:,} vs ${aav:,}/yr."
         if len(getattr(team, "roster", []) or []) >= 23:
             return False, "Your NHL roster is full (23/23)."
-        # 4. Player willingness.
+        # 4. Player willingness. His agent hears three, as in single player.
+        import extension_talks
+        _today = getattr(self, "current_date", None)
+        _closed = extension_talks.agent_closed(player, _today, team.team_name)
+        if _closed:
+            return False, _closed
         try:
             import player_decision as _pd
             willing, _appeal, reasons = _pd.player_accepts_offer_sheet(
@@ -307,6 +312,8 @@ class ContractHandlers:
             _log.warning("offer-sheet decision failed", exc_info=True)
             return False, "His camp couldn't be reached -- try again."
         if not willing:
+            extension_talks.note_refusal(player, _today,
+                                         team.team_name)
             _why_txt = f" {reasons[0]}" if reasons else ""
             return False, f"{player.full_name} won't sign.{_why_txt}"
         # 5. Match or decline. A human original club (the host's or
@@ -546,9 +553,17 @@ class ContractHandlers:
                 player, _clause_kind) if _demand_mp > 0.25 else 0
         except Exception:
             _clause_val_mp = 0
+        import extension_talks
+        _today = getattr(self, "current_date", None)
+        _closed = extension_talks.agent_closed(player, _today, team.team_name)
+        if _closed:
+            return False, _closed
         asking = self._fa_asking_price(player, clause_kind=_clause_kind,
                                        team=team)
         effective = salary + bonus + _clause_val_mp
+        if effective < asking * 0.9:
+            extension_talks.note_refusal(player, _today,
+                                         team.team_name)
         if effective < asking * 0.7:
             return False, (f"{player.full_name}'s camp rejected that "
                            f"outright -- they're asking about "

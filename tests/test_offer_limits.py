@@ -14,8 +14,8 @@ def test_an_agent_hears_three_offers_then_rests():
     for _ in range(talks.OFFERS):
         assert not talks.agent_closed(man, day)
         talks.note_refusal(man, day)
-    assert "three" in talks.agent_closed(man, day) \
-        or "3 offers" in talks.agent_closed(man, day)
+    assert "3 offers" in talks.agent_closed(man, day)
+    assert not talks.agent_closed(man, day, "Another Club")
     assert not talks.agent_closed(
         man, day + timedelta(days=talks.REST_DAYS))
 
@@ -32,3 +32,18 @@ def test_nobody_takes_a_job_for_a_dollar():
     assert acceptance_chance(man, club, 1) == 0
     assert _staff_offer_chance(NS(user_team=club), man, 1) == 0
     assert acceptance_chance(man, club, ask) > 0.3
+
+
+def test_simulate_offers_answers_once_a_day(monkeypatch):
+    from native_ui.screens import trade_block as tb
+    calls = []
+    club = NS(trade_block=[NS(id="7")])
+    gm = NS(user_team=club, current_date=date(2026, 11, 1), trade_block=[],
+            process_trade_block_offers=lambda: calls.append(1))
+    monkeypatch.setattr(tb, "_team_block_list", lambda g: club.trade_block)
+    monkeypatch.setattr(tb, "_is_client", lambda g: False)
+    assert tb._simulate_offers(gm)[0]
+    assert not tb._simulate_offers(gm)[0]
+    gm.current_date = date(2026, 11, 2)
+    assert tb._simulate_offers(gm)[0]
+    assert len(calls) == 2

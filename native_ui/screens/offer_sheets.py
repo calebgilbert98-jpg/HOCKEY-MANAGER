@@ -313,7 +313,14 @@ def _present(game, player, aav, years):
     n_roster = safe_call(lambda: active_roster_count(user), 0, context='offer_sheets/_present')
     if n_roster >= ACTIVE_ROSTER_MAX:
         return False, "Your NHL roster is full."
-    # 4. The player must agree to sign (real engine).
+    # 4. The player must agree to sign (real engine). Asking over and over
+    #    used to work sooner or later: his answer has luck in it.
+    import extension_talks
+    gm = getattr(game, "game_manager", None) or game
+    today = getattr(gm, "current_date", None)
+    closed = extension_talks.agent_closed(player, today, user.team_name)
+    if closed:
+        return False, closed
     try:
         import player_decision as _pd
         original_team = None
@@ -329,6 +336,7 @@ def _present(game, player, aav, years):
         # No answer is not a yes.
         willing, reasons = False, ["His agent could not be reached."]
     if not willing:
+        extension_talks.note_refusal(player, today, user.team_name)
         why = f" {reasons[0]}" if reasons else ""
         try:
             news = getattr(game, "add_news", None)

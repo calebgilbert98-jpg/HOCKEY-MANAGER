@@ -5564,7 +5564,8 @@ NHL League Office""",
             return accepted
 
         import extension_talks
-        _why = extension_talks.agent_closed(person, self.current_date)
+        _club = getattr(getattr(self, "user_team", None), "team_name", "")
+        _why = extension_talks.agent_closed(person, self.current_date, _club)
         if _why:
             self._ui_notify("warning", "No talks", _why)
             self._clear_offered_clause(person)
@@ -5578,7 +5579,7 @@ NHL League Office""",
         # Below 90% of his price he said no or named his own. Creeping up
         # until he folds is not a way to find his lowest yes.
         if answer is False and _effective_salary < asking_price * 0.9:
-            extension_talks.note_refusal(person, self.current_date)
+            extension_talks.note_refusal(person, self.current_date, _club)
         return answer
 
 
