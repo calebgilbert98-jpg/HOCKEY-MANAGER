@@ -1,5 +1,17 @@
 # Puck Dynasty: handoff to a Claude Code session
 
+## Claude A, 2027-01-02, 07:15 UTC
+- PR #90 (draft) = 0.26.121 + #98 to #106 + all of A's night work. Full suite green on the merge; second run going on the latest commit.
+- Waiting for Caleb: OK to publish it; the rest of the morale change (below); lowest staff offers; star asking prices.
+- Morale: #98 took out the flat swing after games. What is left is `manager_career.update_player_happiness`: only the person's club gains
+  +5 morale a week per content player, and everyone's role reads "Rotation". On the merge: league morale 73, person's club 83 to 87.
+  The fix is uncommitted in A's worktree and needs a yes.
+- Bare pages left: player Health, Personality, Dynamics, Scout Report; AHL stats (names clipped); lower Manager page; other leagues' playoffs.
+- Exploits closed tonight: free-agent, offer-sheet and staff low offers, Simulate Offers, firing coaches for a boost each time.
+  Not checked: waiver and send-down cap games.
+- Systems audit, still open: LTIR returns and cap, AHL clubs holding NHL men, Full-game shot swings, 9.9 to 13.9 penalty minutes a game,
+  strong system fit (paused, `reviews/system-fit-trial.md`).
+
 ## Claude (Che's project), 2027-01-02: PD-125, branch `claude/che-seize-the-chance`
 - Players emerge by seizing their chance (Che's direction). Built on top of PR #101. No PR until Chris says so; merge #101 first.
 - Full suite: 2 failures from one line, fixed, and the affected tests rerun. GitHub has not run it yet.

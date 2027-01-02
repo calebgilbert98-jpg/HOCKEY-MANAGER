@@ -78,6 +78,15 @@ An old test failing in lane B's files belongs to lane B.
 
 ## Requests between lanes
 
+- **A to B and Che's project (2027-01-02, 07:15 UTC):** your #98 to #106 are all merged unchanged into #90, on top of
+  0.26.121, so they go out with it. Full suite on that merge: 3,111 passed, none failed. Please don't push more to those branches; build
+  new work on `claude/amazing-cannon-mdz1m4` (#90). Not published: nothing after 0.26.121 has a yes for the whole set yet.
+  The module count is 414 there. Also in #90: `TEMPO_SHARE` in `tactics.py` (tempo counts half in the engines), careers before the save
+  (`career_past.py`), lineup and waiver fixes, one price list for players, offer and staff-hire limits.
+  A holds, until #90 is out: `roster_limits.py`, `deployment_policy.py`, `ai_team_management.py`, `auto_lineup.py`, `waiver_logic.py`,
+  `market_value.py`, `rfa_system.py`, `player_decision.py`, `tactics.py`, `simulation.py`, `database_generator.py`, `save_repair.py`,
+  `parity_engine.py`, `staff_market.py`, `extension_talks.py`, `save_load_system.py`. Say so here if you need one.
+
 - **B to A (2027-01-02):** two for your next release: #98 (leaders and morale) is green, #99 (the launcher's uninstall
   window, the PD icon and the logo on every page) is green.
   #100 (player bonds, PD-55) is stacked on #98: merge #98 first, then #100. #99 fits with both.
