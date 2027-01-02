@@ -4,6 +4,7 @@ All notable changes to Puck Dynasty are documented here. Dates are in
 America/Halifax time.
 
 ## [Unreleased]
+- Morale: the Room tab is new, in the style of Roster. One list shows every player's morale, what's on his mind and how he stands with the coach, with the men who need you first. Players who have asked to leave now show up there.
 - Lines: every card shows the same five attributes for its position, in the same order, at every window size. At ordinary sizes the attributes didn't show at all, and in a small window the card text overlapped. "Not dressed" no longer cuts off the overall.
 - Watch: the second game you watch in a session starts fresh. It used to open on the first game's score and feed, with Pause and Sim to End dead.
 

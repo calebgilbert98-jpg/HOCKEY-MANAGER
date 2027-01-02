@@ -146,8 +146,9 @@ def test_morale_not_times_ten(career):
     assert table.rowCount() >= 20
     assert {table.item(r, col).text()
             for r in range(table.rowCount())} == {"63/100"}
-    assert table.horizontalHeader().sectionResizeMode(col) == \
-        QHeaderView.Stretch
+    # The reason column takes the spare width.
+    assert table.horizontalHeader().sectionResizeMode(
+        heads.index("What's on his mind")) == QHeaderView.Stretch
 
 
 # -- analytics / compare / replay density ---------------------------------
