@@ -95,6 +95,7 @@ def decide(player, salary, years, today) -> bool:
     if player.negotiate_contract(salary / premium(player), years):
         player.extension_talks = None
         player.transfer_requested = False
+        player.fallout = None
         return True
     player.extension_talks = {
         "refused": _state(player, today)["refused"] + 1,

@@ -416,6 +416,14 @@ class CoachCheckinScreen(BaseScreen):
         messy = bool(room.get("messy"))
         intro = ("You've heard about the room. It isn't good in there."
                  if messy else "The room's in a good place, I'd say.")
+        trouble = room.get("dispute")
+        if trouble:
+            intro = (f"We have to talk about {trouble['name']}. " + (
+                f"He's unhappy with me, over {trouble['about']}."
+                if trouble["with"] == "coach" else
+                f"It's you he's unhappy with, over {trouble['about']}."
+                if "you" not in trouble["about"] else
+                f"It's about {trouble['about']}."))
         beats["room"] = {
             "title": _BEAT_TITLES["room"],
             "intro": intro,

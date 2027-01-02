@@ -614,8 +614,10 @@ def send_offer(app, partner_team, user_assets, partner_assets,
     return neg
 
 
-def incoming_offer(app, partner_team, package, player_wanted=None) -> TradeNegotiation:
-    """AI GM opens talks: lands in the inbox, never a popup."""
+def incoming_offer(app, partner_team, package, player_wanted=None,
+                   read="") -> TradeNegotiation:
+    """AI GM opens talks: lands in the inbox, never a popup. ``read`` is
+    what your assistant GM makes of the man calling."""
     package = _dedupe_assets(package)
     today = _today(app)
     pname = getattr(partner_team, "team_name", str(partner_team))
@@ -642,6 +644,8 @@ def incoming_offer(app, partner_team, package, player_wanted=None) -> TradeNegot
             _wanted_txt = f" We're specifically after {_te2.asset_label(player_wanted)}."
     except Exception:
         _wanted_txt = ""
+    if read:
+        _rationale += f"\n\nYour assistant GM's read: {read}."
     neg = TradeNegotiation(
         partner_team_name=pname,
         direction="incoming",
@@ -664,7 +668,7 @@ def incoming_offer(app, partner_team, package, player_wanted=None) -> TradeNegot
         app,
         subject=f"Trade proposal from {pname}",
         content=(f"{pname} have put a proposal on the table.{_wanted_txt}"
-                 f"{_rationale} Open this message to review it -- no rush, "
+                 f"{_rationale}\n\nOpen this message to review it -- no rush, "
                  f"it will wait for you."),
         sender=f"{pname} GM",
         action_type="trade_offer",

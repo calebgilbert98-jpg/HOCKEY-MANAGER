@@ -61,6 +61,13 @@ def reasons(player, team, team_games, response=None):
     out = []
     if getattr(player, "transfer_requested", False):
         out.append((-100, "Has asked to leave"))
+    try:
+        fallouts = importlib.import_module("fallouts")
+        stage = fallouts.stage_of(player, team)
+        if stage is not None and stage < fallouts.REQUEST:
+            out.append((-35 - 15 * stage, fallouts.words(player, team)))
+    except Exception:
+        pass
     if getattr(player, "promise_made", ""):
         out.append((-40, "Waiting for the ice time you promised"))
     out.append(_ice_time(player, team_games))

@@ -2438,6 +2438,7 @@ class InboxScreen(BaseScreen):
             "buyout_window": self._actions_buyout,
             "staff_renewal": self._actions_staff,
             "media_fine_response": self._actions_fine,
+            "fallout": self._actions_fallout,
             "offer_sheet_match": self._actions_offer_match,
             "offer_sheet_trade_alt": self._actions_offer_trade,
             "arbitration_walkaway": self._actions_arbitration,
@@ -2974,6 +2975,36 @@ class InboxScreen(BaseScreen):
         self._after_action()
 
     # -- media fine ----------------------------------------------------------
+
+    # -- a dispute inside the club --------------------------------------------
+
+    def _actions_fallout(self, layout, m, d, done):
+        if done:
+            self._ia_note(layout, str(d.get("outcome")
+                                      or "You have answered this."))
+            return
+        if d.get("sides"):
+            self._ia_line(layout, "With him: " + ", ".join(d["sides"]))
+        sec = self._ia_section(layout, "What do you do?")
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        for choice, label in (d.get("choices") or {}).items():
+            btn = QPushButton(str(label))
+            btn.clicked.connect(
+                lambda _c=False, c=choice: self._fallout_answer(m, c))
+            row.addWidget(btn)
+        row.addStretch()
+        sec.addLayout(row)
+        self._ia_note(sec, "You can also leave it and see how it goes.")
+
+    def _fallout_answer(self, m, choice):
+        if self._mp_send_or_warn("Your answer", "fallout_answer", {
+                "message_id": str(getattr(m, "id", "")), "choice": choice}):
+            return
+        import fallouts
+        gm = getattr(self.game, "game_manager", None) or self.game
+        fallouts.answer_letter(gm, gm.user_team, m, choice)
+        self._after_action()
 
     def _actions_fine(self, layout, m, d, done):
         self._ia_line(layout, "League fine")
