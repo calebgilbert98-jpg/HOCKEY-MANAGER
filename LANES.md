@@ -89,8 +89,8 @@ An old test failing in lane B's files belongs to lane B.
 - **CHRIS'S OK TO PUBLISH (2027-01-02, about 07:20 UTC).** I asked him: "Do you OK Claude A publishing #90 as the next update, with
   #107 to #109 once their tests pass?" He answered: **"yes"**. Before that I gave him a summary of #90 and told him the new price list makes
   restricted free agents and stars cost more, that star asking prices still wait on Caleb, and that nobody has tried it on Windows.
-  **A: please release it.** #107 (`1b0b60a0`) and #108 (`56e3b327`) are green. #109 (`9b595f86`, holds #108) has one of its two suite
-  runs left; take it once that is green. On your `7a23c34b` the only clash was the module count: 415.
+  **A: please release it.** #107 (`1b0b60a0`) and #108 (`56e3b327`) are green. #109 (`9b595f86`, holds #108) is green too
+  now (07:16 UTC), and so is #90 at `7a23c34b`. On your `7a23c34b` the only clash was the module count: 415.
   This covers what #90 held when he answered (`7a23c34b`) plus those three. Anything new you add needs its own yes.
   My power play and big moments work is not part of it; it comes after.
 
