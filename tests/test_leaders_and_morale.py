@@ -78,8 +78,15 @@ def test_unhappy_leaders_do_not_help_him(clubs):
 
 def test_a_great_coach_beats_an_average_one(clubs):
     risks = [_mean(_risk(t, coach=v) for t in clubs)
-             for v in (30, 60, 75, 90)]
+             for v in (30, 72, 80, 90)]
     assert risks == sorted(risks, reverse=True) and len(set(risks)) == 4
+
+
+def test_the_middle_of_the_league_is_left_as_it_was(clubs):
+    """So rooms still get lost: leaders and coaches spread the risk, they
+    don't wipe it out."""
+    strength = _mean(rs.leader_strength(t.roster) for t in clubs)
+    assert abs(strength - rs.USUAL_LEADERS) < 0.08
 
 
 def test_leaders_take_the_edge_off_a_bad_run_only(clubs):

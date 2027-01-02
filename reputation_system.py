@@ -871,9 +871,15 @@ def hierarchy_score(player: Any) -> float:
         return 0.0
 
 
+#: The middle of the league, where neither helps nor hurts: rooms get lost
+#: about as often as they did before leaders and great coaches counted.
+USUAL_LEADERS = 0.6
+USUAL_COACH = 72
+
+
 def leader_strength(roster: List[Any]) -> float:
     """How well a room is led, 0 to 1: the pull of its leaders, less when
-    they are unhappy themselves. An ordinary NHL room is about 0.5."""
+    they are unhappy themselves. An ordinary NHL room is about 0.6."""
     leaders = team_hierarchy(roster).get("Team Leaders", []) if roster else []
     if not leaders:
         return 0.5
@@ -1224,21 +1230,21 @@ def room_status(entity: Any, team_context: Optional[Dict[str, Any]] = None,
                 # Good ones sell his message; a room without any is his
                 # problem alone.
                 led = leader_strength(roster)
-                if led > 0.5:
-                    mitigations.append(
-                        ("Leaders behind him", round((led - 0.5) * 0.6, 3)))
-                elif led < 0.3:
-                    factors.append(
-                        ("Nobody leads the room", round((0.3 - led) * 0.4, 3)))
+                if led > USUAL_LEADERS:
+                    mitigations.append(("Leaders behind him", round(
+                        (led - USUAL_LEADERS) * 0.7, 3)))
+                else:
+                    factors.append(("Nobody leads the room", round(
+                        (USUAL_LEADERS - led) * 0.3, 3)))
             # 8. Brash accelerant -- public fights burn faster ----------------
             if brash:
                 factors.append(("Brash personality accelerant", 0.10))
             # Mitigation: a great coach holds a room a good one would lose --
             voice = sum(float(getattr(entity, a, 60) or 60) for a in (
                 "man_management", "motivating", "leadership")) / 3
-            if voice > 60:
-                mitigations.append(
-                    ("Commands the room", round((voice - 60) / 40 * 0.35, 3)))
+            if voice > USUAL_COACH:
+                mitigations.append(("Commands the room", round(
+                    (voice - USUAL_COACH) / (100 - USUAL_COACH) * 0.4, 3)))
             # Mitigation: banked goodwill -------------------------------------
             if (entity.career_reputation or 0) >= 75:
                 mitigations.append(("Championship goodwill", 0.25))
