@@ -66,10 +66,16 @@ def _fits(team, player, position, today, taken) -> bool:
             and not player_locked_by_draft(player))
 
 
+def _room(team) -> int:
+    """How many more imports the club can take."""
+    rules = ml.RULES[team.league_name]
+    return round((1 - rules["share"]) * 25) + 1 - sum(
+        p.nationality != rules["home"] for p in team.roster)
+
+
 def _pick(team, pool: List[Any], position, today, taken) -> Optional[Any]:
     rules = ml.RULES[team.league_name]
-    room = round((1 - rules["share"]) * 25) + 1 - sum(
-        p.nationality != rules["home"] for p in team.roster)
+    room = _room(team)
     best, best_score = None, None
     for player in pool:
         home = player.nationality == rules["home"]
@@ -97,6 +103,22 @@ def _pay(league, code, player) -> int:
         if len(near) >= 5:
             return int(median(near))
     return 850_000
+
+
+def refusal(team, player) -> str:
+    """Why the club can't sign this free agent, or ""."""
+    code = getattr(team, "league_name", "")
+    if not ml.is_managed(code):
+        return ""
+    rules = ml.RULES[code]
+    if _rating(player) > rules["talent"] + ABOVE_LATE:
+        return (f"{player.full_name} is holding out for an NHL club and "
+                f"won't come to the {code}.")
+    if rules["level"] == 1 and player.nationality != rules["home"] \
+            and _room(team) <= 0:
+        return (f"{team.team_name} already have as many imports as clubs in "
+                f"the {code} carry.")
+    return ""
 
 
 def _deal(league, team, player) -> int:

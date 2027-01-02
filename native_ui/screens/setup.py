@@ -23,7 +23,7 @@ import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
 from PySide6.QtCore import QEvent, Qt, QTimer
 
-from .base import BaseScreen, clear_layout
+from .base import BaseScreen, FlowLayout, clear_layout
 
 
 class _NoWheelCombo(QComboBox):
@@ -601,9 +601,7 @@ class PillGroup(QWidget):
         self._group = QButtonGroup(self)
         self._group.setExclusive(not multi)
         self._buttons = {}  # value -> QPushButton
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(8)
+        lay = FlowLayout(self, spacing=8)
         for opt in options:
             if isinstance(opt, (list, tuple)):
                 value = opt[0]
@@ -621,7 +619,6 @@ class PillGroup(QWidget):
             self._group.addButton(btn)
             lay.addWidget(btn)
             self._buttons[value] = btn
-        lay.addStretch(1)
 
     def set_selected(self, values):
         if isinstance(values, str):
@@ -665,7 +662,8 @@ _DIFFICULTIES = [
     ("Professional", "Professional", "Harder trades (AI drives a bargain), less board patience"),
     ("Hall of Fame", "Hall of Fame", "Hardest trades and board — for veteran GMs"),
 ]
-_LEAGUES = ["NHL", "AHL", "ECHL", "KHL"]
+from new_game_config import WIZARD_LEAGUES
+_LEAGUES = list(WIZARD_LEAGUES)
 # Lane D (prompt 4): the engine has two real paths (full event sim vs
 # lightweight); the old third 'scores' option ran the identical
 # lightweight path as 'quick'. sim_detail_levels is the one honest
@@ -681,8 +679,7 @@ except Exception:  # pragma: no cover - helper ships with the tree
     _detail_estimate_note = lambda: ""
 _SIM_DETAILS = [(v, _detail_picker_label(v)) for v, _l, _d, _s
                 in _DETAIL_LEVELS]
-_SIM_DEFAULTS = {"NHL": "full", "AHL": "quick",
-                 "ECHL": "quick", "KHL": "quick"}
+_SIM_DEFAULTS = {lg: "full" if lg == "NHL" else "quick" for lg in _LEAGUES}
 # Every other league in the world runs in the background of a career.
 from sim_detail_levels import (PROSPECT_DEFAULT, PROSPECT_LEVELS,
                                prospect_picker_label)
@@ -1030,7 +1027,9 @@ class SetupScreen(BaseScreen):
         lay.addWidget(self._diff_pills)
 
         lay.addWidget(self._section_label("Leagues you can manage in"))
-        self._league_pills = PillGroup([(lg, lg) for lg in _LEAGUES], multi=True)
+        self._league_pills = PillGroup(
+            [(lg, lg, info["blurb"]) for lg, info in WIZARD_LEAGUES.items()],
+            multi=True)
         self._league_pills.set_selected(["NHL", "AHL"])
         for _v, _b in self._league_pills._buttons.items():
             _b.toggled.connect(self._on_league_pills_changed)

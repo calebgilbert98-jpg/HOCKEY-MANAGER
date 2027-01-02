@@ -167,6 +167,8 @@ def _crowned(gm, bracket: LeagueBracket) -> None:
     text = (f"{title}: they beat {loser.team_name} "
             f"{wins[0]}-{wins[1]} in the final.")
     gm.add_news(text)
+    ml.plg.record_champion(gm.league, bracket.code, name, loser.team_name,
+                           gm.current_date)
     if own_code(gm) == bracket.code:
         from game_classes import EmailMessage
         mine = champion is gm.user_team

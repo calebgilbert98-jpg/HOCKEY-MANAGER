@@ -94,6 +94,7 @@ class WorldLeaguesScreen(BaseScreen):
         return self.league_combo.currentData() or "OHL"
 
     def refresh(self):
+        import managed_leagues
         import pipeline_leagues as plg
         from world_leagues import country_of
         league = self._league()
@@ -108,17 +109,24 @@ class WorldLeaguesScreen(BaseScreen):
         data = plg.tables_data(league, code, app=_gm(self.game))[
             "leagues"][code]
         detail = data["detail"]
+        real = managed_leagues.is_real(league, code)
+        if real:
+            view = managed_leagues.season_view(league, code)
+            data, detail = {**data, **view}, "enhanced"
         self.detail_combo.setCurrentIndex(self.detail_combo.findData(detail))
         host = not is_mp_client(self.game)
-        self.detail_combo.setEnabled(host)
+        self.detail_combo.setEnabled(host and not real)
         self.detail_combo.setToolTip(
+            "This league's clubs are in your career and play every game. "
+            "Set its detail on the Settings page." if real else
             "" if host else "The host of this league sets its detail.")
         standings = data["standings"]
         leader = standings[0] if standings and standings[0]["gp"] else None
         champion = next((r["full"] for r in standings
                          if r["champion"]), None)
         spec = plg.LEAGUES[code]
-        players = plg.league_players(league, code)
+        players = data["players"] if real \
+            else plg.league_players(league, code)
         clear_layout(self._hero)
         self._hero.addWidget(soul_hero(
             data["name"],

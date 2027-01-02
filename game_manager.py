@@ -2695,6 +2695,11 @@ NHL League Office""",
             return False, f"Maximum salary is ${max_salary:,}."
         if years < 1 or years > max_years:
             return False, f"Maximum contract length is {max_years} years."
+        if not extension and _team is not None:
+            _no = importlib.import_module("league_market").refusal(
+                _team, person)
+            if _no:
+                return False, _no
 
         # Budget check on the central cap charge (waiver shed, retention,
         # burial, dead cap all accounted). Extensions replace the player's

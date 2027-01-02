@@ -93,8 +93,15 @@ def make_table(headers, stretch_col=1, tooltip=""):
     return t
 
 
+# Columns of names, which line up on the left however short they are.
+_NAMES = {"TEAM", "CLUB", "HOME", "AWAY", "CHAMPION", "RUNNER-UP", "WINNER"}
+
+
 def fill_table(t, rows):
     t.setSortingEnabled(False)
+    headers = [(t.horizontalHeaderItem(c).text().upper()
+                if t.horizontalHeaderItem(c) else "")
+               for c in range(t.columnCount())]
     t.setRowCount(len(rows))
     for i, row in enumerate(rows):
         for c, val in enumerate(row):
@@ -106,23 +113,13 @@ def fill_table(t, rows):
                 item = QTableWidgetItem(str(val))
             words = isinstance(val, str) and len(val) > 7 \
                 and val[0].isalpha()
-            if c > 0 and not words:
+            if c > 0 and not words and headers[c] not in _NAMES:
                 item.setTextAlignment(Qt.AlignCenter)
             t.setItem(i, c, item)
     t.setSortingEnabled(True)
-    # Non-stretch columns size to their content (capped); the
-    # stretch column takes the rest. Rows stay at TABLE_ROW_H.
     from .base import decorate_player_row
-    for c in range(t.columnCount()):
-        t.resizeColumnToContents(c)
-        cap = 248 if c == 1 else 180
-        if t.columnWidth(c) > cap:
-            t.setColumnWidth(c, cap)
     # Identity by header: team discs, bold names, gold champions --
     # plain text rows were the almanac/history lifeless look.
-    headers = [(t.horizontalHeaderItem(c).text().upper()
-                if t.horizontalHeaderItem(c) else "")
-               for c in range(t.columnCount())]
     from PySide6.QtGui import QFont
     from native_ui.skin import QColor
     from .base import team_icon
@@ -158,3 +155,10 @@ def fill_table(t, rows):
                 player = it.data(Qt.UserRole + 9); name_c = c; break
         if player is not None or pos_c is not None or ovr_c is not None:
             decorate_player_row(t, r, player, name_c, pos_c, ovr_c)
+    # Last, so discs, faces and bold names count: columns fit their
+    # content, up to a limit.
+    for c in range(t.columnCount()):
+        t.resizeColumnToContents(c)
+        cap = 248 if c == 1 or headers[c] in _NAMES | {"PLAYER"} else 180
+        if t.columnWidth(c) > cap:
+            t.setColumnWidth(c, cap)

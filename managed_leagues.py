@@ -152,6 +152,70 @@ def fixtures(league_name: str, club_names, season: int, seed: int = 0):
             for d, h, a in games]
 
 
+def is_real(league, code: str) -> bool:
+    """Do the league's clubs exist in this career, with their own games?
+    Then the background copy of the league stands aside."""
+    return is_managed(code) and any(
+        t.league_name == code for t in getattr(league, "teams", None) or ())
+
+
+def season_view(league, code: str) -> Dict[str, Any]:
+    """The league's table, games, series and players this season, as
+    ``pipeline_leagues.tables_data`` and ``league_players`` give them."""
+    from league_playoffs import ROUNDS, brackets
+    teams = [t for t in league.teams if t.league_name == code]
+    three = plg.LEAGUES[code]["points"] == "3pt"
+    table = [dict(full=t.team_name, gp=t.games_played,
+                  w=t.bonus_points if three else t.wins,
+                  otw=t.wins - t.bonus_points if three else "—",
+                  otl=t.ot_losses, l=t.losses, pts=t.points,
+                  gf=getattr(t, "goals_for", 0),
+                  ga=getattr(t, "goals_against", 0),
+                  streak="", champion=False) for t in teams]
+    for row in table:
+        row["gd"] = row["gf"] - row["ga"]
+    table.sort(key=lambda r: (-r["pts"], -r["w"], -r["gd"], r["full"]))
+    for rank, row in enumerate(table, 1):
+        row["rank"] = rank
+
+    games = [g for g in league.schedule
+             if isinstance(g, dict) and (
+                 g.get("league") == code
+                 or str(g.get("series_id", "")).startswith(f"{code}-"))]
+    games.sort(key=lambda g: g["date"])
+
+    def shown(g):
+        played = g.get("played")
+        return {"date": g["date"].isoformat(), "playoff": "series_id" in g,
+                "home_name": g["home_team"].team_name,
+                "away_name": g["away_team"].team_name,
+                "score": f"{g.get('home_score')}-{g.get('away_score')}"
+                         if played else ""}
+    bracket = brackets(league).get(code)
+    rounds, champion = [], None
+    if bracket is not None and bracket.season_year == league.season_year:
+        champion = getattr(bracket.stanley_cup_champion, "team_name", None)
+        rounds = [{"name": bracket.round_labels[key], "series": [
+            {"home_name": s.team1.team_name, "hw": s.team1_wins,
+             "away_name": s.team2.team_name, "aw": s.team2_wins}
+            for s in bracket.playoff_series.get(key) or ()]}
+            for key in ROUNDS if bracket.playoff_series.get(key)]
+    for row in table:
+        row["champion"] = row["full"] == champion
+    players = [{"player": p, "goalie": plg._is_goalie(p),
+                "club": t.team_name, "nhl_team": "",
+                "line": {"gp": p.games_played, "g": p.goals, "a": p.assists,
+                         "pts": p.goals + p.assists, "w": p.wins,
+                         "l": p.losses, "sv": p.saves,
+                         "sa": p.shots_against, "so": p.shutouts}}
+               for t in teams for p in t.roster]
+    players.sort(key=lambda r: (-r["line"]["pts"], -r["line"]["gp"]))
+    return {"standings": table, "players": players,
+            "recent": [shown(g) for g in games if g.get("played")][:-21:-1],
+            "upcoming": [shown(g) for g in games if not g.get("played")][:20],
+            "bracket": {"rounds": rounds}}
+
+
 def regulation_bonus(league_name: str) -> int:
     """What a win in regulation earns on top of the two points for a win:
     one in the leagues that play for three."""

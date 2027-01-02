@@ -838,12 +838,12 @@ class SettingsScreen(BaseScreen):
             "stats/development update weekly; upgrade any league to "
             "Enhanced for the full daily sim. " + estimate_note())
         detail = getattr(gm, "sim_detail", None) or {}
-        # ECHL and KHL clubs exist only when the career was set up with
+        # Most leagues' clubs exist only when the career was set up with
         # them; otherwise those leagues run with the rest of the world.
+        from managed_leagues import RULES
         clubs_in = {getattr(t, "league_name", "") for t in
                     getattr(getattr(gm, "league", None), "teams", None) or []}
-        managed = ["NHL", "AHL"] + [k for k in ("ECHL", "KHL")
-                                    if k in clubs_in]
+        managed = ["NHL", "AHL"] + [k for k in RULES if k in clubs_in]
         leagues = managed
         for lg in leagues:
             row = QHBoxLayout()

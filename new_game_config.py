@@ -64,6 +64,21 @@ WIZARD_LEAGUES = {
     "KHL":  {"db_name": "KHL", "teams": 22, "country": "Russia",
              "level": 1, "detail_default": "quick",
              "blurb": "Russia's top league. Separate talent pool."},
+    "SHL":  {"db_name": "SHL", "teams": 14, "country": "Sweden",
+             "level": 1, "detail_default": "quick",
+             "blurb": "Sweden's top league. Ten of 14 clubs make the playoffs."},
+    "Liiga":{"db_name": "Liiga", "teams": 17, "country": "Finland",
+             "level": 1, "detail_default": "quick",
+             "blurb": "Finland's top league."},
+    "NL":   {"db_name": "NL", "teams": 14, "country": "Switzerland",
+             "level": 1, "detail_default": "quick",
+             "blurb": "Switzerland's top league, known for its imports."},
+    "DEL":  {"db_name": "DEL", "teams": 14, "country": "Germany",
+             "level": 1, "detail_default": "quick",
+             "blurb": "Germany's top league, with many North Americans."},
+    "CZE":  {"db_name": "CZE", "teams": 14, "country": "Czech Republic",
+             "level": 1, "detail_default": "quick",
+             "blurb": "The Czech Extraliga."},
 }
 
 

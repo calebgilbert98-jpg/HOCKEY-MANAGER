@@ -687,7 +687,10 @@ def _record_quiet_champions(league, state, season: int) -> None:
     the history, once their season is over."""
     if str(season) not in state["seasons"]:
         return
+    import managed_leagues
     for code in LEAGUES:
+        if managed_leagues.is_real(league, code):
+            continue    # league_playoffs keeps its champions
         ls = _league_state(league, code, season)[2]
         if ls.get("champion") or ls.get("reg_done"):
             continue    # simmed: _crown_champion keeps the record
@@ -702,6 +705,18 @@ def _record_quiet_champions(league, state, season: int) -> None:
              "label": _trophy(league, code), "club": champ["club"],
              "club_name": champ["full"], "runner_up": None,
              "date": end.isoformat()})
+    del state["history"][:-_HISTORY_CAP]
+
+
+def record_champion(league, code: str, club: str, runner_up: str,
+                    on_date: date) -> None:
+    """A league with its own clubs crowned a champion."""
+    state = ensure_state(league)
+    state["history"].append(
+        {"season": int(league.season_year), "league": code,
+         "kind": "champion", "label": _trophy(league, code), "club": club,
+         "club_name": club, "runner_up": runner_up,
+         "date": on_date.isoformat()})
     del state["history"][:-_HISTORY_CAP]
 
 
@@ -833,8 +848,12 @@ def detail_for(league, code: str, app=None) -> str:
     Resolution: gm.sim_detail (user setting, saved with the career;
     app is the GameManager in the live tick, or carries one) >
     revolutionary_state['league_detail'] override (headless/MP host)
-    > view_only default. Never raises.
+    > view_only default. Never raises. A league whose clubs are in the
+    career plays its own games, so here it only keeps prospects' stats.
     """
+    import managed_leagues
+    if managed_leagues.is_real(league, code):
+        return "background"
     try:
         from sim_detail_levels import prospect_detail_for
         sim_detail = None

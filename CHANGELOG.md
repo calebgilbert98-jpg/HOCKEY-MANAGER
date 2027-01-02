@@ -4,6 +4,9 @@ All notable changes to Puck Dynasty are documented here. Dates are in
 America/Halifax time.
 
 ## [Unreleased]
+- New leagues to manage in: Sweden's SHL, Finland's Liiga, Switzerland's NL, Germany's DEL and the Czech Extraliga. Tick them under "Leagues you can manage in" when you start a career.
+- Clubs in those leagues, the KHL and the ECHL can't sign free agents who are good enough for the NHL. Outside the ECHL they also can't carry more imports than their league's clubs do.
+- World Leagues shows the real table, players, results and playoffs of a league you can manage in. It used to run a second copy with a different table and champion.
 - Days go by faster. A quickly simulated game takes about a quarter less time, with the same results, and the weekly autosave is quicker. Save files are about a fifth larger.
 - Games simulated in Full detail take about a tenth less time, with the same results.
 - KHL and ECHL careers: the other clubs keep some of their own players each summer and sign new ones, so squads stay full and as strong as before. They take imports only up to the league's usual share. Contracts there just run out: no qualifying offers or offer sheets.

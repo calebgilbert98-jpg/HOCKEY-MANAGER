@@ -111,3 +111,45 @@ def test_clubs_keep_about_half_of_their_own():
     assert 12 <= kept <= 38
     assert kept == sum(p.contract.years_remaining > 0
                        for t in gm.league.teams[:2] for p in t.roster)
+
+
+def test_who_a_club_abroad_cannot_sign():
+    gm = _world()
+    club, nhl = gm.league.teams[0], gm.league.teams[2]
+    star, canadian = _man(1, rating=84), _man(2, nation="Canada")
+    assert "NHL" in lm.refusal(club, star)
+    assert lm.refusal(nhl, star) == ""
+    assert lm.refusal(club, canadian) == ""
+    for i in range(8):
+        club.add_player(_man(500 + i, nation="Canada"), "roster")
+    assert "imports" in lm.refusal(club, canadian)
+    assert lm.refusal(club, _man(3)) == ""
+
+
+def test_a_real_league_has_no_second_copy():
+    import pipeline_leagues as plg
+    gm = _world()
+    code = "SHL"
+    gm.league.schedule = [
+        {"date": date(2026, 9, 19), "home_team": gm.league.teams[0],
+         "away_team": gm.league.teams[1], "league": code, "played": True,
+         "home_score": 3, "away_score": 1},
+        {"date": date(2027, 4, 2), "home_team": gm.league.teams[1],
+         "away_team": gm.league.teams[0], "playoff": True,
+         "series_id": "SHL-2026-01"}]
+    assert ml.is_real(gm.league, code) and not ml.is_real(gm.league, "NL")
+    assert plg.detail_for(gm.league, code) == "background"
+    assert plg.detail_for(gm.league, "NL") != "background"
+    view = ml.season_view(gm.league, code)
+    assert [r["full"] for r in view["standings"]] and \
+        len(view["standings"]) == 2
+    assert view["recent"][0]["score"] == "3-1"
+    assert view["upcoming"][0]["playoff"]
+    assert len(view["players"]) == 20
+
+
+def test_setup_offers_every_managed_league():
+    import new_game_config as config
+    for code in ml.RULES:
+        names = config.preview_team_names(code)
+        assert len(names) == config.WIZARD_LEAGUES[code]["teams"]
