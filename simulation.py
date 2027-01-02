@@ -10076,6 +10076,14 @@ class GameSim:
             pass
         _physicality.check_statement_goal(self, scoring_team, shooter)
         try:
+            import bad_blood
+            _opp = (self.away_team if scoring_team is self.home_team
+                    else self.home_team)
+            bad_blood.goal(self, shooter, scoring_team, _opp,
+                           self._get_on_ice(_opp))
+        except Exception:
+            pass
+        try:
             from matchups import record_goal as _mu_goal
             _mu_goal(self, scoring_team)
         except Exception:

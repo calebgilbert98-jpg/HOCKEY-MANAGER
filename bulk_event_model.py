@@ -1138,6 +1138,7 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
                        "empty_net": kind == "en",
                        "location": location, "grade": grade,
                        "quality": _GRADE_QUALITY[grade]})
+        _circumstance(t, ot).scored(shooter, a_team, d_unit)
         faceoff(t)
         return atk_idx
 

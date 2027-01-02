@@ -11,6 +11,7 @@ The setup's own numbers and the penalty kill that answers it stay in
 tactics.matchup_modifiers.
 """
 import itertools
+import random
 
 #: What each place in a setup asks for, best man for the job in each.
 PLACES = {
@@ -22,9 +23,6 @@ PLACES = {
     "shoot_first": ("point", "point", "shot", "shot", "net"),
     "motion": ("skate", "skate", "skate", "qb", "shot"),
 }
-JOBS = {"qb": "a quarterback", "point": "a point shot", "shot": "a sniper",
-        "net": "a net-front man", "bumper": "a bumper",
-        "skate": "elite skaters"}
 #: (mean, spread) of each job among the men on NHL first units, so a job
 #: everyone is good at doesn't make its setups look better.
 USUAL = {"qb": (.853, .091), "point": (.711, .051), "shot": (.801, .085),
@@ -118,17 +116,6 @@ def fits(team) -> dict:
             for setup, score in scores.items()}
 
 
-def missing(team, setup) -> str:
-    """The place this setup is weakest in, in words, or ""."""
-    men = [(p, jobs_of(p)) for p in first_unit(team)][:5]
-    if len(men) < 5 or setup not in PLACES:
-        return ""
-    by_id = {id(p): jobs for p, jobs in men}
-    place, man = min(_seated(men, PLACES[setup])[1],
-                     key=lambda seat: by_id[id(seat[1])][seat[0]])
-    return JOBS[place] if by_id[id(man)][place] < -.4 else ""
-
-
 # --- what the last weeks left behind ----------------------------------------
 
 def remember(team, goals, chances) -> None:
@@ -138,12 +125,104 @@ def remember(team, goals, chances) -> None:
         room = team.dressing_room = {}
     log = list(room.get("pp_log") or [])
     log.append([int(goals or 0), int(chances or 0)])
+    import tactics
+    setup = tactics.team_tactics(team).get("pp", "umbrella")
+    tried = room.setdefault("pp_tried", {})
+    row = tried.setdefault(setup, [0, 0])
+    row[0] += int(goals or 0)
+    row[1] += int(chances or 0)
+    if row[1] > 160:            # last season's news counts for less
+        row[:] = [row[0] // 2, row[1] // 2]
     room["pp_log"] = log[-RECENT:]
     men = sorted(str(getattr(p, "id", "")) for p in first_unit(team))
     last = room.get("pp_unit") or {}
     same = len(set(men) & set(last.get("men") or ()))
     room["pp_unit"] = {"men": men, "games": int(
         last.get("games", 0) or 0) + 1 if same >= 4 else 1}
+
+
+#: Chances a coach wants to see before he judges a setup, and the rates
+#: he calls failing and working.
+ENOUGH, FAILING, WORKING = 30, .14, .21
+
+
+def _coach_eye(coach) -> float:
+    """0-1: how much of the match between men and setup he can see."""
+    values = [v for v in (getattr(coach, a, None) for a in (
+        "tactical_knowledge", "tactics", "overall")) if isinstance(
+            v, (int, float))]
+    return max(0.0, min(1.0, ((values[0] if values else 65) - 50) / 45.0))
+
+
+def _next_setup(team, coach, now, rng) -> str:
+    """What he tries instead: what has worked here, what he likes, what
+    he thinks he sees, and a good deal of guessing."""
+    import tactics
+    room = team.dressing_room
+    likes = tactics.ensure_coach_tactics(coach, team).get("pp")
+    eye, suits = _coach_eye(coach), fits(team)
+    best = None
+    for setup in PLACES:
+        if setup == now:
+            continue
+        goals, chances = (room.get("pp_tried") or {}).get(setup, (0, 0))
+        score = ((goals + 6.0) / (chances + 30.0) - .20
+                 + (.05 if setup == likes else 0.0)
+                 + .5 * eye * suits.get(setup, 0.0) + rng.gauss(0, .045))
+        if best is None or score > best[0]:
+            best = (score, setup)
+    return best[1]
+
+
+def coach_decides(team, rng=None) -> str:
+    """After a game, when the coach owns the whiteboard: does he change
+    the power play? He goes by results, not by what should work. A new
+    man changes what was failing under the last one even if it suits the
+    players on paper. Returns the new setup or ""."""
+    import tactics
+    if tactics.get_tactics_control(team) != "coach":
+        return ""
+    coach = tactics._coach_for(team)
+    if coach is None:
+        return ""
+    rng = rng or random
+    room = team.dressing_room
+    now = tactics.team_tactics(team).get("pp", "umbrella")
+    who, was = str(getattr(coach, "id", "")), room.get("pp_coach")
+    room["pp_coach"] = who
+    goals, chances = (room.get("pp_tried") or {}).get(now, (0, 0))
+    rate = goals / chances if chances else USUAL_RATE
+    fresh = was is not None and was != who
+    if fresh:
+        likes = tactics.ensure_coach_tactics(coach, team).get("pp")
+        if chances < 12:
+            go = False                      # his own already, or no record
+        elif rate < .17:
+            go = rng.random() < .85
+        else:                               # it works: some men still must
+            go = likes != now and rate < .24 and rng.random() < .35
+    else:
+        go = chances >= ENOUGH and rate < FAILING and rng.random() < .15
+    if not go:
+        return ""
+    new = _next_setup(team, coach, now, rng)
+    if not tactics.set_team_system(team, "pp", new, mid_game=True):
+        return ""
+    room["pp_change"] = {"from": now, "to": new, "goals": goals,
+                         "chances": chances, "new_coach": fresh,
+                         "coach": getattr(coach, "full_name", None)
+                         or getattr(coach, "name", "The coach")}
+    return new
+
+
+def results(team) -> dict:
+    """What anybody can see: {"last": [goals, chances], "tried": {setup:
+    [goals, chances]}, "change": {...} or None}."""
+    room = getattr(team, "dressing_room", None) or {}
+    log = room.get("pp_log") or []
+    return {"last": [sum(g for g, _ in log), sum(c for _, c in log)],
+            "games": len(log), "tried": dict(room.get("pp_tried") or {}),
+            "change": room.get("pp_change")}
 
 
 def _form(room) -> float:
@@ -155,6 +234,9 @@ def _form(room) -> float:
 
 def reading(team, home=None) -> list:
     """[(share, words)] for everything about tonight, the biggest first.
+    For the engines and the tests. Never shown in the game: whether a
+    setup works is for the coach and the GM to find out from results
+    (Chris, 2027-01-02).
     home: True, False, or None when there is no game."""
     import reputation_system as rs
     import tactics
@@ -164,10 +246,8 @@ def reading(team, home=None) -> list:
     room = getattr(team, "dressing_room", None) or {}
     parts = []
     fit = fits(team).get(setup, 0.0)
-    lacks = missing(team, setup) if fit < 0 else ""
     parts.append((fit, "The setup suits these five" if fit >= 0 else
-                  "The setup doesn't suit these five"
-                  + (f": it needs {lacks}" if lacks else "")))
+                  "The setup doesn't suit these five"))
     known = _num(team, "tactics_familiarity", 85)
     parts.append((_clamp((known - 85) / 100 * .08, KNOW_HOW),
                   "They know it by heart" if known >= 85

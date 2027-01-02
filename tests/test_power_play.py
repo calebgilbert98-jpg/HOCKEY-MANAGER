@@ -143,9 +143,79 @@ def test_every_setup_has_its_own_shape_on_the_ice():
     assert len(set(shapes.values())) == len(pp.PLACES)
 
 
-def test_the_tactics_page_says_why(game):
+def test_the_tactics_page_shows_results_and_never_the_answer(clubs):
+    """Chris, 2027-01-02: it is up to the coach, the user and the other
+    GMs to figure out what works."""
     from native_ui.screens.tactics import power_play_lines
-    lines = power_play_lines(game.user_team)
-    assert "First unit" in lines[0] and "average club" in lines[1]
-    for p in pp.first_unit(game.user_team):
-        assert p.last_name in lines[0].replace("&#x27;", "'")
+    team = clubs[5]
+    ensure_dressing_room_fields(team)
+    for k in ("pp_log", "pp_tried", "pp_change"):
+        team.dressing_room.pop(k, None)
+    assert "No games" in power_play_lines(team)[1]
+    for _ in range(4):
+        pp.remember(team, 1, 4)
+    text = " ".join(power_play_lines(team))
+    assert "4 for 16" in text and "25%" in text
+    for word in ("suit", "get along", "average club", "+", "Calm"):
+        assert word not in text
+
+
+@pytest.fixture()
+def club(clubs):
+    team = clubs[7]
+    room = ensure_dressing_room_fields(team)
+    for k in list(room):
+        if k.startswith("pp_"):
+            room.pop(k)
+    team.tactics_control = "coach"
+    tactics.ensure_team_tactics(team)
+    return team
+
+
+def _played(team, goals, chances, coach):
+    setup = tactics.team_tactics(team)["pp"]
+    team.dressing_room["pp_tried"] = {setup: [goals, chances]}
+    team.dressing_room["pp_coach"] = coach
+    return setup
+
+
+def test_a_coach_changes_what_fails_and_keeps_what_works(club):
+    me = str(tactics._coach_for(club).id)
+    now = _played(club, 12, 45, me)
+    rng = random.Random(3)
+    assert not any(pp.coach_decides(club, rng) for _ in range(60))
+    _played(club, 1, 12, me)        # too early to tell
+    assert not any(pp.coach_decides(club, rng) for _ in range(60))
+    _played(club, 3, 45, me)
+    new = next(filter(None, (pp.coach_decides(club, rng)
+                             for _ in range(60))))
+    assert new != now and tactics.team_tactics(club)["pp"] == new
+    assert club.dressing_room["pp_change"]["new_coach"] is False
+
+
+def test_a_new_coach_changes_a_failing_setup_even_if_it_suits_them(club):
+    suits = pp.fits(club)
+    best = max(suits, key=suits.get)
+    switched = 0
+    for seed in range(40):
+        club.tactics["pp"] = best
+        _played(club, 3, 30, "the man they fired")
+        new = pp.coach_decides(club, random.Random(seed))
+        switched += bool(new)
+        assert new != best
+    assert switched >= 28
+
+
+def test_coaches_guess_so_they_do_not_all_find_the_answer(club):
+    coach = tactics._coach_for(club)
+    picks = {pp._next_setup(club, coach, "umbrella", random.Random(n))
+             for n in range(40)}
+    assert len(picks) >= 3
+
+
+def test_your_whiteboard_stays_yours(club):
+    club.tactics_control = "gm"
+    _played(club, 0, 60, "somebody else")
+    assert not any(pp.coach_decides(club, random.Random(n))
+                   for n in range(50))
+    club.tactics_control = "coach"

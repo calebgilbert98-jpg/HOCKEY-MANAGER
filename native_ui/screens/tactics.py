@@ -87,39 +87,38 @@ _ACRONYMS = {"pp": "PP", "pk": "PK", "nhl": "NHL", "ahl": "AHL",
 
 
 def power_play_lines(team):
-    """Who starts the power play, how it stands today and why, and the
-    setup that suits these men best."""
+    """Who starts the power play and what it has done. No verdict: if it
+    is failing, the coach and the GM work out why (Chris, 2027-01-02)."""
     import html
     import power_play
+
+    def line(goals, chances):
+        return (f"<b>{goals} for {chances}</b>"
+                + (f", {100 * goals / chances:.0f}%" if chances else ""))
     men = power_play.first_unit(team)
     if len(men) < 4:
         return []
     names = ", ".join(html.escape(str(getattr(p, "last_name", "") or getattr(
         p, "full_name", "?"))) for p in men)
-    why = []
-    for share, words in power_play.reading(team):
-        if abs(share) >= .005 and len(why) < 4:
-            col = GOOD if share > 0 else BAD
-            why.append(f"{html.escape(words)} "
-                       f"<span style='color:{col};'>{share * 100:+.0f}%</span>")
-    total = (power_play.edge(team) - 1) * 100
-    col = GOOD if total >= .5 else BAD if total <= -.5 else DIM
-    lines = [f"First unit: <b>{names}</b>",
-             ("Right now: about the same as an average club"
-              if col == DIM else
-              f"Right now: <b style='color:{col};'>{total:+.0f}%</b> "
-              "scoring chances next to an average club")
-             + (". " + " · ".join(why) if why else "")]
-    suits = power_play.fits(team)
-    now = _tx.team_tactics(team).get("pp")
-    if suits:
-        best = max(suits, key=suits.get)
-        if best == now:
-            lines.append("No setup suits these five better.")
-        elif suits[best] - suits.get(now, 0) >= .01:
-            lines.append(
-                f"These five suit <b>{html.escape(_system_name('pp', best))}"
-                f"</b> better: {(suits[best] - suits.get(now, 0)) * 100:+.0f}%")
+    lines = [f"First unit: <b>{names}</b>"]
+    seen = power_play.results(team)
+    if not seen["games"]:
+        return lines + ["No games on record with this unit yet."]
+    lines.append(f"Last {seen['games']} games: {line(*seen['last'])}"
+                 if seen["games"] > 1 else
+                 f"Last game: {line(*seen['last'])}")
+    if seen["tried"]:
+        lines.append("By setup: " + " · ".join(
+            f"{html.escape(_system_name('pp', k))} {line(*v)}"
+            for k, v in sorted(seen["tried"].items(),
+                               key=lambda kv: -kv[1][1])))
+    change = seen["change"]
+    if change and change["to"] == _tx.team_tactics(team).get("pp"):
+        lines.append(
+            f"{html.escape(str(change['coach']))} "
+            + ("came in and " if change["new_coach"] else "")
+            + f"switched from {html.escape(_system_name('pp', change['from']))}"
+            f" after it went {change['goals']} for {change['chances']}.")
     return lines
 
 

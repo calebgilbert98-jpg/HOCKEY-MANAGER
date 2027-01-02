@@ -653,6 +653,12 @@ def process_postgame(sim: Any, home: Any, away: Any,
         out["stories"] = record_stories(home, away, home_score,
                                         away_score, went_ot, shootout,
                                         sim, rivalries, ledger)
+        from bad_blood import untold
+        for text in untold(rivalries, home, away):
+            out["stories"].append({
+                "kind": "bad_blood", "text": text,
+                "home": _team_name(home), "away": _team_name(away),
+                "involved": (_team_name(home), _team_name(away))})
         out["moments"] = log_player_moments(sim, home, away, home_score,
                                             away_score, game_date=game_date,
                                             is_playoff=is_playoff)

@@ -11422,6 +11422,7 @@ NHL League Office""",
                     power_play.remember(
                         _t, _ts.get('power_play_goals', 0),
                         _ts.get('power_play_opportunities', 0))
+                    power_play.coach_decides(_t)
                     for _k in ('power_play_goals',
                                'power_play_opportunities',
                                'penalty_kill_opportunities',

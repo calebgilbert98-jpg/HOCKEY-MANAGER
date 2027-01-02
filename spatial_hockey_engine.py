@@ -2374,6 +2374,10 @@ class SpatialHockeySim:
                    x=shooter.x+100.0, y=shooter.y+42.5,
                    goalie=goalie.player if goalie else None,
                    assists=[a.player for a in assists])
+        night, told = self._context(), len(self.fight_night.story)
+        night.scored(shooter.player, self._team(side),
+                     [a.player for a in self.on_ice(opp)])
+        self.game_log.extend(text for _, text in night.story[told:])
         # Tied it with the goalie pulled: restore.
         if self.home_score == self.away_score and self.coach[side]["goalie_pull"]:
             self.pull_goalie(side, False)

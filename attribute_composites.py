@@ -695,6 +695,9 @@ def circumstance_shift(player, key, sim=None, team=None, energy=None):
         if sim is not None:
             # --- the moment, and the man ---
             shift += _moment_shift(player, kind, sim)
+            if getattr(sim, "_under_skin", None):
+                from bad_blood import skin_shift
+                shift += skin_shift(sim, player, kind)
             # --- score state + clock (attack and defence only) ---
             try:
                 # late game? GameSim: clock counts down from 1200. QuickSim:
