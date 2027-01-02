@@ -158,36 +158,49 @@ class RecordBook(QWidget):
         return broken
 
     def _card(self, label, record, man, now, left):
-        card = QFrame()
-        card.setObjectName("tile")
-        lay = QVBoxLayout(card)
-        lay.setContentsMargins(14, 8, 14, 10)
-        lay.setSpacing(4)
-        top = QHBoxLayout()
-        words = QVBoxLayout()
-        words.setSpacing(0)
-        for text, tone, px, weight in (
-                (label, "muted", 12, 600),
-                (str(record.get("player") or "?"), "text_strong", 15, 800),
-                (str(record.get("season") or "Career"), "muted", 12, 500)):
-            lab = QLabel(text)
-            style_text(lab, tone, px, weight)
-            words.addWidget(lab)
-        top.addLayout(words, 1)
-        big = QLabel(f"{int(record['value']):,}")
-        style_text(big, "gold", 30, 800)
-        top.addWidget(big)
-        lay.addLayout(top)
-        share = now / max(1, record["value"])
-        if man is None or (label == "Games" and share < 0.25):
-            none = QLabel("Nobody on the roster is close.")
-            style_text(none, "muted", 12)
-            lay.addWidget(none)
-        else:
-            say, tone = chase_words(record, man, now, left)
-            lay.addWidget(man_row(man, f"{now:,}. {say}", tone,
-                                  self._open))
-            lay.addWidget(bar(share, tone if tone in ("gold", "good")
-                              else "accent"))
-        lay.addStretch()
-        return card
+        near = man is not None and not (
+            label == "Games" and now < record["value"] * 0.25)
+        return record_card(label, record, man if near else None, now, left,
+                           self._open)
+
+
+def record_card(label, record, man, now, left, open_player, nobody=(
+        "Nobody on the roster is close."), notes=()):
+    """Who holds it, by how much, and the man nearest to taking it."""
+    card = QFrame()
+    card.setObjectName("tile")
+    lay = QVBoxLayout(card)
+    lay.setContentsMargins(14, 8, 14, 10)
+    lay.setSpacing(4)
+    top = QHBoxLayout()
+    words = QVBoxLayout()
+    words.setSpacing(0)
+    for text, tone, px, weight in (
+            (label, "muted", 12, 600),
+            (str(record.get("player") or "?"), "text_strong", 15, 800),
+            (str(record.get("season") or "Career"), "muted", 12, 500)):
+        lab = QLabel(text)
+        style_text(lab, tone, px, weight)
+        words.addWidget(lab)
+    top.addLayout(words, 1)
+    value = record["value"]
+    big = QLabel(f"{value:,}")
+    style_text(big, "gold", 30, 800)
+    top.addWidget(big)
+    lay.addLayout(top)
+    for text in notes:
+        lab = QLabel(text)
+        lab.setWordWrap(True)
+        style_text(lab, "text_soft", 12)
+        lay.addWidget(lab)
+    if man is not None:
+        say, tone = chase_words(record, man, now, left)
+        lay.addWidget(man_row(man, f"{now:,}. {say}", tone, open_player))
+        lay.addWidget(bar(now / max(1, value), tone if tone in (
+            "gold", "good") else "accent"))
+    elif nobody:
+        none = QLabel(nobody)
+        style_text(none, "muted", 12)
+        lay.addWidget(none)
+    lay.addStretch()
+    return card

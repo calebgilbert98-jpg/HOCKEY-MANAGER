@@ -7270,7 +7270,8 @@ class MainWindow(QMainWindow):
         tabs = getattr(stats, "tabs", None)
         if tabs is not None:
             for i in range(tabs.count()):
-                if "record" in tabs.tabText(i).lower():
+                if "record" in tabs.tabText(i).lower() \
+                        and tabs.isTabVisible(i):
                     tabs.setCurrentIndex(i)
                     break
 

@@ -30,7 +30,8 @@ Game methods / systems used (all real, same as the web bridge called):
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QSlider,
     QDoubleSpinBox, QComboBox, QLineEdit, QGroupBox, QTabWidget,
-    QScrollArea, QWidget, QCheckBox, QTableWidget, QTableWidgetItem,
+    QFrame, QGridLayout, QScrollArea, QWidget, QCheckBox, QTableWidget,
+    QTableWidgetItem,
     QHeaderView, QMessageBox,
 )
 import importlib  # R18: deferred Tk-module imports use importlib.import_module
@@ -38,7 +39,8 @@ import importlib  # R18: deferred Tk-module imports use importlib.import_module
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QIntValidator
 
-from .base import BaseScreen, clear_layout, designed_empty_state
+from .base import (
+    BaseScreen, avatar_icon, clear_layout, designed_empty_state)
 from .contract_negotiation import offer_outcome_text
 from native_ui.safe import safe_call
 from native_ui.dialogs import modal
@@ -394,41 +396,29 @@ def _compare_rows(game, pids):
     return out
 
 
-def _market_data(game, rows=None):
-    """Market overview: counts, top available by position, avg asking.
-    ``rows``: {player id: _fa_row} already worked out for the list."""
-    try:
-        pool = _fa_pool(game)
-        by_pos, by_type = {}, {"UFA": 0, "RFA": 0}
-        total_ask, n_ask = 0, 0
-        top = []
-        for p in pool:
-            try:
-                d = (rows or {}).get(str(getattr(p, "id", ""))) \
-                    or _fa_row(game, p)
-                pos = d.get("position") or "?"
-                by_pos[pos] = by_pos.get(pos, 0) + 1
-                ft = d.get("fa_type") or "FA"
-                if ft in by_type:
-                    by_type[ft] += 1
-                ask = d.get("ask") or 0
-                if ask:
-                    total_ask += ask
-                    n_ask += 1
-                top.append(d)
-            except Exception:
-                continue
-        top.sort(key=lambda d: d.get("overall", 0), reverse=True)
-        return {
-            "total": len(pool),
-            "by_position": by_pos,
-            "by_type": by_type,
-            "avg_ask": int(total_ask / n_ask) if n_ask else 0,
-            "top_available": top[:10],
-        }
-    except Exception:
-        return {"total": 0, "by_position": {}, "by_type": {},
-                "avg_ask": 0, "top_available": []}
+MARKET_GROUPS = [("C", "Centres"), ("LW", "Left wings"),
+                 ("RW", "Right wings"), ("LD", "Left defence"),
+                 ("RD", "Right defence"), ("G", "Goalies")]
+
+
+def _market_data(rows):
+    """What is out there, by position, and who is cheap for what he is.
+    ``rows``: the list's own rows (_fa_row), so the two always agree."""
+    groups = {}
+    for d in rows:
+        groups.setdefault(d.get("pos_short") or "?", []).append(d)
+    for g in groups.values():
+        g.sort(key=lambda d: (-d["overall"], d["ask"]))
+    asks = [d["ask"] for d in rows if d["ask"]]
+    best = sorted(rows, key=lambda d: (-d["overall"], d["ask"]))[:60]
+    return {
+        "total": len(rows),
+        "ufa": sum(d.get("fa_type") == "UFA" for d in rows),
+        "rfa": sum(d.get("fa_type") == "RFA" for d in rows),
+        "avg_ask": sum(asks) // len(asks) if asks else 0,
+        "groups": groups,
+        "cheap": sorted((d for d in best if d["ask"]),
+                        key=lambda d: (d["ask"], -d["overall"]))[:6]}
 
 
 # ---------------------------------------------------------------------------
@@ -1566,19 +1556,21 @@ class FreeAgentsScreen(BaseScreen):
         ml = QVBoxLayout(mtab)
         ml.setSpacing(10)
         ml.setContentsMargins(0, 0, 0, 0)
-        mrow1 = QHBoxLayout()
-        self._mk_size = self._market_card("Market Size")
-        self._mk_ask = self._market_card("Avg Asking")
-        mrow1.addWidget(self._mk_size, 1)
-        mrow1.addWidget(self._mk_ask, 1)
-        ml.addLayout(mrow1)
-        mrow2 = QHBoxLayout()
-        self._mk_pos = self._market_card("By Position")
-        self._mk_top = self._market_card("Top Available")
-        mrow2.addWidget(self._mk_pos, 1)
-        mrow2.addWidget(self._mk_top, 1)
-        ml.addLayout(mrow2)
-        ml.addStretch()
+        self._mk_say = QLabel("")
+        self._mk_say.setWordWrap(True)
+        style_text(self._mk_say, "text_soft", 13)
+        ml.addWidget(self._mk_say)
+        area = QScrollArea()
+        area.setWidgetResizable(True)
+        area.setFrameShape(QFrame.NoFrame)
+        host = QWidget()
+        self._mk_grid = QGridLayout(host)
+        self._mk_grid.setContentsMargins(0, 0, 4, 0)
+        self._mk_grid.setSpacing(10)
+        for c in range(3):
+            self._mk_grid.setColumnStretch(c, 1)
+        area.setWidget(host)
+        ml.addWidget(area, 1)
         return mtab
 
     def _make_pills(self, keys, on_change, labels=None):
@@ -1601,14 +1593,47 @@ class FreeAgentsScreen(BaseScreen):
             row.addWidget(b)
         return box
 
-    def _market_card(self, heading):
-        card = QGroupBox(heading)
+    def _market_card(self, heading, note, rows, tail=""):
+        from .history_book import man_row
+        card = QFrame()
+        card.setObjectName("tile")
         lay = QVBoxLayout(card)
+        lay.setContentsMargins(14, 10, 14, 10)
         lay.setSpacing(4)
+        top = QHBoxLayout()
+        head, says = QLabel(heading), QLabel(note)
+        style_text(head, "text_strong", 15, 700)
+        style_text(says, "muted", 12)
+        top.addWidget(head)
+        top.addStretch()
+        top.addWidget(says)
+        lay.addLayout(top)
+        for d in rows:
+            row = QHBoxLayout()
+            row.addWidget(man_row(
+                d["player"], f"{d['overall']} overall, asking "
+                f"{_fmt_money(d['ask'])}", "text_soft",
+                self._show_man, 40), 1)
+            offer = QPushButton("Offer")
+            offer.clicked.connect(
+                lambda _=False, pid=d["id"]: self.open_offer(pid))
+            row.addWidget(offer)
+            lay.addLayout(row)
+        if not rows:
+            none = QLabel("Nobody.")
+            style_text(none, "muted", 12)
+            lay.addWidget(none)
+        if tail:
+            foot = QLabel(tail)
+            style_text(foot, "muted", 12)
+            lay.addWidget(foot)
+        lay.addStretch()
         return card
 
-    def _card_body(self, card):
-        clear_layout(card.layout())
+    def _show_man(self, player):
+        show = getattr(self.main_window, "show_player", None)
+        if callable(show):
+            show(player)
 
     # -- players tab ----------------------------------------------------
 
@@ -1793,6 +1818,9 @@ class FreeAgentsScreen(BaseScreen):
             row = QHBoxLayout(card)
             row.setSpacing(10)
             row.addWidget(self._ovr_badge(s["overall"]))
+            face = QLabel()
+            face.setPixmap(avatar_icon(s["staff"], size=44).pixmap(44, 44))
+            row.addWidget(face)
             info = QVBoxLayout()
             info.setSpacing(2)
             name = QLabel(s["name"])
@@ -1823,52 +1851,64 @@ class FreeAgentsScreen(BaseScreen):
     # -- market tab -----------------------------------------------------
 
     def _render_market(self):
-        d = _market_data(self.game, {
-            str(r.get("id") or ""): r
-            for r in getattr(self, "_fa_rows", None) or []})
-        for card, key in ((self._mk_size, "size"), (self._mk_ask, "ask"),
-                          (self._mk_pos, "pos"), (self._mk_top, "top")):
-            self._card_body(card)
-            lay = card.layout()
-            if key == "size":
-                big = QLabel(str(d["total"]))
-                f = big.font()
-                f.setPointSize(28)
-                f.setBold(True)
-                big.setFont(f)
-                lay.addWidget(big)
-                lay.addWidget(QLabel(
-                    f"{d['by_type'].get('UFA', 0)} UFA · "
-                    f"{d['by_type'].get('RFA', 0)} RFA"))
-            elif key == "ask":
-                big = QLabel(_fmt_money(d["avg_ask"]) + "/yr")
-                f = big.font()
-                f.setPointSize(28)
-                f.setBold(True)
-                big.setFont(f)
-                lay.addWidget(big)
-                lay.addWidget(QLabel("average asking price"))
-            elif key == "pos":
-                for pos, count in sorted(d["by_position"].items(),
-                                         key=lambda kv: kv[1],
-                                         reverse=True):
-                    r = QHBoxLayout()
-                    r.addWidget(QLabel(pos), 1)
-                    r.addWidget(QLabel(str(count)))
-                    w = QWidget()
-                    w.setLayout(r)
-                    lay.addWidget(w)
-                if not d["by_position"]:
-                    lay.addWidget(QLabel("—"))
-            else:
-                for p in d["top_available"]:
-                    lab = QLabel(
-                        f"{p['name']}  ({p['position']} · {p['overall']} OVR) "
-                        f"— {_fmt_money(p['ask'])}/yr")
-                    lab.setWordWrap(True)
-                    lay.addWidget(lab)
-                if not d["top_available"]:
-                    lay.addWidget(QLabel("—"))
+        d = _market_data(getattr(self, "_fa_rows", None) or [])
+        clear_layout(self._mk_grid)
+        self._mk_say.setText(
+            f"{d['total']:,} men without a club: {d['ufa']:,} free to sign "
+            f"anywhere, {d['rfa']:,} whose old club can match. The average "
+            f"man asks {_fmt_money(d['avg_ask'])} a year." if d["total"]
+            else "Nobody is without a club today.")
+        team = _user_team(self.game)
+        for i, (pos, label) in enumerate(MARKET_GROUPS):
+            rows = d["groups"].get(pos, [])
+            own = sorted((_player_ovr(p, team) for p in
+                          getattr(team, "roster", None) or []
+                          if _pos_str(p) == pos), reverse=True)
+            tail = ("You have nobody there." if not own else
+                    f"Yours: {', '.join(str(int(v)) for v in own[:5])}")
+            self._mk_grid.addWidget(self._market_card(
+                label, f"{len(rows)} available", rows[:3], tail),
+                i // 3, i % 3)
+        for c, part in enumerate((d["cheap"][:3], d["cheap"][3:])):
+            if part:
+                self._mk_grid.addWidget(self._market_card(
+                    "Good for the money" if not c else "And these",
+                    "the cheapest of the best sixty", part), 2, c)
+        if d["cheap"]:
+            self._mk_grid.addWidget(self._needs_card(team), 2, 2)
+        self._mk_grid.setRowStretch(3, 1)
+
+    def _needs_card(self, team):
+        """Where you are thinnest, in the same six groups."""
+        card = QFrame()
+        card.setObjectName("tile")
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(14, 10, 14, 10)
+        head = QLabel("Your room")
+        style_text(head, "text_strong", 15, 700)
+        lay.addWidget(head)
+        import salary_cap_system
+        cap = safe_call(lambda: salary_cap_system.cap_breakdown(team)["space"],
+                        None, context="free_agents/room_cap")
+        men = list(getattr(team, "roster", None) or [])
+        count = {pos: sum(_pos_str(p) == pos for p in men)
+                 for pos, _l in MARKET_GROUPS}
+        want = {"C": 4, "LW": 4, "RW": 4, "LD": 3, "RD": 3, "G": 2}
+        short = [label.lower() for pos, label in MARKET_GROUPS
+                 if count[pos] < want[pos]]
+        for text in (
+                f"{len(men)} men on the roster",
+                "" if cap is None else f"{_fmt_money(abs(cap))} "
+                f"{'under' if cap >= 0 else 'over'} the cap",
+                "Short of: " + ", ".join(short) if short else
+                "Every position is covered"):
+            if text:
+                lab = QLabel(text)
+                lab.setWordWrap(True)
+                style_text(lab, "text_soft", 13)
+                lay.addWidget(lab)
+        lay.addStretch()
+        return card
 
     # -- actions --------------------------------------------------------
 

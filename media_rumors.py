@@ -953,7 +953,7 @@ def get_impact_players(game_manager=None, league=None, deadline_manager=None,
             return
         ovr = _ovr(p)
         value = "High" if ovr >= 86 else ("Medium" if ovr >= 80 else "Low")
-        found[pid] = {"name": _pname(p), "pos": _pos_str(p),
+        found[pid] = {"id": pid, "name": _pname(p), "pos": _pos_str(p),
                       "team": _team_code(team), "status": status,
                       "value": value, "_ovr": ovr, "_rank": rank}
 

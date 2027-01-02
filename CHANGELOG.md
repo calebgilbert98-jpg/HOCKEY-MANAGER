@@ -22,6 +22,13 @@ America/Halifax time.
 - Season Wrapped tells the season so far until the cards are ready: every game, your best and worst nights, runs, months, and the clubs that have your number.
 - Decision Journal is one page: who got whom, with faces, what each man was then and what he has done since. Homegrown shows your young players until your first draft.
 - Training Camp no longer shows two empty tabs outside camp.
+- NHL records are cards: who holds each one, and the man closest to it now.
+- Scouting: each scout has a card with his face, his eye for now and for later, where he is looking, and the boys he has written up highest.
+- Free agents: Market Overview has the three best men at each position with what they ask, next to what you have there. Staff have faces.
+- Deadline shows who could be had, who is buying and selling with their cap room, and who got what in every deal.
+- Fixed: the trade block's Other Teams tab was always empty. It lists every man the other clubs would move, why, and how many clubs are asking. Interest shows which clubs want which of your men, and turning a club away now sticks.
+- Season Flow: your next game, one row of jumps, and the year's big dates, which you can click to play through to.
+- Standings: Divisions fits the page, with each race drawn as points.
 - Removed the "Maximum news items" setting, which hid all but ten stories.
 - Season Summary opens on your own season: portraits of your leaders, every game as a picture, and every man's numbers. Awards shows who leads each trophy race today. Leaders go ten deep.
 - Morale: Injuries also lists who is most likely to get hurt next. Rivalries shows this season's games, the next meeting and the league's feuds. Coach hiring shows your whole staff and whose job is shaky elsewhere.

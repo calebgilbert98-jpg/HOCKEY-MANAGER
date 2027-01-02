@@ -36,13 +36,17 @@ Game methods used (all real, same as the web bridge called):
 from datetime import date, datetime
 
 from PySide6.QtWidgets import (
-    QDialog, QFrame, QGroupBox, QHBoxLayout, QLabel, QListWidget,
-    QMessageBox, QPushButton, QScrollArea, QTabWidget, QVBoxLayout,
+    QDialog, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QListWidget,
+    QPushButton, QScrollArea, QTabWidget, QVBoxLayout,
     QWidget,
 )
 from PySide6.QtCore import Qt, QTimer
 
-from .base import BaseScreen
+from .base import (
+    BaseScreen, avatar_icon, clear_layout, left_click, team_icon)
+from .history_book import man_row
+from native_ui.widgets.conversation import tidy
+from native_ui.widgets.league_dots import ordinal
 from native_ui.safe import safe_call
 from native_ui.dialogs import modal
 from expansion_live import NHL
@@ -242,7 +246,7 @@ def _market(game, league, gm):
         for ip in mr.get_impact_players(game_manager=gm, league=league,
                                         count=8) or []:
             impact.append({
-                "name": ip.get("name", "?"),
+                "id": ip.get("id"), "name": ip.get("name", "?"),
                 "pos": ip.get("pos", ""),
                 "team": ip.get("team", ""),
                 "status": ip.get("status", ""),
@@ -251,21 +255,20 @@ def _market(game, league, gm):
     except Exception:
         pass
 
+    dd = _deadline_date(league)
     recent_deals = []
-    try:
-        hist = (safe_call(lambda: list(getattr(gm, "trade_history", None)
-                                       or []), [],
-                          context="deadline/market/trade_history")
-                or [])
-        for ct in reversed(hist[-8:]):
-            s = safe_call(lambda: str(getattr(ct, "summary", "") or ""), "",
-                          context="deadline/market/deal_summary")
-            d = safe_call(lambda: str(getattr(ct, "date", "") or ""), "",
-                          context="deadline/market/deal_date")
-            if s:
-                recent_deals.append({"summary": s, "date": d})
-    except Exception:
-        pass
+    if dd is not None:
+        for e in reversed(safe_call(
+                lambda: list(league.decision_journal or []), [],
+                context="deadline/market/journal") or []):
+            try:
+                day = date.fromisoformat(str(e.get("date"))[:10])
+            except (TypeError, ValueError):
+                continue
+            if e.get("kind") == "trade" and 0 <= (dd - day).days <= 14:
+                recent_deals.append(e)
+            if len(recent_deals) == 8:
+                break
     return {"buyers": buyers, "sellers": sellers, "impact": impact,
             "recent_deals": recent_deals}
 
@@ -410,65 +413,6 @@ def _fire_sale(game):
     if skipped:
         msg += f" ({skipped} already listed or on cooldown.)"
     return {"ok": True, "listed": listed, "skipped": skipped, "message": msg}
-
-
-def _movement_data(game):
-    """Player movement tracker data.
-
-    Real deadline-day stats from TradeDeadlineManager.get_deadline_summary()
-    plus the raw trade_activity_log (the deal-by-deal record mainline's
-    recent-trades list renders). Honest "--" when a stat is not yet known.
-    Never raises.
-    """
-    dm = _deadline_manager(game)
-
-    def _fmt(value, money=False):
-        if value is None:
-            return "--"
-        try:
-            if money and not int(value):
-                return "--"
-        except Exception:
-            return "--"
-        return f"${int(value)}M" if money else str(value)
-
-    stats, log = {}, []
-    if dm is not None:
-        summary = safe_call(lambda: dm.get_deadline_summary(), {},
-                            context="deadline/tracker/summary") or {}
-        stats = summary.get("statistics", {}) or {}
-        log = (safe_call(lambda: list(getattr(dm, "trade_activity_log",
-                                              None) or []), [],
-                         context="deadline/tracker/log")
-               or [])
-    deals = []
-    for entry in reversed(log[-15:]):
-        teams = safe_call(lambda: list(entry.get("teams_involved", []) or []),
-                          [], context="deadline/tracker/entry_teams")
-        teams = [t for t in teams if t]
-        stamp = entry.get("timestamp")
-        try:
-            stamp = (stamp.strftime("%H:%M") if hasattr(stamp, "strftime")
-                     else str(stamp or ""))
-        except Exception:
-            stamp = ""
-        count = safe_call(lambda: int(entry.get("players_count", 0) or 0),
-                          0, context="deadline/tracker/entry_count")
-        ttype = str(entry.get("trade_type", "standard") or "standard")
-        tid = str(entry.get("trade_id", "") or "")
-        label = (" ↔ ".join(teams) if teams else "Deal")
-        detail = f"{label} — {count} player{'s' if count != 1 else ''} ({ttype})"
-        if tid:
-            detail = f"[{tid}] {detail}"
-        if stamp:
-            detail += f" · {stamp}"
-        deals.append(detail)
-    return {
-        "players_moved": _fmt(stats.get("players_moved")),
-        "total_trades": _fmt(stats.get("total_trades")),
-        "biggest_deal": _fmt(stats.get("biggest_deal_value"), money=True),
-        "deals": deals,
-    }
 
 
 def _market_intel(game):
@@ -1200,146 +1144,139 @@ class DeadlineScreen(BaseScreen):
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
         body = QWidget()
         lay = QVBoxLayout(body)
+        lay.setContentsMargins(0, 0, 6, 0)
         lay.setSpacing(12)
         scroll.setWidget(body)
         self._layout.addWidget(scroll, 1)
 
-        # --- countdown ---
-        count_group = QGroupBox("Countdown")
-        cg = QVBoxLayout(count_group)
-        self._date_lbl = QLabel("")
-        cg.addWidget(self._date_lbl)
-        count_row = QHBoxLayout()
-        self._days_num = QLabel("—")
-        self._days_num.setObjectName("section-header")
-        style_text(self._days_num, None, 42)
-        count_row.addWidget(self._days_num)
+        # --- the clock, and where you stand ---
+        top, tl = self._tile()
+        row = QHBoxLayout()
+        row.setSpacing(18)
+        left = QVBoxLayout()
+        left.setSpacing(0)
+        self._days_num = QLabel("")
+        style_text(self._days_num, "text_strong", 44, 700)
         self._count_lbl = QLabel("")
-        self._count_lbl.setWordWrap(True)
-        count_row.addWidget(self._count_lbl, 1)
-        cg.addLayout(count_row)
-        self._clock_row = QHBoxLayout()
-        self._clock_lbl = QLabel("")
-        self._clock_lbl.setWordWrap(True)
-        self._clock_row.addWidget(self._clock_lbl, 1)
-        self._advance_btn = QPushButton("+30 min")
-        self._advance_btn.clicked.connect(self._on_advance_clock)
-        self._clock_row.addWidget(self._advance_btn)
-        cg.addLayout(self._clock_row)
-        lay.addWidget(count_group)
-
-        # --- stance ---
-        stance_group = QGroupBox("Your stance")
-        sg = QVBoxLayout(stance_group)
-        pill_row = QHBoxLayout()
+        style_text(self._count_lbl, "text_strong", 14, 700)
+        self._date_lbl = QLabel("")
+        style_text(self._date_lbl, "muted", 12)
+        for w in (self._days_num, self._count_lbl, self._date_lbl):
+            left.addWidget(w)
+        row.addLayout(left)
+        mid = QVBoxLayout()
+        mid.setSpacing(4)
+        self._verdict_lbl = QLabel("")
+        self._verdict_lbl.setWordWrap(True)
+        style_text(self._verdict_lbl, "text_strong", 17, 700)
+        self._needs_lbl = QLabel("")
+        self._needs_lbl.setWordWrap(True)
+        style_text(self._needs_lbl, "text_soft", 13)
+        mid.addWidget(self._verdict_lbl)
+        mid.addWidget(self._needs_lbl)
+        pills = QHBoxLayout()
+        self._plan_lbl = say = QLabel("Your plan")
+        style_text(say, "muted", 12)
+        pills.addWidget(say)
         for label, val in self._STANCES:
             b = QPushButton(label)
             b.setCheckable(True)
             b.clicked.connect(lambda _c, v=val: self._on_stance(v))
             self._stance_btns[val] = b
-            pill_row.addWidget(b)
-        pill_row.addStretch()
-        sg.addLayout(pill_row)
-        self._verdict_lbl = QLabel("")
-        self._verdict_lbl.setWordWrap(True)
-        sg.addWidget(self._verdict_lbl)
-        self._needs_lbl = QLabel("")
-        self._needs_lbl.setWordWrap(True)
-        sg.addWidget(self._needs_lbl)
-        lay.addWidget(stance_group)
+            pills.addWidget(b)
+        pills.addStretch()
+        mid.addLayout(pills)
+        row.addLayout(mid, 1)
+        tl.addLayout(row)
 
-        # --- deadline tools (mainline quick actions) ---
-        tools_group = QGroupBox("Deadline tools")
-        tg = QVBoxLayout(tools_group)
-        tools_row = QHBoxLayout()
+        tools = QHBoxLayout()
         self._quick_trade_btn = QPushButton("Quick trade")
-        style_text(self._quick_trade_btn, None, None, "bold")
+        self._quick_trade_btn.setObjectName("primary-btn")
+        self._quick_trade_btn.setToolTip("Put an offer together in one window")
         self._quick_trade_btn.clicked.connect(self._on_quick_trade)
-        tools_row.addWidget(self._quick_trade_btn)
         self._fire_sale_btn = QPushButton("Fire sale")
+        self._fire_sale_btn.setToolTip(
+            "Put every expiring contract you have on the trade block")
         self._fire_sale_btn.clicked.connect(self._on_fire_sale)
-        tools_row.addWidget(self._fire_sale_btn)
         self._analytics_btn = QPushButton("Market analytics")
+        self._analytics_btn.setToolTip("Who needs what, and who has room")
         self._analytics_btn.clicked.connect(self._on_market_analytics)
-        tools_row.addWidget(self._analytics_btn)
-        tools_row.addStretch()
-        tg.addLayout(tools_row)
-        self._tools_hint = QLabel(
-            "Quick Trade: streamlined offer workbench. Fire Sale: list your "
-            "expiring contracts on the trade block so AI GMs can bid. "
-            "Market Analytics: supply/demand, buyers/sellers, predictions.")
-        self._tools_hint.setWordWrap(True)
-        tg.addWidget(self._tools_hint)
-        lay.addWidget(tools_group)
-
-        # --- player movement tracker ---
-        tracker_group = QGroupBox("Player movement tracker")
-        tk = QVBoxLayout(tracker_group)
-        stats_row = QHBoxLayout()
-        self._move_players_lbl = QLabel("—")
-        style_text(self._move_players_lbl, None, None, "bold")
-        stats_row.addWidget(self._move_players_lbl)
-        self._move_trades_lbl = QLabel("—")
-        style_text(self._move_trades_lbl, None, None, "bold")
-        stats_row.addWidget(self._move_trades_lbl)
-        self._move_biggest_lbl = QLabel("—")
-        style_text(self._move_biggest_lbl, None, None, "bold")
-        stats_row.addWidget(self._move_biggest_lbl)
-        stats_row.addStretch()
-        tk.addLayout(stats_row)
-        self._tracker_lbl = QLabel("")
-        self._tracker_lbl.setWordWrap(True)
-        tk.addWidget(self._tracker_lbl)
-        lay.addWidget(tracker_group)
-
-        # --- market ---
-        market_row = QHBoxLayout()
-        buyers_group = QGroupBox("Buyers")
-        bg = QVBoxLayout(buyers_group)
-        self._buyers_lbl = QLabel("")
-        self._buyers_lbl.setWordWrap(True)
-        bg.addWidget(self._buyers_lbl)
-        market_row.addWidget(buyers_group)
-        sellers_group = QGroupBox("Sellers")
-        sg2 = QVBoxLayout(sellers_group)
-        self._sellers_lbl = QLabel("")
-        self._sellers_lbl.setWordWrap(True)
-        sg2.addWidget(self._sellers_lbl)
-        market_row.addWidget(sellers_group)
-        lay.addLayout(market_row)
-
-        # --- impact players ---
-        impact_group = QGroupBox("Impact players on the market")
-        ig = QVBoxLayout(impact_group)
-        self._impact_lbl = QLabel("")
-        self._impact_lbl.setWordWrap(True)
-        ig.addWidget(self._impact_lbl)
-        lay.addWidget(impact_group)
-
-        # --- rumors ---
-        rumor_group = QGroupBox("Rumor mill")
-        rg = QVBoxLayout(rumor_group)
-        self._rumors_lbl = QLabel("")
-        self._rumors_lbl.setWordWrap(True)
-        rg.addWidget(self._rumors_lbl)
-        lay.addWidget(rumor_group)
-
-        # --- recent deals ---
-        deals_group = QGroupBox("Recent deadline deals")
-        dg = QVBoxLayout(deals_group)
-        self._deals_lbl = QLabel("")
-        self._deals_lbl.setWordWrap(True)
-        dg.addWidget(self._deals_lbl)
-        lay.addWidget(deals_group)
-
+        for b in (self._quick_trade_btn, self._fire_sale_btn,
+                  self._analytics_btn):
+            tools.addWidget(b)
+        tools.addStretch()
+        self._clock_lbl = QLabel("")
+        style_text(self._clock_lbl, "warn", 13, 700)
+        tools.addWidget(self._clock_lbl)
+        self._advance_btn = QPushButton("+30 min")
+        self._advance_btn.clicked.connect(self._on_advance_clock)
+        tools.addWidget(self._advance_btn)
+        tl.addLayout(tools)
         self._status_lbl = QLabel("")
         self._status_lbl.setWordWrap(True)
-        lay.addWidget(self._status_lbl)
+        style_text(self._status_lbl, "text_soft", 13)
+        self._status_lbl.hide()
+        tl.addWidget(self._status_lbl)
+        lay.addWidget(top)
+
+        # --- everything else is painted from the market ---
+        board = QHBoxLayout()
+        board.setSpacing(12)
+        wide, side = QVBoxLayout(), QVBoxLayout()
+        wide.setSpacing(12)
+        side.setSpacing(12)
+        self._impact_box, self._impact_lay = self._tile("")
+        self._deals_box, self._deals_lay = self._tile("")
+        self._buyers_box, self._buyers_lay = self._tile("")
+        self._sellers_box, self._sellers_lay = self._tile("")
+        self._rumors_box, self._rumors_lay = self._tile("")
+        wide.addWidget(self._impact_box)
+        wide.addWidget(self._deals_box)
+        wide.addWidget(self._rumors_box)
+        wide.addStretch()
+        side.addWidget(self._buyers_box)
+        side.addWidget(self._sellers_box)
+        side.addStretch()
+        board.addLayout(wide, 5)
+        board.addLayout(side, 4)
+        lay.addLayout(board)
+        lay.addStretch()
 
         self._clock_timer = QTimer(self)
         self._clock_timer.timeout.connect(self._paint_clock)
+
+    @staticmethod
+    def _tile(_title=None):
+        box = QFrame()
+        box.setObjectName("tile")
+        lay = QVBoxLayout(box)
+        lay.setContentsMargins(16, 12, 16, 12)
+        lay.setSpacing(6)
+        return box, lay
+
+    @staticmethod
+    def _headed(lay, title, note=""):
+        """Empty a tile and give it its heading again."""
+        clear_layout(lay)
+        for text, tone, px, weight in ((title, "text_strong", 15, 700),
+                                       (note, "muted", 12, 400)):
+            if text:
+                lab = QLabel(text)
+                lab.setWordWrap(True)
+                style_text(lab, tone, px, weight)
+                lay.addWidget(lab)
+
+    def _say(self, text):
+        self._status_lbl.setText(text)
+        self._status_lbl.setVisible(bool(text))
+
+    def _open_man(self, p):
+        show = getattr(self.main_window, "show_player", None)
+        if callable(show):
+            show(p)
 
     def hideEvent(self, event):
         self._clock_timer.stop()
@@ -1353,7 +1290,7 @@ class DeadlineScreen(BaseScreen):
             gm = _resolve_gm(game)
             league = _user_league(game)
             if league is None:
-                self._status_lbl.setText(
+                self._say(
                     "Deadline Center unavailable — no league loaded.")
                 return
             dd = _deadline_date(league)
@@ -1365,13 +1302,17 @@ class DeadlineScreen(BaseScreen):
             self._date_lbl.setText(
                 (dd.strftime("%B %d, %Y") if dd else "TBD")
                 + " · 3:00 PM ET")
+            self._passed = passed
+            for b in (self._quick_trade_btn, self._fire_sale_btn,
+                      self._plan_lbl, *self._stance_btns.values()):
+                b.setVisible(not passed)
             if passed:
-                self._days_num.setText("✕")
-                self._count_lbl.setText("the deadline has passed")
+                self._days_num.setText("Closed")
+                self._count_lbl.setText("The deadline has passed")
             elif is_day:
                 self._days_num.setText("0")
                 self._count_lbl.setText(
-                    "DEADLINE DAY — deals lock at 3 PM ET")
+                    "Deadline day. Deals lock at 3 PM ET")
             elif days_left is not None:
                 self._days_num.setText(str(days_left))
                 self._count_lbl.setText(
@@ -1384,7 +1325,6 @@ class DeadlineScreen(BaseScreen):
             self._paint_stance(_compute_stance(game, league, gm))
             self._paint_market(_market(game, league, gm))
             self._paint_rumors(_rumors(game, gm, league))
-            self._paint_tracker(_movement_data(game))
 
             # deadline-day game clock: start at 9 AM, advance +30 min.
             dm = _deadline_manager(game)
@@ -1405,7 +1345,7 @@ class DeadlineScreen(BaseScreen):
             else:
                 self._clock_timer.stop()
         except Exception as e:
-            self._status_lbl.setText(f"Could not load deadline center: {e}")
+            self._say(f"Could not load deadline center: {e}")
 
     # -- countdown / clock -------------------------------------------------
 
@@ -1448,7 +1388,7 @@ class DeadlineScreen(BaseScreen):
             return
         self._paint_clock()
         if res.get("expired"):
-            self._status_lbl.setText(
+            self._say(
                 "The deadline has passed — deals are locked.")
 
     # -- stance ------------------------------------------------------------
@@ -1457,26 +1397,25 @@ class DeadlineScreen(BaseScreen):
         if not s:
             self._verdict_lbl.setText("No team data.")
             return
-        verdict = s.get("verdict", "")
-        cls = ("BUYER" if verdict == "BUYER"
-               else "SELLER" if verdict == "SELLER" else "")
-        color = {"BUYER": TOKENS["good"], "SELLER": TOKENS["danger"]}.get(cls, "")
+        words = {"BUYER": "You should be buying",
+                 "SELLER": "You should be selling",
+                 "TWEENER": "You could go either way"}
         self._verdict_lbl.setText(
-            f"<b style='color:{color}'>{verdict}</b> — {s.get('reason', '')}"
-            + (f"<br>{s.get('record', '')}"
-               + (f" · {s['rank']} of {s['of']}"
-                  if s.get("rank") else "")
-               if s.get("record") else ""))
+            ("Where you stand" if getattr(self, "_passed", False)
+             else words.get(s.get("verdict"), "Too early to say"))
+            + (f": {ordinal(s['rank'])} of {s['of']}, {s['record']}"
+               if s.get("rank") and s.get("record") else ""))
         needs = s.get("needs") or []
-        cap = s.get("cap_space")
         bits = []
         if needs:
-            bits.append("Weakest areas: " + "; ".join(
-                f"{n['group']} (avg {n['avg_ovr']} OVR, "
-                f"{n['count']} players)" for n in needs))
-        if cap is not None:
-            bits.append(f"Cap space: {_fmt_money(cap)}")
-        self._needs_lbl.setText("<br>".join(bits))
+            bits.append("Weakest at " + " and ".join(
+                f"{n['group'].lower()} ({n['avg_ovr']:.0f} on average)"
+                for n in needs) + ".")
+        if s.get("cap_space") is not None:
+            bits.append(f"{_fmt_money(abs(s['cap_space']))} "
+                        + ("under" if s["cap_space"] >= 0 else "over")
+                        + " the cap.")
+        self._needs_lbl.setText(" ".join(bits))
 
         declared = (getattr(self.game, "deadline_stances", None) or {}).get(
             getattr(_user_team(self.game), "team_name", ""), "")
@@ -1492,7 +1431,7 @@ class DeadlineScreen(BaseScreen):
         self._declared = val
         ok, msg = _declare_stance(self.game, val)
         if ok:
-            self._status_lbl.setText(f"Deadline stance: {val.title()}.")
+            self._say(f"Deadline stance: {val.title()}.")
         else:
             for v, b in self._stance_btns.items():
                 b.setChecked(v == prev)
@@ -1508,7 +1447,7 @@ class DeadlineScreen(BaseScreen):
 
     def _on_fire_sale(self):
         res = _fire_sale(self.game)
-        self._status_lbl.setText(res.get("message", ""))
+        self._say(res.get("message", ""))
         # Refresh so the new block listings show in the market sections.
         self.refresh()
         # Also refresh any other open views (trade block etc.).
@@ -1524,62 +1463,135 @@ class DeadlineScreen(BaseScreen):
         dlg = _MarketAnalyticsDialog(self, self.game)
         modal.exec_dialog(dlg)
 
-    def _paint_tracker(self, m):
-        if not m:
-            return
-        self._move_players_lbl.setText(
-            f"Players moved today: {m.get('players_moved', '--')}")
-        self._move_trades_lbl.setText(
-            f"Trades completed: {m.get('total_trades', '--')}")
-        biggest = m.get("biggest_deal", "--")
-        self._move_biggest_lbl.setText(f"Biggest deal: {biggest}")
-        deals = m.get("deals") or []
-        if deals:
-            self._tracker_lbl.setText("<br>".join(
-                f"🤝 {d}" for d in deals))
-        else:
-            self._tracker_lbl.setText(
-                "No deadline-day deals logged yet.")
-
     # -- market / rumors -----------------------------------------------------
 
+    def _clubs(self, lay, title, note, cards):
+        self._headed(lay, title, note)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(5)
+        grid.setColumnStretch(1, 1)
+        for i, t in enumerate(cards):
+            badge = QLabel()
+            icon = team_icon(t["team"], 24)
+            if icon is not None:
+                badge.setPixmap(icon.pixmap(24, 24))
+            name = QPushButton(t["team"])
+            name.setObjectName("link-btn")
+            name.setCursor(Qt.PointingHandCursor)
+            name.clicked.connect(
+                lambda _=False, c=t["team"]: self._open_club(c))
+            rec = QLabel(f"{t['record']}")
+            style_text(rec, "text_soft", 12)
+            room = QLabel("" if t["cap_space"] is None else
+                          _fmt_money(abs(t["cap_space"]))
+                          + (" room" if t["cap_space"] >= 0 else " over"))
+            style_text(room, "good" if (t["cap_space"] or 0) >= 0
+                       else "danger", 12, 600)
+            room.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            for c, w in enumerate((badge, name, rec, room)):
+                grid.addWidget(w, i, c)
+        lay.addLayout(grid)
+
+    def _open_club(self, team):
+        show = getattr(self.main_window, "open_team", None)
+        if callable(show):
+            show(team)
+
     def _paint_market(self, m):
-        def _rows(cards):
-            out = []
-            for t in cards:
-                mark = " ★" if t.get("is_user") else ""
-                out.append(
-                    f"<b>{t['team']}</b>{mark} — {t['record']}, "
-                    f"{t['points']} pts"
-                    + (f" · {_fmt_money(t['cap_space'])} cap"
-                       if t.get("cap_space") is not None else ""))
-            return "<br>".join(out) if out else "—"
+        import trade_market
+        league = _user_league(self.game)
+        passed = getattr(self, "_passed", False)
+        self._clubs(self._buyers_lay, "Buyers",
+                    "The top third of the league, and their cap room",
+                    m.get("buyers") or [])
+        self._clubs(self._sellers_lay, "Sellers",
+                    "The bottom third. This is who will talk",
+                    m.get("sellers") or [])
 
-        self._buyers_lbl.setText(_rows(m.get("buyers") or []))
-        self._sellers_lbl.setText(_rows(m.get("sellers") or []))
-
-        impact = m.get("impact") or []
-        if impact:
-            self._impact_lbl.setText("<br><br>".join(
-                f"<b>{i['name']}</b> ({i['pos']}) — {i['team']} · "
-                f"{i['status']} · {i['value']} value" for i in impact))
-        else:
-            self._impact_lbl.setText("No impact players on the market "
-                                     "right now.")
+        self._impact_box.setVisible(not passed)
+        self._headed(self._impact_lay, "Who could be had",
+                     "On the block, or on a deal that runs out")
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(16)
+        n = 0
+        for man in m.get("impact") or []:
+            p = safe_call(lambda: trade_market.resolve_player(
+                league, man["id"])[0], None, context="deadline/impact")
+            if p is None:
+                continue
+            years = getattr(getattr(p, "contract", None),
+                            "years_remaining", 0) or 0
+            grid.addWidget(man_row(
+                p, f"{man['pos']}, {man['team']}, aged {p.age}. "
+                + {"Available": "On the block", "Rumored": "Talked about"}
+                .get(man["status"], "Might move")
+                + (", deal runs out" if years <= 1 else ""),
+                "accent" if man["status"] == "Available" else "text_soft",
+                self._open_man, 44), n // 2, n % 2)
+            n += 1
+        self._impact_lay.addLayout(grid)
+        if not n:
+            self._headed(self._impact_lay, "Who could be had",
+                         "Nobody of note is on the market tonight.")
 
         deals = m.get("recent_deals") or []
-        if deals:
-            self._deals_lbl.setText("<br>".join(
-                f"🤝 {d['summary']}"
-                + (f" <i>({d['date']})</i>" if d.get("date") else "")
-                for d in deals))
+        self._headed(
+            self._deals_lay,
+            "How the deadline went" if passed else "Deals so far",
+            "" if deals else "No trades in the two weeks before the deadline."
+            if passed else "Nobody has moved yet.")
+        for e in deals:
+            self._deals_lay.addLayout(self._deal_row(e, league))
+
+    def _deal_row(self, e, league):
+        """Both clubs, and what each of them got."""
+        from .decision_journal import pick_words
+        import trade_market
+        row = QHBoxLayout()
+        row.setSpacing(10)
+        men = [a for a in e.get("assets") or [] if a.get("type") == "player"]
+        star = max(men, key=lambda a: (a.get("snap") or {}).get("ovr") or 0,
+                   default=None)
+        p = star and safe_call(lambda: trade_market.resolve_player(
+            league, int(star["player_id"]))[0], None,
+            context="deadline/deal")
+        face = QLabel()
+        face.setFixedWidth(44)
+        if p is not None:
+            face.setPixmap(avatar_icon(p, size=44).pixmap(44, 44))
+            face.setCursor(Qt.PointingHandCursor)
+            face.mouseReleaseEvent = left_click(lambda: self._open_man(p))
         else:
-            self._deals_lbl.setText("No deadline deals yet.")
+            icon = team_icon(e.get("team"), 36)
+            if icon is not None:
+                face.setPixmap(icon.pixmap(36, 36))
+        row.addWidget(face)
+        words = QVBoxLayout()
+        words.setSpacing(1)
+        for club, way in ((e.get("team"), "in"), (e.get("other_team"), "out")):
+            got = [a["name"] if a.get("type") == "player"
+                   else pick_words(a.get("name", ""))
+                   for a in e.get("assets") or [] if a["direction"] == way]
+            line = QLabel(f"<b>{club}</b> get " + (
+                ", ".join(got) if got else "nothing back"))
+            line.setWordWrap(True)
+            style_text(line, "text", 13)
+            words.addWidget(line)
+        row.addLayout(words, 1)
+        on = date.fromisoformat(e["date"][:10])
+        day = QLabel(f"{on:%b} {on.day}")
+        style_text(day, "muted", 12)
+        row.addWidget(day)
+        return row
 
     def _paint_rumors(self, rumors):
-        if rumors:
-            self._rumors_lbl.setText("<br>".join(
-                f"• {r if isinstance(r, str) else r.get('text') or r.get('title') or ''}"
-                for r in rumors))
-        else:
-            self._rumors_lbl.setText("The mill is quiet… for now.")
+        self._rumors_box.setVisible(not getattr(self, "_passed", False))
+        self._headed(self._rumors_lay, "What people are saying",
+                     "" if rumors else "Nothing worth repeating today.")
+        for r in rumors[:8]:
+            line = QLabel(tidy(r if isinstance(r, str)
+                               else r.get("text") or r.get("title") or ""))
+            line.setWordWrap(True)
+            style_text(line, "text_soft", 13)
+            self._rumors_lay.addWidget(line)

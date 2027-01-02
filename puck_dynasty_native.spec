@@ -273,6 +273,7 @@ _ENGINE_ALLOWLIST = [
     "native_ui.screens.save",
     "native_ui.screens.schedule",
     "native_ui.screens.scout_synthesis_tab",
+    "native_ui.screens.scout_cards",
     "native_ui.screens.scouting",
     "native_ui.screens.season_flow",
     "native_ui.screens.season_goals",

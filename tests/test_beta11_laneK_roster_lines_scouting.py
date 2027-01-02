@@ -283,8 +283,7 @@ def test_scouting_screen_tab_label_and_db_fog(app):
     texts = [scr._db_table.item(r, ovr_col).text()
              for r in range(scr._db_table.rowCount())]
     assert any(re.match(r"^\d+–\d+$", t) for t in texts), texts[:5]
-    # staff table real JPA/JPP
-    staff_headers = [scr._staff_table.horizontalHeaderItem(c).text()
-                     for c in range(scr._staff_table.columnCount())]
-    assert any("JPA" in h for h in staff_headers)
-    assert scr._staff_table.item(0, 2).text() == "72"
+    # each scout's own eye, as figures on his card
+    from PySide6.QtWidgets import QLabel
+    told = [w.text() for w in scr._scout_cards.findChildren(QLabel)]
+    assert "Sees what a man is" in told and "72" in told

@@ -17,7 +17,7 @@ Game data used (all real, same as the web bridge):
   - league.free_agents
 """
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QDialogButtonBox, QFormLayout, QGroupBox,
+    QComboBox, QDialog, QDialogButtonBox, QFormLayout, QFrame, QGroupBox,
     QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
     QMessageBox, QPushButton, QScrollArea, QTabWidget, QTableWidget,
     QTableWidgetItem, QVBoxLayout, QWidget, QMenu, QTextEdit,
@@ -33,7 +33,7 @@ from .fog_display import ovr_estimate, ovr_estimate_tip, pot_band
 from ..widgets.player_table import PlayerTable
 from native_ui.safe import safe_call
 from native_ui.dialogs import modal
-from native_ui.theme import style_text
+from native_ui.theme import TOKENS, style_text
 
 # Mainline logic ports (scouting_window_helpers.py, scouting.py, trade_market.py):
 # cancel assignment, assignment ETA, 30-assignment cap, scout suggestions,
@@ -504,6 +504,15 @@ class BeatDialog(QDialog):
             "Remove the selected scout from their current regional beat.")
         recall_btn.clicked.connect(self._recall)
         layout.addRow(recall_btn)
+
+    def pick(self, scout):
+        """Start on this man and where he is now."""
+        for i in range(self._scout_combo.count()):
+            if scout and self._scout_combo.itemData(i) is scout:
+                self._scout_combo.setCurrentIndex(i)
+        region = _scout_beat(self.game, scout) if scout else None
+        if region:
+            self._region_combo.setCurrentText(region)
 
     def _recall(self):
         """Recall the selected scout from their regional beat."""
@@ -1314,26 +1323,14 @@ class ScoutingScreen(BaseScreen):
         self._staff_summary.setWordWrap(True)
         style_text(self._staff_summary, "text_soft", 12.5)
         staff_layout.addWidget(self._staff_summary)
-        self._staff_table = QTableWidget()
-        self._staff_table.setColumnCount(8)
-        self._staff_table.setHorizontalHeaderLabels(
-            ["Scout", "Role", "Ability (JPA)", "Potential (JPP)",
-             "Beat", "Assignments", "Age", "Exp"])
-        self._staff_table.setEditTriggers(QTableWidget.NoEditTriggers)
-        self._staff_table.setSelectionBehavior(QTableWidget.SelectRows)
-        self._staff_table.setAlternatingRowColors(True)
-        self._staff_table.setSortingEnabled(True)
-        self._staff_table.verticalHeader().setVisible(False)
-        self._staff_table.verticalHeader().setDefaultSectionSize(24)
-        from PySide6.QtWidgets import QHeaderView as _HV
-        _hdr = self._staff_table.horizontalHeader()
-        _hdr.setSectionResizeMode(0, _HV.Stretch)
-        for _c, _w in ((1, 150), (2, 110), (3, 120), (4, 110),
-                       (5, 110), (6, 56), (7, 56)):
-            _hdr.setSectionResizeMode(_c, _HV.Interactive)
-            self._staff_table.setColumnWidth(_c, _w)
-        _hdr.setStretchLastSection(False)
-        staff_layout.addWidget(self._staff_table)
+        from .scout_cards import ScoutCards
+        area = QScrollArea()
+        area.setWidgetResizable(True)
+        area.setFrameShape(QFrame.NoFrame)
+        self._scout_cards = ScoutCards(
+            self._open_scout, self._open_prospect, self._new_beat)
+        area.setWidget(self._scout_cards)
+        staff_layout.addWidget(area, 1)
         return staff_page
 
     def _build_db_tab(self):
@@ -1562,8 +1559,16 @@ class ScoutingScreen(BaseScreen):
             None, context="scouting/load_report_for_analysis")
         modal.exec_dialog(AdvancedAnalysisDialog(self.game, player, report, self))
 
-    def _new_beat(self):
+    def _open_scout(self, scout):
+        self.navigate_to("staff_detail")
+        page = getattr(self.main_window, "_screens", {}).get("staff_detail")
+        page = page.widget() if hasattr(page, "widget") else page
+        if hasattr(page, "set_staff"):
+            page.set_staff(scout)
+
+    def _new_beat(self, scout=None):
         dlg = BeatDialog(self.game, self)
+        dlg.pick(scout)
         if modal.exec_dialog(dlg) == QDialog.Accepted:
             scout, region = dlg.get_selection()
             if scout is None:
@@ -1873,9 +1878,9 @@ class ScoutingScreen(BaseScreen):
                 lambda: list(getattr(league, "draft_prospects", None)
                              or []), [], context="scouting/dept_strip"))
             self._dept_strip.setStyleSheet(
-                f"background:{c['wash']}; border-left:6px solid "
-                f"{c['primary']}; border-bottom:2px solid "
-                f"{c['secondary']}; border-radius:4px; padding:6px 10px;")
+                f"background:{TOKENS['panel_alt']}; border-left:6px solid "
+                f"{c['primary']}; "
+                f"border-radius:4px; padding:6px 10px;")
             self._dept_strip.setText(
                 f"<b>{_humanize(getattr(team, 'team_name', '')) if team else ''} "
                 f"scouting department</b>  ·  {len(scouts)} scouts"
@@ -1896,7 +1901,7 @@ class ScoutingScreen(BaseScreen):
         self._refresh_beats(staff)
         self._refresh_reports(team, by_id)
         self._populate_suggestions()
-        self._refresh_staff_table(staff)
+        self._refresh_staff_table(staff, by_id)
         if getattr(self, "_synthesis_tab", None) is not None:
             safe_call(lambda: self._synthesis_tab.refresh(), None,
                       context="scouting/synthesis_refresh")
@@ -2071,7 +2076,7 @@ class ScoutingScreen(BaseScreen):
             except Exception:
                 pass
 
-    def _refresh_staff_table(self, staff):
+    def _refresh_staff_table(self, staff, by_id=None):
         scouts = []
         for s in staff:
             role = str(getattr(getattr(s, "role", None), "value",
@@ -2082,39 +2087,13 @@ class ScoutingScreen(BaseScreen):
             lambda: list((getattr(self.game, "scouting_assignments",
                                   None) or {}).values()), [],
             context="scouting/staff_assignments")
-        self._staff_table.setSortingEnabled(False)
-        self._staff_table.setRowCount(len(scouts))
-        for i, s in enumerate(scouts):
-            jpa = int(getattr(s, "judging_player_ability", 0) or 0)
-            jpp = int(getattr(s, "judging_player_potential", 0) or 0)
-            n_assign = sum(1 for a in assigns if a is s)
-            cells = [
-                (_humanize(getattr(s, "full_name",
-                                   getattr(s, "name", "?"))), None),
-                (_humanize(str(getattr(
-                    getattr(s, "role", None), "value",
-                    getattr(s, "role", ""))).split(".")[-1]), None),
-                (str(jpa) if jpa else "—", jpa),
-                (str(jpp) if jpp else "—", jpp),
-                (_scout_beat(self.game, s) or "—", None),
-                (str(n_assign), n_assign),
-                (str(getattr(s, "age", "?")),
-                 int(getattr(s, "age", 0) or 0)),
-                (str(getattr(s, "experience", "?")),
-                 int(getattr(s, "experience", 0) or 0)),
-            ]
-            for c, (text, key) in enumerate(cells):
-                item = SortItem(text, key)
-                if c in (2, 3, 5, 6, 7):
-                    item.setTextAlignment(Qt.AlignCenter)
-                self._staff_table.setItem(i, c, item)
-            from .base import avatar_icon
-            _nm = self._staff_table.item(i, 0)
-            if _nm is not None:
-                _nm.setIcon(avatar_icon(s))
-                from PySide6.QtGui import QFont as _QF
-                _f = _QF(); _f.setBold(True); _nm.setFont(_f)
-        self._staff_table.setSortingEnabled(True)
+        self._scout_cards.show_scouts(
+            _user_team(self.game), scouts,
+            lambda s: _scout_beat(self.game, s),
+            lambda s: _humanize(str(getattr(
+                getattr(s, "role", None), "value",
+                getattr(s, "role", "")))).split(".")[-1],
+            by_id or {}, assigns)
         if getattr(self, "_staff_summary", None) is not None:
             jpas = [int(getattr(x, "judging_player_ability", 0) or 0)
                     for x in scouts]

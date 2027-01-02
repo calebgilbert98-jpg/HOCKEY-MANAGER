@@ -236,8 +236,10 @@ class ScoutingPanelsTest(unittest.TestCase):
             role=SimpleNamespace(value="HEAD_SCOUT"))]
         scr._refresh_staff_table(staff)
         self.assertIn("1 scouts", scr._staff_summary.text())
-        role_cell = scr._staff_table.item(0, 1).text()
-        self.assertEqual(role_cell, "Head Scout")
+        from PySide6.QtWidgets import QLabel
+        told = [w.text() for w in scr._scout_cards.findChildren(QLabel)]
+        self.assertIn("Head Scout", told)
+        self.assertIn("90", told)
 
 
 class ScrollContentCollapseTest(unittest.TestCase):

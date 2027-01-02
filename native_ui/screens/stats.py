@@ -11,7 +11,7 @@ record_manager, advanced_metrics, awards_race.
 """
 
 from PySide6.QtWidgets import (
-    QButtonGroup, QComboBox, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
+    QButtonGroup, QComboBox, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
     QHeaderView, QMessageBox, QPushButton, QScrollArea, QSpinBox,
     QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
@@ -486,6 +486,10 @@ class StatsScreen(BaseScreen):
         self._xg_page = QWidget()
         self.tabs.addTab(self._xg_page, "xG Analytics")
         self._build_xg(self._xg_page)
+        # Every club's own book is on the History page; this page keeps the
+        # league's. Shot quality is on Analytics, unless this career has
+        # old shot charts on file to look back at.
+        self.tabs.setTabVisible(2, False)
 
         # Beta9 perf: refresh() used to rebuild all 5 tabs (3030
         # widgets, ~2.1-4.5s) and every tab click re-ran it. Now
@@ -1783,12 +1787,12 @@ class StatsScreen(BaseScreen):
         self._nhlrec_tabs = QTabWidget()
         layout.addWidget(self._nhlrec_tabs)
         self._nhlrec_pages = {}
-        for key, label in [("season", "Season Records"),
-                           ("career", "Career Records"),
-                           ("team", "Team Records"),
+        for key, label in [("season", "One season"),
+                           ("career", "Career"),
+                           ("team", "Clubs and streaks"),
                            ("special", "Special"),
-                           ("chase", "Record Chase"),
-                           ("achievements", "Achievements")]:
+                           ("chase", "On the chase"),
+                           ("achievements", "Broken this career")]:
             pg = QWidget()
             pg.setLayout(QVBoxLayout())
             self._nhlrec_tabs.addTab(pg, label)
@@ -1932,6 +1936,101 @@ class StatsScreen(BaseScreen):
                 "total": len(season) + len(career) + len(team_recs)
                 + len(special)}
 
+    def _nearest(self, key):
+        """(player, his number, games left or None) closest to an NHL
+        record held by one man."""
+        from league_history import career_totals
+        from .history_book import this_season
+        in_net = key.endswith(("wins", "shutouts", "saves"))
+        career = key.startswith("career_")
+        cat = key.replace("single_season_", "").replace("career_", "")
+        if cat not in ("goals", "assists", "points", "wins", "shutouts",
+                       "saves", "games", "shots"):
+            return None, 0, None
+        best, top, club = None, 0, None
+        for p, _name, t in self._nhl_men():
+            if cat != "games" and \
+                    (_clean_position(p.primary_position) == "G") != in_net:
+                continue
+            v = int(career_totals(p).get(
+                "games_played" if cat == "games" else cat, 0) or 0) \
+                if career else this_season(p, cat)
+            if v > top:
+                best, top, club = p, v, t
+        if career or club is None:
+            return best, top, None
+        length = int(getattr(_resolve_gm(self.game).league,
+                             "season_games_count", 0) or 82)
+        return best, top, max(0, length - int(club.games_played or 0))
+
+    def _nhl_men(self):
+        league = getattr(_resolve_gm(self.game), "league", None)
+        return [(p, t.team_name, t)
+                for t in getattr(league, "teams", None) or []
+                for p in getattr(t, "roster", None) or []]
+
+    def _record_cards(self, pg, data):
+        """One card a record: who holds it, and who is after it."""
+        from .history_book import record_card
+        rows = list(data.get(self.rtab, []))
+        if self.rtab == "team":
+            rows += data.get("special", [])
+        names = {"gaa": "Goals against average", "pim": "Penalty minutes",
+                 "games_goalie": "Games in net",
+                 "save_percentage": "Save percentage",
+                 "plus_minus": "Plus-minus"}
+        area = QScrollArea()
+        area.setWidgetResizable(True)
+        area.setFrameShape(QFrame.NoFrame)
+        host = QWidget()
+        grid = QGridLayout(host)
+        grid.setContentsMargins(0, 0, 4, 0)
+        grid.setSpacing(10)
+        area.setWidget(host)
+        for c in range(3):
+            grid.setColumnStretch(c, 1)
+        for i, r in enumerate(rows):
+            e, key = r["record"], r["key"]
+            bare = key.replace("single_season_", "").replace(
+                "career_", "").replace("team_", "")
+            label = names.get(bare) or bare.replace("_", " ").capitalize()
+            notes = []
+            rookie = r.get("rookie_record")
+            if rookie:
+                notes.append(f"Rookie: {rookie['player']}, "
+                             f"{rookie['value']:,} ({rookie['season']})")
+            if r in data.get("special", ()) and e.get("info"):
+                notes.append(e["info"])
+            man, now, left = self._nearest(key)
+            if self.rtab == "team":
+                near = self._nearest_club(key)
+                if near:
+                    notes.append(near)
+            when = f"{e['team']}, {e['season']}"
+            grid.addWidget(record_card(
+                label, {"value": e["value"], "player": e["player"],
+                        "season": when}, man, now, left,
+                self._open_player, nobody="", notes=notes), i // 3, i % 3)
+        grid.setRowStretch(len(rows) // 3 + 1, 1)
+        pg.layout().addWidget(area if rows else self._empty(
+            "Nothing in this book yet. It fills as seasons are played."), 1)
+
+    def _nearest_club(self, key):
+        league = getattr(_resolve_gm(self.game), "league", None)
+        what = {"team_most_wins": "wins", "team_most_goals": "goals_for",
+                "team_most_points": "points"}.get(key)
+        clubs = [t for t in getattr(league, "teams", None) or []
+                 if int(getattr(t, "wins", 0) or 0)]
+        if not what or not clubs:
+            return ""
+
+        def n(t):
+            if what == "points":
+                return 2 * int(t.wins or 0) + int(t.ot_losses or 0)
+            return int(getattr(t, what, 0) or 0)
+        best = max(clubs, key=n)
+        return f"Closest now: {best.team_name}, {n(best)}"
+
     def _render_nhl_records(self):
         self._fp = _state_fingerprint(self.game)
         key = (self._fp, self._subkey(3))
@@ -1941,14 +2040,6 @@ class StatsScreen(BaseScreen):
         data = self._nhl_records_payload()
         pg = self._nhlrec_pages[self.rtab]
         clear_layout(pg.layout())
-
-        def _fmt_entry(e):
-            if not e:
-                return "—"
-            s = f"{e['player']}: {e['value']} ({e['season']}) · {e['team']}"
-            if e.get("games"):
-                s += f"  [{e['games']} GP]"
-            return s
 
         _titles = {"season": "Season Records", "career": "Career Records",
                    "team": "Team Records", "special": "Special Records",
@@ -1966,14 +2057,17 @@ class StatsScreen(BaseScreen):
                       if _rows_now else
                       "No records broken yet this career.")
         else:
-            _story = (f"{len(_rows_now)} marks in this book — "
-                      f"{data.get('total', 0)} official records in all.")
-        pg.layout().addWidget(soul_hero(
-            _titles.get(self.rtab, "NHL Records"), _story,
-            [("Official records", data.get("total", 0)),
-             ("In this book", len(_rows_now)),
-             ("On the chase", len(data.get("chase", [])))],
-            self._accent()))
+            _story = {
+                "season": "The marks, and who is closest to them tonight.",
+                "career": "A lifetime's work, and the active man nearest.",
+                "team": "The best any club has managed.",
+            }.get(self.rtab, "The ones people still talk about.")
+        head = QLabel(_titles.get(self.rtab, "NHL Records"))
+        style_text(head, "text_strong", 17, 800)
+        said = QLabel(_story)
+        style_text(said, "text_soft", 13)
+        pg.layout().addWidget(head)
+        pg.layout().addWidget(said)
         if self.rtab == "chase" and _rows_now:
             pg.layout().addWidget(heatmap_panel(
                 "Closest to history",
@@ -2036,32 +2130,7 @@ class StatsScreen(BaseScreen):
             pg.layout().addWidget(self._card(
                 "Achievements · records broken this career", t))
         else:
-            rows = data.get(self.rtab, [])
-            t = self._make_table([])
-            t.setColumnCount(3)
-            t.setHorizontalHeaderLabels(["Record", "Holder", "Rookie Record"])
-            t.setRowCount(len(rows))
-            t._row_players = {}
-            for i, r in enumerate(rows):
-                t.setItem(i, 0, QTableWidgetItem(r["label"]))
-                t.setItem(i, 1, QTableWidgetItem(_fmt_entry(r.get("record"))))
-                t.setItem(i, 2, QTableWidgetItem(
-                    _fmt_entry(r.get("rookie_record")) if r.get("rookie_record")
-                    else "—"))
-            fit_table_weights(t, [2.6, 4.6, 3.4])
-            t.setSortingEnabled(True)
-            label = {"season": "Season Records", "career": "Career Records",
-                     "team": "Team Records",
-                     "special": "Special Records"}[self.rtab]
-            if rows:
-                pg.layout().addWidget(self._card(
-                    f"{label} · {data.get('total', 0)} official records", t))
-            else:
-                # An empty table under a highlighted tab reads as
-                # "not switching"; name the book and the truth.
-                pg.layout().addWidget(self._empty(
-                    f"No {label.lower()} on file yet — this book "
-                    "fills as seasons complete and records are set."))
+            self._record_cards(pg, data)
 
         self._rendered_key[self._page_id(3)] = key
 
@@ -2206,4 +2275,12 @@ class StatsScreen(BaseScreen):
         except Exception:
             pass
         self._dirty_tabs = set(range(5))
+        store = getattr(_resolve_gm(self.game), "shot_chart_store", None)
+        self.tabs.setTabVisible(4, bool(getattr(store, "games", None)))
+        # The clubs' page shows the special ones too.
+        self._nhlrec_tabs.setTabVisible(
+            self._NHLREC_KEYS.index("special"), False)
+        self._nhlrec_tabs.setTabVisible(
+            self._NHLREC_KEYS.index("achievements"),
+            bool(self._nhl_records_payload()["achievements"]))
         self._render_tab(self.tabs.currentIndex())

@@ -2,7 +2,7 @@
 
 Tabs (matching the Tkinter TradeBlockWindow and the web port):
 1. My Block -- your trade block with filters (position pills, min OVR,
-   max age), add/remove, Shop, Simulate Offers, Generate Interest.
+   max age), add/remove, Shop, Simulate Offers, Find Buyers.
 2. Interest -- AI teams interested in your block players, backed by the
    real league.trade_market store. Decline interest.
 3. Other Teams -- other clubs' block players; Express Interest,
@@ -24,19 +24,20 @@ Game methods used (all real, same as the web bridge called):
 """
 
 from PySide6.QtWidgets import (
-    QCheckBox, QDialog, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
+    QDialog, QHBoxLayout, QLabel, QLineEdit,
     QAbstractItemView, QComboBox, QListWidget, QListWidgetItem,
-    QFrame, QMessageBox, QProgressBar, QPushButton, QScrollArea,
+    QFrame, QGridLayout, QPushButton, QScrollArea,
     QSpinBox, QTabWidget, QVBoxLayout, QWidget,
 )
 from PySide6.QtCore import Qt
 
-from .base import (BaseScreen, clear_layout, people_panel,
-                   soul_hero, team_accent, user_team)
+from .base import (
+    BaseScreen, avatar_icon, clear_layout, left_click, people_panel,
+    soul_hero, team_accent, team_icon, user_team)
 
 from native_ui.safe import safe_call
 from native_ui.dialogs import modal
-from native_ui.theme import TOKENS, style_text
+from native_ui.theme import style_text
 
 
 # Spice sweep: shared coloured bars (pos/severity pills, team disc)
@@ -150,90 +151,100 @@ def _market_listings(game):
         return []
 
 
+def _listed_man(league, pid):
+    """(player, his club) for a listing's id, whatever it was saved as."""
+    import trade_market as tm
+    for key in (pid, str(pid or ""), safe_call(lambda: int(pid), None)):
+        player, team = tm.resolve_player(league, key)
+        if player is not None:
+            return player, team
+    return None, None
+
+
 def _my_interest(game):
-    """AI interest in the user's block players from the real
-    trade_market store. Returns list of dicts; never raises."""
+    """Clubs after the men on your block: the bids they have made, and
+    the ones found with Find buyers. One row a club and man."""
+    league = _user_league(game)
+    mine = getattr(_user_team(game), "team_name", "")
     out = []
-    team = _user_team(game)
-    my_name = safe_call(lambda: getattr(team, "team_name", ""), "", context="trade_block/get_team_name")
     for li in _market_listings(game):
-        try:
-            if not isinstance(li, dict):
-                continue
-            if li.get("source") != "user_block":
-                continue
-            seller = li.get("seller") or li.get("team") or ""
-            if my_name and seller and seller != my_name:
-                continue
-            pname = li.get("player_name") or ""
-            for r in (li.get("ai_interest") or []):
-                if not isinstance(r, dict):
-                    continue
-                if r.get("status") == "Declined":
-                    continue
-                out.append({
-                    "player": pname,
-                    "player_id": str(li.get("player_id") or ""),
-                    "team": r.get("team", ""),
-                    "interest": r.get("interest") or r.get("level") or "",
-                    "status": r.get("status") or "Open",
-                })
-        except Exception:
+        if (li.get("source") != "user_block"
+                or li.get("status", "open") != "open"
+                or (li.get("seller") or mine) != mine):
             continue
+        man, _team = _listed_man(league, li.get("player_id"))
+        name = _player_name(man) if man is not None \
+            else li.get("player_name") or ""
+        seen = set(li.get("declined_teams") or [])
+        for r in (li.get("ai_interest") or []) + (li.get("bids") or []):
+            # Older saves kept the club as "Team(Name)".
+            club = str(r.get("team") or "").removeprefix(
+                "Team(").rstrip(")")
+            if not club or club in seen or r.get("status") == "Declined":
+                continue
+            seen.add(club)
+            out.append({"player": name, "man": man, "team": club,
+                        "player_id": str(li.get("player_id") or ""),
+                        "bid": "round" in r})
     return out
 
 
 def _others_blocks(game):
-    """Other teams' trade-block players: trade_market listings first,
-    per-team trade_block attrs as fallback. Never raises."""
-    out = []
-    team = _user_team(game)
-    my_name = safe_call(lambda: getattr(team, "team_name", ""), "", context="trade_block/get_team_name")
+    """Everyone the other clubs would move: the open listings on the
+    trade market first, then each club's own block. Best first."""
+    import trade_market as tm
+    league = _user_league(game)
+    mine = getattr(_user_team(game), "team_name", "")
+    out, seen = [], set()
+
+    def add(pid, seller, listing=None):
+        man, team = _listed_man(league, pid)
+        seller = seller or getattr(team, "team_name", "")
+        if (man is None or _pid(man) in seen or seller == mine
+                or getattr(team, "team_name", "") != seller):
+            return
+        seen.add(_pid(man))
+        out.append({"man": man, "player": _player_name(man),
+                    "player_id": _pid(man), "team": seller,
+                    "position": _pos_str(man),
+                    "overall": _seen_overall(game, man),
+                    "listing": listing})
+
     for li in _market_listings(game):
-        try:
-            if not isinstance(li, dict):
-                continue
-            seller = li.get("seller") or li.get("team") or ""
-            if not seller or (my_name and seller == my_name):
-                continue
-            if (li.get("source") or "") not in ("ai_block", "team_block",
-                                                "block"):
-                continue
-            out.append({
-                "player": li.get("player_name") or "?",
-                "player_id": str(li.get("player_id") or ""),
-                "team": seller,
-                "position": li.get("position") or "?",
-                "overall": int(li.get("overall") or 0),
-            })
-        except Exception:
-            continue
-    if not out:
-        league = _user_league(game)
-        teams = safe_call(lambda: list(getattr(league, "teams", None) or []), [],
-                      context="trade_block/load_teams") or []
-        for t in teams:
-            try:
-                tn = safe_call(lambda: getattr(t, "team_name", ""), "", context="trade_block/get_team_name")
-                if not tn or tn == my_name:
-                    continue
-                for p in (safe_call(lambda: list(getattr(t, "trade_block",
-                                                    None) or []), [],
-                             context="trade_block/load_trade_block") or []):
-                    out.append({
-                        "player": _player_name(p),
-                        "player_id": _pid(p),
-                        "team": tn,
-                        "position": _pos_str(p),
-                        "overall": _player_ovr(p),
-                    })
-            except Exception:
-                continue
-    try:
-        out.sort(key=lambda d: d.get("overall", 0), reverse=True)
-    except Exception:
-        pass
+        if li.get("status") == "open" and li.get("source") != "user_block":
+            add(li.get("player_id"), li.get("seller"), li)
+    for club, pids in tm.get_trade_blocks(league).items():
+        for pid in list(pids or []):
+            add(pid, club)
+    for t in getattr(league, "teams", None) or []:
+        if getattr(t, "league_name", "NHL") == "NHL":
+            for p in getattr(t, "trade_block", None) or []:
+                add(_pid(p), getattr(t, "team_name", ""))
+    out.sort(key=lambda d: -d["overall"])
     return out
+
+
+def _seen_overall(game, man):
+    """Another club's man as your own scouts have him."""
+    from .deadline import _ovr
+    return safe_call(lambda: _ovr(man, _user_team(game)), 0,
+                     context="trade_block/seen_overall") or 0
+
+
+def _why_listed(d):
+    """(words, tone): why this man can be had."""
+    li = d.get("listing") or {}
+    clubs = len({b.get("team") for b in li.get("bids") or []})
+    tail = (f". {clubs} club{'s' if clubs != 1 else ''} asking"
+            if clubs else "")
+    if li.get("source") == "trade_request" or getattr(
+            d["man"], "transfer_requested", False):
+        return "He has asked to leave" + tail, "danger"
+    if li.get("source") == "soft_sell":
+        return "They would listen" + tail, "text_soft"
+    if li:
+        return "They want to move him" + tail, "accent"
+    return "On their block", "text_soft"
 
 
 def _team_block_list(game):
@@ -377,7 +388,7 @@ def _simulate_offers(game):
 
 
 def _generate_interest(game):
-    """Generate Interest: mirror of TradeBlockWindow.generate_trade_interest
+    """Find Buyers: mirror of TradeBlockWindow.generate_trade_interest
     -- sync the manual block into real trade_market listings, then run the
     genuine AI bidder computation per listing. Returns (ok, message)."""
     if _is_client(game):
@@ -404,7 +415,7 @@ def _generate_interest(game):
                                 if isinstance(r, dict)}
                         for b in bidders:
                             tname = (b.get("team") if isinstance(b, dict)
-                                     else str(b))
+                                     else getattr(b, "team_name", str(b)))
                             if tname not in seen:
                                 ai.append({
                                     "team": tname,
@@ -420,7 +431,7 @@ def _generate_interest(game):
         return False, f"Could not generate interest: {e}"
 
 
-def _decline_interest(game, player_name, team_name):
+def _decline_interest(game, player_name, team_name, player_id=""):
     """Mirror of TradeBlockWindow.decline_interest: mark the team's row
     Declined on the real listing so it never resurrects."""
     try:
@@ -433,7 +444,8 @@ def _decline_interest(game, player_name, team_name):
             try:
                 if not isinstance(li, dict):
                     continue
-                if (li.get("player_name") or "") != player_name:
+                if (li.get("player_name") != player_name
+                        and str(li.get("player_id")) != str(player_id)):
                     continue
                 for r in (li.get("ai_interest") or []):
                     if (isinstance(r, dict)
@@ -751,7 +763,7 @@ class TradeBlockScreen(BaseScreen):
         sim_btn.clicked.connect(self._on_simulate)
         self._sim_btn = sim_btn
         act_row.addWidget(sim_btn)
-        interest_btn = QPushButton("Generate Interest")
+        interest_btn = QPushButton("Find Buyers")
         interest_btn.clicked.connect(self._on_generate_interest)
         self._interest_btn = interest_btn
         act_row.addWidget(interest_btn)
@@ -875,28 +887,28 @@ class TradeBlockScreen(BaseScreen):
         cap = ctx.get("cap") or {}
         if block:
             best = max(block, key=_player_ovr)
-            story = (f"{_player_name(best)} ({_player_ovr(best)} OVR) "
-                     f"headlines your block"
-                     + (f" — {len(interest)} club(s) sniffing around."
+            story = (f"{_player_name(best)} ({_player_ovr(best)} overall) "
+                     "is the best man on your block. "
+                     + (f"{len({r['team'] for r in interest})} clubs "
+                        "have called."
                         if interest else
-                        " — Shop to All Clubs to drum up offers."))
+                        "Find Buyers asks who wants him."))
         elif ctx["expiring"]:
-            story = (f"Block is empty, but {len(ctx['expiring'])} "
-                     f"deal(s) expire this year "
-                     f"({_fmt_money(ctx['expiring_money'])} walking) — "
-                     "shop or extend before it walks.")
+            story = (f"Nobody is on your block. {len(ctx['expiring'])} "
+                     f"deals worth {_fmt_money(ctx['expiring_money'])} "
+                     "run out this summer: trade or extend them.")
         else:
-            story = ("Block is empty and no deals are expiring — "
-                     "Add Players if you want to make a market.")
+            story = ("Nobody is on your block, and no deals run out this "
+                     "summer.")
         clear_layout(self._hero_lay)
         self._hero_lay.addWidget(soul_hero(
             "The trade market", story,
             [("On your block", len(block)),
-             ("Interest in yours", len(interest)),
-             ("Other blocks", len(others)),
+             ("Calls about yours", len(interest)),
+             ("To be had elsewhere", len(others)),
              ("Cap space", _fmt_money(cap.get("space", 0))
               if cap else "—"),
-             ("Expiring $", _fmt_money(ctx["expiring_money"]))],
+             ("Running out", _fmt_money(ctx["expiring_money"]))],
             team_accent(self.game)))
 
     def _refresh_context(self):
@@ -1067,8 +1079,8 @@ class TradeBlockScreen(BaseScreen):
                    "heats up." if not others else
                    "Listed players could not be resolved.")))
         labels["others"].setText(
-            f"{len(others)} player(s) listed by other clubs — "
-            "see the Other Teams tab." if others else
+            f"{len(others)} men listed by other clubs. "
+            "See the Other Teams tab." if others else
             "No other clubs have anyone on the block right now.")
         ol.addWidget(labels["others"])
         row2.addWidget(others_col, 1)
@@ -1090,13 +1102,12 @@ class TradeBlockScreen(BaseScreen):
             "Interest in your players", int_entries[:6], accent,
             team_colours=colours, team=team,
             on_click=self._open_player,
-            empty="No AI interest yet. Add a player to your block, "
-                  "then Generate Interest or Shop to All Clubs — "
+            empty="Nobody has called yet. Add a player to your block, "
+                  "then Find Buyers or Shop to All Clubs — "
                   "offers land in the Interest tab."))
         labels["interest"].setText(
-            f"{len(interest)} expression(s) of interest — "
-            "negotiate in the Interest tab." if interest else
-            "No AI interest yet.")
+            f"{len(interest)} calls. Answer them on the Interest tab." if interest else
+            "Nobody has called yet.")
         il.addWidget(labels["interest"])
         row2.addWidget(int_col, 1)
         self._ctx_lay.addLayout(row2, 1)
@@ -1233,7 +1244,7 @@ class TradeBlockScreen(BaseScreen):
             lst.setCurrentRow(0)
         else:
             lst.addItem("No club made an acceptable offer. "
-                        "Try Generate Interest, or lower the ask by "
+                        "Try Find Buyers, or lower the ask by "
                         "waiting for deadline heat.")
         lay.addWidget(lst, 1)
         row = QHBoxLayout()
@@ -1313,94 +1324,172 @@ class TradeBlockScreen(BaseScreen):
         ok, msg = _generate_interest(self.game)
         if ok:
             modal.information(
-                self, "Generate interest",
-                "Interest generation complete — check the Trade "
+                self, "Find buyers",
+                "The clubs who would take one of your men are on the "
                 "Interest tab.")
             self._tabs.setCurrentIndex(1)
         else:
-            modal.warning(self, "Generate interest", msg)
+            modal.warning(self, "Find buyers", msg)
 
     # -- tab 2: interest --------------------------------------------------
+
+    def _scroll_grid(self, parent_lay):
+        """A grid of cards that scrolls."""
+        area = QScrollArea()
+        area.setWidgetResizable(True)
+        area.setFrameShape(QFrame.NoFrame)
+        host = QWidget()
+        grid = QGridLayout(host)
+        grid.setContentsMargins(0, 0, 4, 0)
+        grid.setSpacing(10)
+        for c in range(3):
+            grid.setColumnStretch(c, 1)
+        area.setWidget(host)
+        parent_lay.addWidget(area, 1)
+        return grid
 
     def _build_interest_tab(self):
         tab = QWidget()
         lay = QVBoxLayout(tab)
-        self._interest_host = QWidget()
-        self._interest_lay = QVBoxLayout(self._interest_host)
-        self._interest_lay.setContentsMargins(0, 0, 0, 0)
-        lay.addWidget(self._interest_host)
-        self._interest_list = QListWidget()
-        self._interest_list.itemDoubleClicked.connect(
-            lambda _it: self._on_negotiate())
-        lay.addWidget(self._interest_list, 1)
-        btn_row = QHBoxLayout()
-        neg_btn = QPushButton("Negotiate")
-        neg_btn.clicked.connect(self._on_negotiate)
-        btn_row.addWidget(neg_btn)
-        dec_btn = QPushButton("Decline")
-        dec_btn.clicked.connect(self._on_decline)
-        btn_row.addWidget(dec_btn)
-        btn_row.addStretch()
-        lay.addLayout(btn_row)
+        self._interest_say = QLabel("")
+        self._interest_say.setWordWrap(True)
+        style_text(self._interest_say, "text_soft", 13)
+        lay.addWidget(self._interest_say)
+        self._interest_grid = self._scroll_grid(lay)
         self._tabs.addTab(tab, "Interest")
 
-    def _refresh_interest(self):
-        self._interest_list.clear()
-        self._interest_rows = _my_interest(self.game)
-        try:
-            accent = team_accent(self.game)
-            index = self._player_index()
-            entries, seen = [], set()
-            for r in self._interest_rows:
-                pl = index.get(str(r.get("player_id") or "")) \
-                    or index.get(r.get("player") or "")
-                if pl is not None and _pid(pl) not in seen:
-                    seen.add(_pid(pl))
-                    entries.append((pl, f"{r.get('team', '')} wants him"))
-            if not entries:
-                # No interest: show who could draw it (block, else
-                # expiring deals) instead of a one-line void.
-                pool = _user_block(self.game) or \
-                    _roster_context(self.game)["expiring"]
-                entries = [(pl, "SHOP HIM") for pl in pool[:6]]
-                title = "No interest yet — who could draw it"
-            else:
-                title = "Your players drawing interest"
-            clear_layout(self._interest_lay)
-            self._interest_lay.addWidget(people_panel(
-                title, entries[:6], accent, team=_user_team(self.game),
-                on_click=self._open_player,
-                empty="Add a player to your block, then Generate "
-                      "Interest or Shop to All Clubs."))
-        except Exception:
-            pass
-        if not self._interest_rows:
-            self._interest_list.addItem(
-                "No AI interest yet — use Generate Interest on your block.")
-            return
-        for r in self._interest_rows:
-            bits = [r["player"], f"({r['team']})", r.get("interest") or ""]
-            status = r.get("status") or "Open"
-            if status != "Open":
-                bits.append(f"[{status}]")
-            item = QListWidgetItem(" ".join(b for b in bits if b))
-            _idx = self._player_index()
-            _pl = _idx.get(str(r.get("player_id") or "")) or \
-                _idx.get(r.get("player") or "")
-            if _pl is not None:
-                from .base import add_people_item
-                add_people_item(self._interest_list, item, _pl,
-                                badge=f"{r.get('team','')} wants him",
-                                team=_user_team(self.game))
-            else:
-                self._interest_list.addItem(item)
+    def _man_card(self, man, line, why=None, club=""):
+        """A man with his face, his line, why he is here; (card, layout)
+        so the caller can add what can be done with him."""
+        from .fog_display import archetype_label
+        card = QFrame()
+        card.setObjectName("tile")
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(12, 10, 12, 10)
+        lay.setSpacing(6)
+        top = QHBoxLayout()
+        top.setSpacing(10)
+        face = QLabel()
+        face.setPixmap(avatar_icon(man, size=56).pixmap(56, 56))
+        face.setCursor(Qt.PointingHandCursor)
+        face.mouseReleaseEvent = left_click(lambda: self._open_player(man))
+        top.addWidget(face)
+        words = QVBoxLayout()
+        words.setSpacing(1)
+        name = QPushButton(_player_name(man))
+        name.setObjectName("link-btn")
+        name.setCursor(Qt.PointingHandCursor)
+        name.clicked.connect(lambda _=False: self._open_player(man))
+        words.addWidget(name, 0, Qt.AlignLeft)
+        for text, tone in ((line, "text_soft"),
+                           (archetype_label(man) or "", "muted")):
+            lab = QLabel(text)
+            style_text(lab, tone, 12)
+            words.addWidget(lab)
+        top.addLayout(words, 1)
+        icon = team_icon(club, 26) if club else None
+        if icon is not None:
+            badge = QLabel()
+            badge.setPixmap(icon.pixmap(26, 26))
+            badge.setToolTip(club)
+            top.addWidget(badge, 0, Qt.AlignTop)
+        lay.addLayout(top)
+        if why:
+            lab = QLabel(why[0])
+            lab.setWordWrap(True)
+            style_text(lab, why[1], 12, 600)
+            lay.addWidget(lab)
+        return card, lay
 
-    def _interest_row(self):
-        row = self._interest_list.currentRow()
-        rows = getattr(self, "_interest_rows", [])
-        if 0 <= row < len(rows):
-            return rows[row]
-        return None
+    @staticmethod
+    def _terms(man):
+        years = safe_call(lambda: int(man.contract.years_remaining), 0) or 0
+        return (f"{_fmt_money(_player_salary(man))}, "
+                + ("deal runs out" if years <= 1 else f"{years} years left"))
+
+    def _refresh_interest(self):
+        rows = _my_interest(self.game)
+        clear_layout(self._interest_grid)
+        team = _user_team(self.game)
+        by_man = {}
+        for r in rows:
+            if r["man"] is not None:
+                by_man.setdefault(_pid(r["man"]), []).append(r)
+        if by_man:
+            clubs = len({r["team"] for r in rows})
+            self._interest_say.setText(
+                f"{clubs} club{'s' if clubs != 1 else ''} asking about "
+                f"{len(by_man)} of your men.")
+        else:
+            block = _user_block(self.game)
+            self._interest_say.setText(
+                "Nobody has called about the men on your block yet. Find "
+                "buyers asks around." if block else
+                "Nobody has called, because nobody is on your block. These "
+                "men's deals run out this summer: put one up and clubs "
+                "start calling.")
+        cards = []
+        for group in by_man.values():
+            man = group[0]["man"]
+            card, lay = self._man_card(
+                man, f"{_pos_str(man)}, {_player_ovr(man)} overall, "
+                f"{man.age}. {self._terms(man)}")
+            group.sort(key=lambda r: not r["bid"])
+            for r in group[:6]:
+                row = QHBoxLayout()
+                badge = QLabel()
+                icon = team_icon(r["team"], 22)
+                if icon is not None:
+                    badge.setPixmap(icon.pixmap(22, 22))
+                row.addWidget(badge)
+                lab = QLabel(r["team"] + (", made a bid" if r["bid"]
+                                          else ""))
+                style_text(lab, "text", 12)
+                row.addWidget(lab, 1)
+                talk = QPushButton("Talk")
+                talk.clicked.connect(
+                    lambda _=False, d=r: self._open_trade_with(
+                        d["team"], d["player_id"]))
+                no = QPushButton("Not him")
+                no.clicked.connect(lambda _=False, d=r: self._turn_away(d))
+                row.addWidget(talk)
+                row.addWidget(no)
+                lay.addLayout(row)
+            if len(group) > 6:
+                lab = QLabel(f"And {len(group) - 6} more clubs: " + ", ".join(
+                    r["team"] for r in group[6:]))
+                lab.setWordWrap(True)
+                style_text(lab, "muted", 12)
+                lay.addWidget(lab)
+            lay.addStretch()
+            cards.append(card)
+        if not by_man:
+            block = _user_block(self.game)
+            for man in (block or _roster_context(self.game)["expiring"])[:9]:
+                card, lay = self._man_card(
+                    man, f"{_pos_str(man)}, {_player_ovr(man)} overall, "
+                    f"{man.age}. {self._terms(man)}",
+                    ("On your block", "accent") if block else None,
+                    getattr(team, "team_name", ""))
+                go = QPushButton("Find buyers" if block
+                                 else "Put him on the block")
+                go.clicked.connect(
+                    (lambda _=False: self._on_generate_interest()) if block
+                    else lambda _=False, m=man: self._put_up(m))
+                lay.addWidget(go, 0, Qt.AlignLeft)
+                cards.append(card)
+        for i, card in enumerate(cards):
+            self._interest_grid.addWidget(card, i // 3, i % 3)
+        self._interest_grid.setRowStretch(len(cards) // 3 + 1, 1)
+
+    def _put_up(self, man):
+        _block_add(self.game, [_pid(man)])
+        self._status(f"{_player_name(man)} is on your block.")
+        self.refresh()
+
+    def _turn_away(self, r):
+        _decline_interest(self.game, r["player"], r["team"], r["player_id"])
+        self._refresh_interest()
 
     def _open_trade_with(self, team_name, player_id):
         """Jump to the Trade Center, preselecting a partner team/player."""
@@ -1422,128 +1511,69 @@ class TradeBlockScreen(BaseScreen):
                 self, "Negotiate",
                 "Open the Trade Center to negotiate this deal.")
 
-    def _on_negotiate(self):
-        # Interest tab: jump to the trade center for this player,
-        # preselecting the interested team and player.
-        r = self._interest_row()
-        if r is None:
-            modal.information(self, "Negotiate",
-                                    "Select an interest row first.")
-            return
-        # r has "team" (name) and "player" (name); resolve the player id
-        # from the trade-block list.
-        pid = None
-        pname = str(r.get("player", ""))
-        for p in getattr(self, "_mine_players", []):
-            if str(getattr(p, "name",
-                           getattr(p, "full_name", ""))) == pname:
-                pid = _pid(p)
-                break
-        self._open_trade_with(r.get("team"), pid)
-
-    def _on_negotiate_others(self):
-        # Other Teams tab: jump to the trade center for the selected
-        # block player, preselecting their team and player id directly.
-        row = self._others_list.currentRow()
-        rows = getattr(self, "_other_rows", [])
-        if not (0 <= row < len(rows)):
-            modal.information(self, "Negotiate",
-                                    "Select a player first.")
-            return
-        d = rows[row]
-        self._open_trade_with(d.get("team"), d.get("player_id"))
-
-    def _on_decline(self):
-        r = self._interest_row()
-        if r is None:
-            modal.information(self, "Decline interest",
-                                    "Select an interest row first.")
-            return
-        _decline_interest(self.game, r["player"], r["team"])
-        self._refresh_interest()
-
     # -- tab 3: other teams -----------------------------------------------
 
     def _build_others_tab(self):
         tab = QWidget()
         lay = QVBoxLayout(tab)
-        self._others_host = QWidget()
-        self._others_lay = QVBoxLayout(self._others_host)
-        self._others_lay.setContentsMargins(0, 0, 0, 0)
-        lay.addWidget(self._others_host)
-        self._others_list = QListWidget()
-        self._others_list.itemDoubleClicked.connect(
-            lambda _it: self._on_negotiate_others())
-        lay.addWidget(self._others_list, 1)
-        btn_row = QHBoxLayout()
-        exp_btn = QPushButton("Express Interest")
-        exp_btn.clicked.connect(self._on_express)
-        btn_row.addWidget(exp_btn)
-        neg_btn = QPushButton("Negotiate")
-        neg_btn.clicked.connect(self._on_negotiate_others)
-        btn_row.addWidget(neg_btn)
-        btn_row.addStretch()
-        lay.addLayout(btn_row)
+        row = QHBoxLayout()
+        self._others_say = QLabel("")
+        style_text(self._others_say, "text_soft", 13)
+        row.addWidget(self._others_say, 1)
+        self._others_pos = QComboBox()
+        self._others_pos.addItems(
+            ["Everyone", "C", "LW", "RW", "LD", "RD", "G"])
+        self._others_sort = QComboBox()
+        self._others_sort.addItems(["Best first", "Youngest", "Cheapest"])
+        for box in (self._others_pos, self._others_sort):
+            box.currentIndexChanged.connect(
+                lambda _i: self._refresh_others())
+            row.addWidget(box)
+        lay.addLayout(row)
+        self._others_grid = self._scroll_grid(lay)
         self._tabs.addTab(tab, "Other Teams")
 
     def _refresh_others(self):
-        self._others_list.clear()
-        self._other_rows = _others_blocks(self.game)
-        try:
-            accent = team_accent(self.game)
-            index = self._player_index()
-            entries = []
-            for d in self._other_rows[:6]:
-                pl = index.get(str(d.get("player_id") or "")) \
-                    or index.get(d.get("player") or "")
-                if pl is not None:
-                    entries.append((pl, d.get("team", "")))
-            if not entries:
-                entries = [(pl, f"{_expiry_label(pl)} · "
-                                f"{_fmt_money(_player_salary(pl))}")
-                           for pl in
-                           _roster_context(self.game)["expiring"][:6]]
-                title = ("Nobody listed elsewhere — your expiring "
-                         "deals are the market")
-            else:
-                title = "Best names on other blocks"
-            clear_layout(self._others_lay)
-            self._others_lay.addWidget(people_panel(
-                title, entries, accent, on_click=self._open_player,
-                team=_user_team(self.game),
-                empty="No other block players listed."))
-        except Exception:
-            pass
-        if not self._other_rows:
-            self._others_list.addItem("No other block players listed.")
-            return
-        for d in self._other_rows:
-            item = QListWidgetItem(
-                f"{d['player']}  ·  {d['position']} · {d['overall']} OVR  "
-                f"({d['team']})")
-            _idx = self._player_index()
-            _pl = _idx.get(str(d.get("player_id") or "")) or \
-                _idx.get(d.get("player") or "")
-            if _pl is not None:
-                from .base import add_people_item
-                add_people_item(self._others_list, item, _pl,
-                                team_name=d.get("team", ""),
-                                team=_user_team(self.game))
-            else:
-                self._others_list.addItem(item)
+        everyone = _others_blocks(self.game)
+        want = self._others_pos.currentText()
+        rows = [d for d in everyone
+                if self._others_pos.currentIndex() == 0
+                or d["position"] == want]
+        key = self._others_sort.currentIndex()
+        if key == 1:
+            rows.sort(key=lambda d: d["man"].age)
+        elif key == 2:
+            rows.sort(key=lambda d: _player_salary(d["man"]))
+        clear_layout(self._others_grid)
+        asked = sum(_why_listed(d)[1] == "danger" for d in everyone)
+        self._others_say.setText(
+            f"{len(everyone)} men can be had"
+            + (f", {asked} of them asked to leave" if asked else "")
+            + (f". Showing {min(30, len(rows))}." if len(rows) > 30 else ".")
+            if everyone else "No other club has a man up for trade today.")
+        for i, d in enumerate(rows[:30]):
+            man = d["man"]
+            card, lay = self._man_card(
+                man, f"{d['position']}, {d['overall']} overall, {man.age}. "
+                f"{self._terms(man)}", _why_listed(d), d["team"])
+            acts = QHBoxLayout()
+            offer = QPushButton("Make an offer")
+            offer.clicked.connect(
+                lambda _=False, r=d: self._open_trade_with(
+                    r["team"], r["player_id"]))
+            watch = QPushButton("Watch him")
+            watch.setToolTip("Puts him on your trade shortlist")
+            watch.clicked.connect(lambda _=False, r=d: self._on_express(r))
+            acts.addWidget(offer)
+            acts.addWidget(watch)
+            acts.addStretch()
+            lay.addLayout(acts)
+            self._others_grid.addWidget(card, i // 3, i % 3)
+        self._others_grid.setRowStretch(len(rows[:30]) // 3 + 1, 1)
 
-    def _on_express(self):
-        row = self._others_list.currentRow()
-        rows = getattr(self, "_other_rows", [])
-        if not (0 <= row < len(rows)):
-            modal.information(self, "Express interest",
-                                    "Select a player first.")
-            return
-        d = rows[row]
-        _express_interest(self.game, d["player"], d["team"],
-                          d.get("player_id", ""))
-        self._status(f"Interest expressed in {d['player']} "
-                     f"({d['team']}).")
+    def _on_express(self, d):
+        _express_interest(self.game, d["player"], d["team"], d["player_id"])
+        self._status(f"{d['player']} ({d['team']}) is on your shortlist.")
 
     # -- refresh ------------------------------------------------------------
 

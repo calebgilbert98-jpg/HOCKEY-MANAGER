@@ -18,8 +18,8 @@ Game attributes used (all real, same as the web bridge read):
 from engine_contract import regular_season_results
 from native_ui.safe import safe_call
 from PySide6.QtWidgets import (
-    QButtonGroup, QCheckBox, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
-    QMessageBox, QPushButton, QScrollArea, QTableWidget, QTableWidgetItem,
+    QButtonGroup, QCheckBox, QFrame, QGridLayout, QHBoxLayout, QLabel,
+    QPushButton, QScrollArea, QTableWidget, QTableWidgetItem,
     QTabWidget, QVBoxLayout, QWidget, QHeaderView,
 )
 from PySide6.QtCore import Qt
@@ -28,8 +28,8 @@ from native_ui.skin import QColor
 
 from .base import BaseScreen, clear_layout, team_icon
 from native_ui.dialogs import modal
-from native_ui.theme import TOKENS
-from managed_leagues import is_managed, playoff_places, regulation_bonus
+from native_ui.theme import TOKENS, style_text
+from managed_leagues import playoff_places, regulation_bonus
 
 
 # ---------------------------------------------------------------------------
@@ -1126,6 +1126,7 @@ class StandingsScreen(BaseScreen):
         layout = QVBoxLayout(page)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
         self._grid_host = QWidget()
         self._grid_layout = QGridLayout(self._grid_host)
         scroll.setWidget(self._grid_host)
@@ -1143,37 +1144,65 @@ class StandingsScreen(BaseScreen):
         if not grid:
             self._grid_layout.addWidget(QLabel("No divisions yet."), 0, 0)
             return
-        for col, dname in enumerate(
-                [d for d in _NHL_DIVISIONS if d in grid]
-                + [d for d in sorted(grid) if d not in _NHL_DIVISIONS]):
-            box = QGroupBox(dname)
-            v = QVBoxLayout(box)
-            t = self._make_table(["#", "Team", "W-L-OTL", "PTS"])
-            t.setColumnCount(4)
-            t.setHorizontalHeaderLabels(["#", "Team", "W-L-OTL", "PTS"])
-            div_rows = grid[dname]
-            t.setRowCount(len(div_rows))
-            for i, r in enumerate(div_rows):
-                vals = [str(i + 1), r["name"],
-                        f"{r['w']}-{r['l']}-{r['otl']}", str(r["pts"])]
-                for c, val in enumerate(vals):
-                    item = _team_cell(r["name"], r.get("is_user")) if c == 1 \
-                        else QTableWidgetItem(val)
-                    item.setData(Qt.UserRole, r["name"])
-                    if c > 1:
-                        item.setTextAlignment(Qt.AlignCenter)
-                    t.setItem(i, c, item)
-                if r.get("is_user"):
-                    _wash_row(t, i, r["name"])
-            if not getattr(t, "_lane_c_wired", False):
-                t._lane_c_wired = True
-                t.cellClicked.connect(
-                    lambda r, c, _t=t: c == 1 and
-                    self._on_table_team_click(_t, r))
-            t.resizeColumnsToContents()
-            _spread_columns(t)
-            v.addWidget(t)
-            self._grid_layout.addWidget(box, 0, col)
+        names = ([d for d in _NHL_DIVISIONS if d in grid]
+                 + [d for d in sorted(grid) if d not in _NHL_DIVISIONS])
+        most = max(1, max(r["pts"] for r in rows))
+        for n, dname in enumerate(names):
+            self._grid_layout.addWidget(
+                self._division_card(dname, grid[dname], most),
+                n // 2, n % 2)
+        for c in range(2):
+            self._grid_layout.setColumnStretch(c, 1)
+        self._grid_layout.setRowStretch(len(names) // 2 + 1, 1)
+
+    def _division_card(self, dname, rows, most):
+        """A division as its race: badge, record, and points as a bar."""
+        from .history_book import bar
+        box = QFrame()
+        box.setObjectName("tile")
+        lay = QGridLayout(box)
+        lay.setContentsMargins(14, 10, 14, 10)
+        lay.setHorizontalSpacing(10)
+        lay.setVerticalSpacing(4)
+        lay.setColumnStretch(4, 1)
+        head = QLabel(dname)
+        style_text(head, "text_strong", 15, 700)
+        lay.addWidget(head, 0, 0, 1, 3)
+        gap = rows[0]["pts"] - rows[1]["pts"] if len(rows) > 1 else 0
+        lead = QLabel("" if not rows[0]["pts"] else "Level at the top"
+                      if not gap else f"{rows[0]['name']} lead by {gap}")
+        style_text(lead, "muted", 12)
+        lay.addWidget(lead, 0, 3, 1, 3, Qt.AlignRight)
+        spots = 3 if dname in _NHL_DIVISIONS else 0
+        for i, r in enumerate(rows, 1):
+            mine = bool(r.get("is_user"))
+            place = QLabel(str(i))
+            style_text(place, "accent" if i <= spots else "muted", 12, 700)
+            badge = QLabel()
+            icon = team_icon(r["name"], 22)
+            if icon is not None:
+                badge.setPixmap(icon.pixmap(22, 22))
+            name = QPushButton(r["name"])
+            name.setObjectName("link-btn")
+            name.setCursor(Qt.PointingHandCursor)
+            name.clicked.connect(
+                lambda _=False, t=r["name"]: self._open_club(t))
+            rec = QLabel(f"{r['w']}-{r['l']}-{r['otl']}")
+            style_text(rec, "text_soft", 12)
+            pts = QLabel(str(r["pts"]))
+            style_text(pts, "text_strong", 14, 700)
+            pts.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            for c, w in enumerate((
+                    place, badge, name, rec,
+                    bar(r["pts"] / most, "gold" if mine else "accent"
+                        if i <= spots else "muted"), pts)):
+                lay.addWidget(w, i, c)
+        return box
+
+    def _open_club(self, name):
+        show = getattr(self.main_window, "open_team", None)
+        if callable(show):
+            show(name)
 
     # -- refresh ----------------------------------------------------------------
 

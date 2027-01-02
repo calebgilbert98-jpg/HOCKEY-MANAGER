@@ -120,8 +120,8 @@ class NHL_Records:
             ),
             
             # TEAM RECORDS
-            "team_most_wins": RecordEntry("Montreal Canadiens", 62, "1976-77", "Montreal Canadiens", games_played=80),
-            "team_most_points": RecordEntry("Montreal Canadiens", 132, "1976-77", "Montreal Canadiens", games_played=80),
+            "team_most_wins": RecordEntry("Boston Bruins", 65, "2022-23", "Boston Bruins", games_played=82),
+            "team_most_points": RecordEntry("Boston Bruins", 135, "2022-23", "Boston Bruins", games_played=82),
             "team_most_goals": RecordEntry("Edmonton Oilers", 446, "1983-84", "Edmonton Oilers", games_played=80),
             "team_fewest_losses": RecordEntry("Montreal Canadiens", 8, "1976-77", "Montreal Canadiens", games_played=80),
             

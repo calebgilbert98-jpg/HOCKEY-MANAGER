@@ -46,16 +46,16 @@ Engine functions used (all real):
 """
 
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QGroupBox,
-    QHBoxLayout, QLabel, QListWidget,
-    QPushButton, QCheckBox, QSlider, QVBoxLayout, QWidget,
+    QApplication, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QFrame,
+    QGridLayout, QGroupBox, QHBoxLayout, QLabel, QListWidget,
+    QPushButton, QCheckBox, QScrollArea, QSlider, QVBoxLayout, QWidget,
 )
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer
 
 import queue
 import threading
 
-from .base import BaseScreen
+from .base import BaseScreen, clear_layout, team_icon
 from native_ui.safe import safe_call
 
 # ---------------------------------------------------------------------------
@@ -63,7 +63,7 @@ from native_ui.safe import safe_call
 # ---------------------------------------------------------------------------
 import contextlib as _contextlib
 from native_ui.dialogs import modal
-from native_ui.theme import style_text
+from native_ui.theme import TOKENS, style_text
 
 
 @_contextlib.contextmanager
@@ -506,22 +506,78 @@ class SeasonFlowScreen(BaseScreen):
 
         self._automation = self._get_automation()
 
-        # ---- season status ----
-        status_box = QGroupBox("Season Status")
-        status_form = QFormLayout(status_box)
-        self._phase_lbl = QLabel("\u2014")
-        self._milestone_lbl = QLabel("\u2014")
-        self._milestone_lbl.setWordWrap(True)
-        status_form.addRow("Current phase:", self._phase_lbl)
-        status_form.addRow("Next milestone:", self._milestone_lbl)
-        self._layout.addWidget(status_box)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        body = QWidget()
+        lay = QVBoxLayout(body)
+        lay.setContentsMargins(0, 0, 6, 0)
+        lay.setSpacing(12)
+        scroll.setWidget(body)
+        self._layout.addWidget(scroll, 1)
 
-        # ---- automation controls ----
-        ctrl_box = QGroupBox("Automation Controls")
-        ctrl_layout = QVBoxLayout(ctrl_box)
+        # ---- where the season is, and the next game ----
+        top, tl = self._tile(QHBoxLayout)
+        left = QVBoxLayout()
+        left.setSpacing(2)
+        self._today_lbl = self._text("", "text_strong", 24, 700)
+        self._phase_lbl = self._text("", "accent", 14, 700)
+        self._milestone_lbl = self._text("", "text_soft", 13)
+        for w in (self._today_lbl, self._phase_lbl, self._milestone_lbl):
+            left.addWidget(w)
+        tl.addLayout(left, 1)
+        self._next_row = QHBoxLayout()
+        self._next_row.setSpacing(10)
+        tl.addLayout(self._next_row)
+        lay.addWidget(top)
 
-        mode_row = QHBoxLayout()
-        mode_row.addWidget(QLabel("Mode:"))
+        # ---- jump ahead ----
+        jump, jl = self._tile()
+        jl.addWidget(self._text("Jump ahead", "text_strong", 15, 700))
+        quick_row = QHBoxLayout()
+        for label, handler in (
+            ("Next game", self._advance_to_next_game),
+            ("One week", lambda: self._advance_days(7)),
+            ("One month", lambda: self._advance_days(30)),
+            ("Next big date", self._advance_to_milestone),
+        ):
+            btn = QPushButton(label)
+            btn.setMinimumHeight(38)
+            btn.clicked.connect(handler)
+            self._quick_btns.append(btn)
+            quick_row.addWidget(btn, 1)
+        self._sim_to_date_btn = QPushButton("Pick a date\u2026")
+        self._sim_to_date_btn.setObjectName("primary-btn")
+        self._sim_to_date_btn.setMinimumHeight(38)
+        self._sim_to_date_btn.setToolTip(
+            "Choose whether it stops to ask you, or your assistant GM "
+            "makes the calls and lists them at the end")
+        self._sim_to_date_btn.clicked.connect(
+            lambda _=False: self._open_sim_to_date())
+        quick_row.addWidget(self._sim_to_date_btn, 1)
+        self._resume_sim_btn = QPushButton("Resume Sim \u2192")
+        self._resume_sim_btn.setVisible(False)
+        self._resume_sim_btn.clicked.connect(self._resume_sim_to_date)
+        quick_row.addWidget(self._resume_sim_btn, 1)
+        jl.addLayout(quick_row)
+        lay.addWidget(jump)
+
+        # ---- the year as a road ----
+        road, rl = self._tile()
+        rl.addWidget(self._text("The year ahead", "text_strong", 15, 700))
+        rl.addWidget(self._text(
+            "Click a date to play through to it.", "muted", 12))
+        self._road = QGridLayout()
+        self._road.setSpacing(8)
+        for c in range(4):
+            self._road.setColumnStretch(c, 1)
+        rl.addLayout(self._road)
+        lay.addWidget(road)
+
+        # ---- let it run ----
+        auto_box, al = self._tile()
+        al.addWidget(self._text("Let it run", "text_strong", 15, 700))
+        row = QHBoxLayout()
         self._mode_combo = QComboBox()
         self._modes = list(AutoAdvanceMode)
         for m in self._modes:
@@ -529,87 +585,127 @@ class SeasonFlowScreen(BaseScreen):
         self._mode_combo.setCurrentText(
             self._automation.settings.mode.value)
         self._mode_combo.currentIndexChanged.connect(self._on_mode_change)
-        mode_row.addWidget(self._mode_combo, 1)
-        ctrl_layout.addLayout(mode_row)
-
-        speed_row = QHBoxLayout()
-        speed_row.addWidget(QLabel("Speed:"))
+        row.addWidget(self._mode_combo)
+        row.addWidget(QLabel("Speed"))
         self._speed_slider = QSlider(Qt.Horizontal)
         self._speed_slider.setRange(1, 100)  # 0.1x .. 10.0x
         self._speed_slider.setValue(
             max(1, min(100, int(self._automation.settings.days_per_second * 10))))
         self._speed_slider.valueChanged.connect(self._on_speed_change)
-        speed_row.addWidget(self._speed_slider, 1)
+        row.addWidget(self._speed_slider, 1)
         self._speed_lbl = QLabel()
         self._update_speed_label()
-        speed_row.addWidget(self._speed_lbl)
-        ctrl_layout.addLayout(speed_row)
-
-        btn_row = QHBoxLayout()
-        self._start_btn = QPushButton("Start Automation")
-        self._start_btn.setObjectName("primary-btn")
+        row.addWidget(self._speed_lbl)
+        self._start_btn = QPushButton("Start")
         self._start_btn.clicked.connect(self._start_automation)
-        self._stop_btn = QPushButton("\u23f9 Stop Automation")
-        self._stop_btn.clicked.connect(self._stop_automation)
+        self._stop_btn = QPushButton("Stop")
+        self._stop_btn.clicked.connect(lambda _=False: self._stop_automation())
         self._settings_btn = QPushButton("Settings")
         self._settings_btn.clicked.connect(self._open_settings)
-        btn_row.addWidget(self._start_btn)
-        btn_row.addWidget(self._stop_btn)
-        btn_row.addStretch()
-        btn_row.addWidget(self._settings_btn)
-        ctrl_layout.addLayout(btn_row)
-        self._auto_status_lbl = QLabel("")
+        for b in (self._start_btn, self._stop_btn, self._settings_btn):
+            row.addWidget(b)
+        al.addLayout(row)
+        self._auto_status_lbl = self._text("", "muted", 12)
         self._auto_status_lbl.setWordWrap(True)
-        style_text(self._auto_status_lbl, "muted", 12)
-        ctrl_layout.addWidget(self._auto_status_lbl)
-        self._layout.addWidget(ctrl_box)
-
-        # ---- quick actions ----
-        quick_box = QGroupBox("Quick Actions")
-        quick_row = QHBoxLayout(quick_box)
-        for label, handler in (
-            ("Next Game", self._advance_to_next_game),
-            ("Next Milestone", self._advance_to_milestone),
-            ("Skip Week", lambda: self._advance_days(7)),
-            ("Skip Month", lambda: self._advance_days(30)),
-        ):
-            btn = QPushButton(label)
-            btn.clicked.connect(handler)
-            self._quick_btns.append(btn)
-            quick_row.addWidget(btn)
-        self._layout.addWidget(quick_box)
-
-        # ---- sim to date (calendar pick + decision mode) ----
-        sim_box = QGroupBox("Sim to Date")
-        sim_layout = QVBoxLayout(sim_box)
-        sim_note = QLabel(
-            "Pick a date on the calendar, then choose: pause and ask "
-            "you when a decision comes up, or hand the club to your "
-            "Assistant GM (no prompts, no pauses — every call he "
-            "makes is listed in the summary at the end).")
-        sim_note.setWordWrap(True)
-        style_text(sim_note, "muted", 12)
-        sim_layout.addWidget(sim_note)
-        sim_row = QHBoxLayout()
-        self._sim_to_date_btn = QPushButton("Sim to Date…")
-        self._sim_to_date_btn.setObjectName("primary-btn")
-        self._sim_to_date_btn.clicked.connect(self._open_sim_to_date)
-        sim_row.addWidget(self._sim_to_date_btn)
-        self._resume_sim_btn = QPushButton("Resume Sim →")
-        self._resume_sim_btn.setVisible(False)
-        self._resume_sim_btn.clicked.connect(self._resume_sim_to_date)
-        sim_row.addWidget(self._resume_sim_btn)
-        sim_row.addStretch()
-        sim_layout.addLayout(sim_row)
-        self._layout.addWidget(sim_box)
+        al.addWidget(self._auto_status_lbl)
+        lay.addWidget(auto_box)
+        lay.addStretch()
 
         # ---- automation timer (schedules days; the sim itself runs on a
         # worker thread -- see _automation_tick) ----
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._automation_tick)
-
-        self._layout.addStretch()
         self.refresh()
+
+    @staticmethod
+    def _tile(layout=QVBoxLayout):
+        box = QFrame()
+        box.setObjectName("tile")
+        lay = layout(box)
+        lay.setContentsMargins(16, 12, 16, 12)
+        lay.setSpacing(8)
+        return box, lay
+
+    @staticmethod
+    def _text(text, tone, px, weight=400):
+        lab = QLabel(text)
+        style_text(lab, tone, px, weight)
+        return lab
+
+    def _paint_next_game(self, today):
+        """The next opponent, with the badge and where they stand."""
+        clear_layout(self._next_row)
+        soon = safe_call(lambda: self._automation._get_upcoming_user_games(30),
+                         [], context="season_flow/next_game") or []
+        if not soon:
+            return
+        g = soon[0]
+        day = g.get("date") if isinstance(g, dict) else g[0]
+        home, away = ((g.get("home_team"), g.get("away_team")) if isinstance(g, dict)
+                      else g[1:3])
+        mine = getattr(getattr(self.game, "user_team", None),
+                       "team_name", "")
+        names = [getattr(t, "team_name", t) for t in (home, away)]
+        other = names[1] if names[0] == mine else names[0]
+        words = QVBoxLayout()
+        words.setSpacing(2)
+        gap = (day - today).days
+        when = ("Tomorrow" if gap == 1
+                else f"{day:%A}, in {gap} days")
+        row = (getattr(self.game.league, "standings", None) or {}).get(
+            other) or {}
+        words.addWidget(self._text(when, "muted", 12))
+        words.addWidget(self._text(
+            ("vs " if names[0] == mine else "at ") + str(other),
+            "text_strong", 16, 700))
+        if row:
+            words.addWidget(self._text(
+                f"{row.get('W', 0)}-{row.get('L', 0)}-{row.get('OTL', 0)}",
+                "text_soft", 12))
+        badge = QLabel()
+        icon = team_icon(other, 56)
+        if icon is not None:
+            badge.setPixmap(icon.pixmap(56, 56))
+        self._next_row.addWidget(badge)
+        self._next_row.addLayout(words)
+
+    def _paint_road(self, today, busy):
+        """Every big date, the past ones dimmed and the next one lit."""
+        clear_layout(self._road)
+        nxt = self._automation.get_next_milestone()
+        for i, m in enumerate(self._automation.milestones):
+            gap = (m.date - today).days
+            card = QPushButton()
+            card.setObjectName("road-stop")
+            lay = QVBoxLayout(card)
+            lay.setContentsMargins(12, 8, 12, 8)
+            lay.setSpacing(1)
+            past, now = gap < 0, m is nxt
+            lay.addWidget(self._text(
+                f"{m.date:%b} {m.date.day}",
+                "accent" if now else "muted", 12, 700))
+            lay.addWidget(self._text(
+                m.name, "muted" if past else "text_strong", 14,
+                400 if past else 700))
+            lay.addWidget(self._text(
+                "Done" if past else "Today" if not gap else
+                f"{gap} day{'s' if gap != 1 else ''} away",
+                "muted" if past else "text_soft", 12))
+            for lab in card.findChildren(QLabel):
+                lab.setAttribute(Qt.WA_TransparentForMouseEvents)
+            card.setMinimumHeight(70)
+            card.setToolTip(m.description)
+            card.setEnabled(gap > 0 and not busy)
+            edge = TOKENS["accent"] if now else TOKENS["border"]
+            card.setStyleSheet(
+                "QPushButton#road-stop { text-align: left; border: 1px solid "
+                f"{edge}; border-radius: 8px; background: "
+                f"{TOKENS['surface_alt'] if now else 'transparent'}; }}"
+                f"QPushButton#road-stop:hover {{ border-color: "
+                f"{TOKENS['accent']}; }}")
+            card.clicked.connect(
+                lambda _=False, d=m.date: self._open_sim_to_date(d))
+            self._road.addWidget(card, i // 4, i % 4)
 
     # ------------------------------------------------------------------
     # automation instance (cached on the main window for persistence)
@@ -653,7 +749,7 @@ class SeasonFlowScreen(BaseScreen):
             if nxt and format_days_until_milestone:
                 days_txt = format_days_until_milestone(
                     nxt, self.game.current_date)
-                self._milestone_lbl.setText(f"{nxt.name} \u2014 {days_txt}")
+                self._milestone_lbl.setText(f"{nxt.name}: {days_txt}")
             else:
                 self._milestone_lbl.setText("No upcoming milestones")
             # OBS-2: while a worker sim is in flight (automation day or
@@ -666,6 +762,10 @@ class SeasonFlowScreen(BaseScreen):
                     or bool(getattr(self, "_day_worker_in_flight", False))
                     or bool(getattr(self.main_window,
                                     "_sim_to_date_running", False)))
+            today = self.game.current_date
+            self._today_lbl.setText(f"{today:%A}, {today:%B} {today.day}")
+            self._paint_next_game(today)
+            self._paint_road(today, busy)
             self._start_btn.setEnabled(not busy)
             self._stop_btn.setEnabled(bool(self._running))
             self._stop_btn.setToolTip(
@@ -1447,10 +1547,11 @@ class SeasonFlowScreen(BaseScreen):
         self._quick_result_q = None
         self._finish_quick_advance(update_ui=True)
 
-    def _open_sim_to_date(self):
+    def _open_sim_to_date(self, day=None):
         try:
             from native_ui.sim_to_date import open_sim_to_date
             open_sim_to_date(self, self.game, self.main_window,
+                             initial_date=day,
                              on_finished=lambda _r: self.refresh())
         except Exception as e:
             print(f"[season_flow] sim-to-date failed: {e}")
