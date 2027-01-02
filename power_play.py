@@ -1,0 +1,212 @@
+# Copyright (c) 2026 Puck Dynasty contributors. All rights reserved.
+"""How good a power play is tonight: the men, the setup and the night.
+
+Chris, 2027-01-02: a setup should depend on your players, the system and
+the circumstances, like everything else here. Talent is not in this file:
+better men already shoot, pass and win pucks better in every engine. This
+is the rest of it, a multiplier of about 0.84 to 1.16 on power-play
+chances, near 1.0 for an ordinary club on an ordinary night.
+
+The setup's own numbers and the penalty kill that answers it stay in
+tactics.matchup_modifiers.
+"""
+import itertools
+
+#: What each place in a setup asks for, best man for the job in each.
+PLACES = {
+    "umbrella": ("qb", "point", "shot", "net", "net"),
+    "one_three_one": ("qb", "shot", "shot", "bumper", "net"),
+    "overload": ("qb", "bumper", "bumper", "shot", "net"),
+    "spread": ("point", "point", "shot", "bumper", "net"),
+    "net_crash": ("net", "net", "net", "qb", "bumper"),
+    "shoot_first": ("point", "point", "shot", "shot", "net"),
+    "motion": ("skate", "skate", "skate", "qb", "shot"),
+}
+JOBS = {"qb": "a quarterback", "point": "a point shot", "shot": "a sniper",
+        "net": "a net-front man", "bumper": "a bumper",
+        "skate": "elite skaters"}
+#: (mean, spread) of each job among the men on NHL first units, so a job
+#: everyone is good at doesn't make its setups look better.
+USUAL = {"qb": (.80, .09), "point": (.78, .07), "shot": (.86, .09),
+         "net": (.77, .09), "bumper": (.80, .09), "skate": (.76, .06)}
+#: The most each part is worth.
+FIT, FORM, MORALE, KNOW_HOW = .08, .04, .03, .05
+HOME = .012
+MOST = .16
+RECENT = 10         # games of power plays that count as form
+USUAL_RATE = .20    # what a league-average power play scores
+
+
+def _num(obj, name, default):
+    value = getattr(obj, name, None)
+    return float(default if value is None else value)
+
+
+def _clamp(value, most):
+    return max(-most, min(most, value))
+
+
+def first_unit(team) -> list:
+    """The five who start it: the ones you named, else the best four
+    forwards and the best defenseman, as the engines pick them."""
+    from line_chemistry import _is_dman, _overall
+    roster = [p for p in getattr(team, "roster", None) or ()
+              if not getattr(p, "is_injured", False)]
+    ids = {getattr(p, "id", id(p)): p for p in roster}
+    lineup = getattr(team, "lineup", None) or {}
+    named = []
+    for slot in ("PP1_LW", "PP1_C", "PP1_RW", "PP1_D1", "PP1_D2"):
+        man = ids.get(getattr(lineup.get(slot), "id", None))
+        if man is not None and not any(man is m for m in named):
+            named.append(man)
+    if len(named) >= 4:
+        return named
+    skaters = sorted((p for p in roster if "GOAL" not in str(
+        getattr(p, "primary_position", "")).upper()),
+        key=lambda p: -_overall(p))
+    defense = [p for p in skaters if _is_d(p) or _is_dman(p)]
+    forwards = [p for p in skaters if not any(p is d for d in defense)]
+    return forwards[:4] + defense[:1]
+
+
+def _is_d(player) -> bool:
+    return "DEFEN" in str(getattr(player, "primary_position", "")).upper()
+
+
+def jobs_of(player) -> dict:
+    """{job: how well he does it, in spreads from the usual man}."""
+    import line_chemistry as lc
+    shot = lc._comp(player, lc._C_FINISH) / 100
+    skate = lc._comp(player, lc._C_SKATE) / 100
+    raw = {"qb": lc._pp_point_qb(player), "shot": lc._pp_one_timer(player),
+           "net": lc._pp_net_front(player), "bumper": lc._pp_bumper(player),
+           "skate": skate,
+           "point": .55 * _num(player, "slap_shot", 70) / 100
+           + .30 * shot + (.15 if _is_d(player) else .05)}
+    return {job: (value - USUAL[job][0]) / USUAL[job][1]
+            for job, value in raw.items()}
+
+
+def _seated(men, places):
+    """(score, [(place, man)]) for the best way to seat these men."""
+    best = (None, [])
+    for order in itertools.permutations(range(len(men)), len(places)):
+        score = sum(men[i][1][place] for i, place in zip(order, places))
+        if best[0] is None or score > best[0]:
+            best = (score, [(place, men[i][0])
+                            for i, place in zip(order, places)])
+    return best[0] / len(places), best[1]
+
+
+def fits(team) -> dict:
+    """{setup: how much better or worse it suits these five than the other
+    setups would, -FIT to FIT}. It is about the match, not the talent."""
+    men = [(p, jobs_of(p)) for p in first_unit(team)][:5]
+    if len(men) < 4:
+        return {}
+    scores = {setup: _seated(men, places[:len(men)])[0]
+              for setup, places in PLACES.items()}
+    middle = sum(scores.values()) / len(scores)
+    return {setup: _clamp(.16 * (score - middle), FIT)
+            for setup, score in scores.items()}
+
+
+def missing(team, setup) -> str:
+    """The place this setup is weakest in, in words, or ""."""
+    men = [(p, jobs_of(p)) for p in first_unit(team)][:5]
+    if len(men) < 5 or setup not in PLACES:
+        return ""
+    by_id = {id(p): jobs for p, jobs in men}
+    place, man = min(_seated(men, PLACES[setup])[1],
+                     key=lambda seat: by_id[id(seat[1])][seat[0]])
+    return JOBS[place] if by_id[id(man)][place] < -.4 else ""
+
+
+# --- what the last weeks left behind ----------------------------------------
+
+def remember(team, goals, chances) -> None:
+    """After a game: how it went, and who has been doing it together."""
+    room = getattr(team, "dressing_room", None)
+    if not isinstance(room, dict):
+        room = team.dressing_room = {}
+    log = list(room.get("pp_log") or [])
+    log.append([int(goals or 0), int(chances or 0)])
+    room["pp_log"] = log[-RECENT:]
+    men = sorted(str(getattr(p, "id", "")) for p in first_unit(team))
+    last = room.get("pp_unit") or {}
+    same = len(set(men) & set(last.get("men") or ()))
+    room["pp_unit"] = {"men": men, "games": int(
+        last.get("games", 0) or 0) + 1 if same >= 4 else 1}
+
+
+def _form(room) -> float:
+    log = room.get("pp_log") or []
+    goals, chances = sum(g for g, _ in log), sum(c for _, c in log)
+    return _clamp(.6 * (goals - USUAL_RATE * chances) / (chances + 25.0),
+                  FORM)
+
+
+def reading(team, home=None) -> list:
+    """[(share, words)] for everything about tonight, the biggest first.
+    home: True, False, or None when there is no game."""
+    import reputation_system as rs
+    import tactics
+    setup = tactics.team_tactics(team).get("pp", "umbrella")
+    men = first_unit(team)
+    room = getattr(team, "dressing_room", None) or {}
+    parts = []
+    fit = fits(team).get(setup, 0.0)
+    lacks = missing(team, setup) if fit < 0 else ""
+    parts.append((fit, "The setup suits these five" if fit >= 0 else
+                  "The setup doesn't suit these five"
+                  + (f": it needs {lacks}" if lacks else "")))
+    known = _num(team, "tactics_familiarity", 85)
+    parts.append((_clamp((known - 85) / 100 * .08, KNOW_HOW),
+                  "They know it by heart" if known >= 85
+                  else "They are still learning the system"))
+    form = _form(room)
+    parts.append((form, "Hot lately" if form >= 0 else "Cold lately"))
+    if men:
+        mood = sum(_num(p, "morale", 72) for p in men) / len(men)
+        parts.append((_clamp((mood - 72) / 27 * MORALE, MORALE),
+                      "In good spirits" if mood >= 72 else "Low morale"))
+        pairs = list(itertools.combinations(men, 2))
+        bond = sum(float((getattr(a, "relationships", None) or {}).get(
+            getattr(b, "id", None), 0)) for a, b in pairs) / max(1, len(pairs))
+        parts.append((_clamp(bond / 100 * .06, .02),
+                      "They get along" if bond >= 0
+                      else "They don't get along"))
+        coach = rs._head_coach_of(team)
+        if coach is not None:
+            heard = [rs.player_coach_response(p, coach)["label"] for p in men]
+            with_him = heard.count("Bought in") - sum(
+                h in ("Tuning out", "Quit on coach") for h in heard)
+            if with_him:
+                parts.append((_clamp(.004 * with_him, .02),
+                              "Behind the coach" if with_him > 0 else
+                              "Not listening to the coach"))
+    games = int((room.get("pp_unit") or {}).get("games", 0) or 0)
+    if room.get("pp_unit"):
+        parts.append((.03 * min(games, 12) / 12 - .02,
+                      "Used to each other" if games >= 8
+                      else "New to each other"))
+    if home is not None:
+        parts.append((HOME if home else -HOME,
+                      "Last change and the crowd" if home else "On the road"))
+    return sorted(parts, key=lambda part: -abs(part[0]))
+
+
+def edge(team, home=None) -> float:
+    """The multiplier on tonight's power-play chances."""
+    return 1.0 + _clamp(sum(share for share, _ in reading(team, home)), MOST)
+
+
+def tonight(home_team, away_team) -> dict:
+    """{"home": multiplier, "away": multiplier}, asked once a game."""
+    out = {}
+    for side, team in (("home", home_team), ("away", away_team)):
+        try:
+            out[side] = edge(team, side == "home")
+        except Exception:       # a stand-in club without the real parts
+            out[side] = 1.0
+    return out
