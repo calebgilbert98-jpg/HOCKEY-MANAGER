@@ -97,7 +97,13 @@ def plot(league, rng=None) -> list:
     if getattr(league, "_pacts_year", None) == year:
         return []
     league._pacts_year = year
-    rng = rng or random
+    # The league forgets that when it is loaded, the players don't. The dice
+    # are the season's own, so a winter with no plans stays one too.
+    if any((getattr(p, "pact", None) or {}).get("year") == year
+           for t in getattr(league, "teams", None) or () for p in t.roster):
+        return []
+    rng = rng or random.Random(
+        f"pacts-{getattr(league, 'career_id', '')}-{year}")
     stars = [p for t in getattr(league, "teams", None) or ()
              if getattr(t, "league_name", "") == "National Hockey League"
              for p in t.roster if _ovr(p) >= STAR - 3]

@@ -17,7 +17,6 @@ import random
 
 #: Stories a month around the league, and the share with nothing in them.
 A_MONTH, INVENTED = 5, .45
-KEPT = 40
 
 
 def _n(man, name, default=60.0) -> float:
@@ -188,20 +187,20 @@ def monthly(league, rng=None) -> list:
     rng = rng or random
     real = true_stories(league)
     told, seen = [], set()
-    recent = list(getattr(league, "rumours_told", None) or [])
     for _ in range(A_MONTH):
         true = bool(real) and rng.random() >= INVENTED
         pick = (rng.choices(real, weights=[
             r[0] * coverage(r[3]) for r in real])[0] if true
                 else invented(league, rng))
-        if pick is None or pick[2].id in seen or pick[4] in recent:
+        if pick is None or pick[2].id in seen or pick[4] == getattr(
+                pick[2], "last_rumour", None):
             continue
         _w, kind, p, team, words = pick
         seen.add(p.id)
         says = answer(p, true, rng)
         story = {"story": pick, "true": true, "says": says}
         _cost(story, team)
-        recent.append(words)
+        p.last_rumour = words
         from media_engine import _pick_reporter
         writer = _pick_reporter(team.team_name, league, rng)
         by = f"{writer.name}, who covers {_town(team)}" if writer \
@@ -209,5 +208,4 @@ def monthly(league, rng=None) -> list:
         told.append({"player": p, "team": team, "says": says, "true": true,
                      "text": f"Rumour, from {by}: {words} Asked about it, "
                      f"{p.last_name} said: {_SAYS[says][kind]}"})
-    league.rumours_told = recent[-KEPT:]
     return told
