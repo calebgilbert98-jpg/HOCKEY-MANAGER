@@ -301,6 +301,12 @@ def hit_factor(ctx, hitter, victim, team, victim_team) -> float:
     return battle(name, [hitter], [victim], ctx, team, victim_team)
 
 
+def fight_factor(ctx, fighter, other, team, other_team) -> float:
+    """Gloves off: toughness against toughness, on tonight's legs."""
+    return battle("drop_the_gloves", [fighter], [other], ctx, team,
+                  other_team)
+
+
 def block_factor(ctx, blocker, shooter, def_team, off_team) -> float:
     return battle("shot_block", [blocker], [shooter], ctx, def_team,
                   off_team)

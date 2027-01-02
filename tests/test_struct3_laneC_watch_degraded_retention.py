@@ -248,6 +248,7 @@ def test_real_spatial_stream_reconciles():
     meta = {str(a.pid): {"team": 0 if a.side == "home" else 1,
                          "goalie": a.role == "G"}
             for a in sim.agents}
-    problems = reconcile(led, sim.game_stats, meta)
+    problems = reconcile(led, sim.game_stats, meta,
+                         went_to_shootout=sim.went_to_shootout)
     assert led.shots["home"] + led.shots["away"] >= 18
     assert problems == []

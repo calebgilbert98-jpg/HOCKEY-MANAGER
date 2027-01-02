@@ -5006,9 +5006,10 @@ def fight_probability(tension: float, is_playoff: bool = False,
     roster-personality layer (W5): rats fight more than choirboys at the
     same tension; 1.0 reproduces the original curve exactly."""
     try:
-        # League average (~0.26) lands around tension 20; a calm night sits
-        # below it, a boiling rivalry fights at multiples of it.
-        p = NHL_FIGHTS_PER_GAME * (0.45 + 2.6 * (max(0.0, tension) / 100.0))
+        # A played season averages tension 11 (8 in October, 13 in March,
+        # measured 2027-01-01), which lands near the league average; a
+        # boiling rivalry fights at multiples of it.
+        p = NHL_FIGHTS_PER_GAME * (0.66 + 2.6 * (max(0.0, tension) / 100.0))
         if is_playoff:
             p *= 0.75
         if ordered:

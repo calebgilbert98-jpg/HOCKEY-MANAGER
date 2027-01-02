@@ -62,6 +62,12 @@ from typing import Any, Dict, List, Optional, Tuple
 DIRTY_HIT_TYPE_NAMES = {"charging", "boarding"}
 
 
+def _dice(sim: Any) -> Any:
+    """The dice for this game: Watch brings its own so a reload replays
+    the same night; everyone else rolls the career's."""
+    return getattr(sim, "fight_rng", None) or random
+
+
 def _elapsed(sim: Any) -> float:
     try:
         period = max(1, int(getattr(sim, "period", 1)))
@@ -171,50 +177,41 @@ def last_hit_context(sim: Any) -> Optional[Dict[str, Any]]:
 # Dirty-hit revival: which hit type the engine throws
 # ---------------------------------------------------------------------------
 
+#: Share of an average man's checks that are a charge or a board.
+DIRTY_HIT_RATE = 0.012
+#: League mean of instigation_tendency over the 32 NHL rosters (measured
+#: 2027-01-01, 840 skaters), so an average man or room sits at 1.0.
+INSTIGATION_PAR = 0.22
+
+
+def dirty_hit_chance(hitter: Any, victim: Any, sim: Any = None) -> float:
+    """How likely this check is a charge or a board: temperament first,
+    then the discipline battle (tired legs, a hot night, home ice), and
+    double when the two have history. One rule for every engine."""
+    p = DIRTY_HIT_RATE * max(0.2, min(
+        5.0, (_instigation(hitter) / INSTIGATION_PAR) ** 1.5))
+    if sim is not None:
+        import composite_events as _ce
+        p *= _ce.penalty_factor(sim, hitter, victim, _team_of(sim, hitter),
+                                _team_of(sim, victim))
+        if _ce.feud_between(sim, hitter, victim):
+            p *= 2.0
+    return min(0.25, p)
+
+
 def choose_hit_type(hitter: Any, victim: Any, sim: Any = None) -> Any:
-    """Pick the hit type for this attempt. Body checks by default; the
-    canonical dirty cases fire where the context fits:
-
-    - CHARGING: enforcer hot-head (or any high-aggression/low-discipline
-      hitter with wheels) runs a star at center ice.
-    - BOARDING: a hot-head finishes a man along the boards.
-
-    Rates are small -- dirty majors are rare in the real league. Never
-    raises; falls back to BODY_CHECK.
-    """
+    """Body check, unless he crosses the line: BOARDING along the wall,
+    CHARGING anywhere else. Rates are small -- dirty majors are rare in
+    the real league. Never raises; falls back to BODY_CHECK."""
+    from simulation import HitType
     try:
-        from simulation import HitType
+        if _dice(sim).random() < dirty_hit_chance(hitter, victim, sim):
+            return (HitType.BOARDING
+                    if _rink_location(sim, victim) == "along the boards"
+                    else HitType.CHARGING)
     except Exception:
-        return None
-    try:
-        arch = _archetype(hitter)
-        aggr = _attr(hitter, "aggressiveness")
-        disc = _attr(hitter, "discipline")
-        spd = _attr(hitter, "speed")
-        hot_head = (arch == "Enforcer") or (aggr >= 80 and disc <= 45)
-        try:
-            star = _overall(victim) >= 82
-        except Exception:
-            star = False
-        smallish = _attr(victim, "strength", 75.0) < 72
-        loc = _rink_location(sim, victim)
-        # The canonical case: enforcer hot-head vs small star, center ice,
-        # with a head of steam.
-        if (hot_head and loc == "center ice" and spd >= 75
-                and (star or smallish)):
-            if random.random() < 0.18:
-                return HitType.CHARGING
-        # Finishing a man along the wall, late and high.
-        if hot_head and loc == "along the boards" and aggr >= 75:
-            if random.random() < 0.12:
-                return HitType.BOARDING
-        return HitType.BODY_CHECK
-    except Exception:
-        try:
-            from simulation import HitType as _HT
-            return _HT.BODY_CHECK
-        except Exception:
-            return None
+        pass
+    return HitType.BODY_CHECK
 
 
 # ---------------------------------------------------------------------------
@@ -400,7 +397,7 @@ def personnel_fight_mult(home_roster: Any, away_roster: Any) -> float:
     try:
         def _mean(roster):
             vals = [_instigation(p) for p in (roster or [])]
-            return sum(vals) / len(vals) if vals else 0.30
+            return sum(vals) / len(vals) if vals else INSTIGATION_PAR
 
         def _enforcers(roster):
             n = 0
@@ -410,9 +407,7 @@ def personnel_fight_mult(home_roster: Any, away_roster: Any) -> float:
             return n
 
         hm, am = _mean(home_roster), _mean(away_roster)
-        # League-average instigation ~0.30 -> mult 1.0; rats (~0.55) -> ~1.8;
-        # choirboys (~0.18) -> ~0.6.
-        mult = ((hm + am) / 2.0) / 0.30
+        mult = ((hm + am) / 2.0) / INSTIGATION_PAR
         mult *= 1.0 + 0.05 * min(4, _enforcers(home_roster)
                                  + _enforcers(away_roster))
         return max(0.45, min(2.25, mult))
@@ -420,14 +415,27 @@ def personnel_fight_mult(home_roster: Any, away_roster: Any) -> float:
         return 1.0
 
 
+def _wants_him(sim: Any, player: Any) -> float:
+    """0-1: how badly he wants a piece of somebody dressed tonight."""
+    if sim is None:
+        return 0.0
+    try:
+        from attribute_composites import _personal_feud
+        return _personal_feud(player, sim)
+    except Exception:
+        return 0.0
+
+
 def pick_fight_instigator(skaters: List[Any], heat: float = 0.0,
-                          rivalry: float = 0.0) -> Optional[Any]:
+                          rivalry: float = 0.0,
+                          sim: Any = None) -> Optional[Any]:
     """Who drops the gloves first: weighted by personality, not proximity.
 
     Consumes (never duplicates) instigation_tendency: the rat with a
     hot head starts it; the choirboy almost never does. Enforcers and
     power forwards answer the bell; heat and rivalry raise everyone's
-    temperature. Never raises.
+    temperature, and a man with a personal feud in the building goes
+    looking for it. Never raises.
     """
     try:
         cands = [p for p in (skaters or []) if p is not None]
@@ -446,6 +454,7 @@ def pick_fight_instigator(skaters: List[Any], heat: float = 0.0,
                 w *= 1.0 + (100.0 - _attr(p, "discipline", 50.0)) / 250.0
                 w *= 1.0 + max(0.0, heat) / 150.0
                 w *= 1.0 + max(0.0, rivalry) / 200.0
+                w *= 1.0 + 2.0 * _wants_him(sim, p)
                 return max(0.01, w)
             except Exception:
                 return 0.05
@@ -453,15 +462,17 @@ def pick_fight_instigator(skaters: List[Any], heat: float = 0.0,
         weights = [_w(p) for p in cands]
         if sum(weights) <= 0:
             return None
-        return random.choices(cands, weights=weights, k=1)[0]
+        return _dice(sim).choices(cands, weights=weights, k=1)[0]
     except Exception:
         return None
 
 
-def pick_willing_combatant(skaters: List[Any]) -> Optional[Any]:
+def pick_willing_combatant(skaters: List[Any], foe: Any = None,
+                           sim: Any = None) -> Optional[Any]:
     """The other side's answer: the willing combatant, not a random
     victim. Enforcers and heavy, willing players take the dance; skill
-    players almost never do. Never raises."""
+    players almost never do. If the man who started it has history with
+    somebody out there, it is usually that man. Never raises."""
     try:
         cands = [p for p in (skaters or []) if p is not None]
         if not cands:
@@ -473,6 +484,10 @@ def pick_willing_combatant(skaters: List[Any]) -> Optional[Any]:
                 if _archetype(p) == "Enforcer":
                     w *= 1.9
                 w *= 0.5 + _attr(p, "strength", 60.0) / 100.0
+                if foe is not None and sim is not None:
+                    from composite_events import feud_between
+                    if feud_between(sim, foe, p):
+                        w *= 6.0
                 return max(0.01, w)
             except Exception:
                 return 0.05
@@ -480,7 +495,7 @@ def pick_willing_combatant(skaters: List[Any]) -> Optional[Any]:
         weights = [_w(p) for p in cands]
         if sum(weights) <= 0:
             return None
-        return random.choices(cands, weights=weights, k=1)[0]
+        return _dice(sim).choices(cands, weights=weights, k=1)[0]
     except Exception:
         return None
 
@@ -494,31 +509,32 @@ def _fight_win_bonus(p: Any) -> float:
         return 1.0
 
 
-def fight_outcome(a: Any, b: Any) -> Tuple[Any, Any, str]:
-    """Decide a fight. Win score is multi-attribute -- strength,
-    aggressiveness and determination, times the fighter's fight_win_mult
-    (enforcers know how to do this). Returns (winner, loser, method);
-    a draw has neither: (None, None, "draw").
+def fight_outcome(a: Any, b: Any, sim: Any = None, team_a: Any = None,
+                  team_b: Any = None) -> Tuple[Any, Any, str]:
+    """Decide a fight: the drop_the_gloves battle (physicality against
+    physicality, with tired legs, morale, heat and history), times the
+    fighter's fight_win_mult (enforcers know how to do this). Returns
+    (winner, loser, method); a draw has neither: (None, None, "draw").
     Never raises.
     """
     try:
         if b is None:
             return a, None, "unanswered"
-        sa = ((_attr(a, "strength") + _attr(a, "aggressiveness")
-               + _attr(a, "determination")) / 3.0) * _fight_win_bonus(a)
-        sb = ((_attr(b, "strength") + _attr(b, "aggressiveness")
-               + _attr(b, "determination")) / 3.0) * _fight_win_bonus(b)
-        p_a = sa / (sa + sb) if (sa + sb) > 0 else 0.5
-        winner = a if random.random() < p_a else b
+        from composite_events import EventContext, fight_factor
+        chance = 0.5 * fight_factor(sim or EventContext(team_a, team_b),
+                                    a, b, team_a, team_b)
+        odds = (chance / (1.0 - chance)
+                * _fight_win_bonus(a) / _fight_win_bonus(b))
+        p_a = odds / (1.0 + odds)
+        dice = _dice(sim)
+        winner = a if dice.random() < p_a else b
         loser = b if winner is a else a
-        method = "decision"
-        r = random.random()
+        r = dice.random()
         if abs(p_a - 0.5) > 0.18 and r < 0.25:
-            method = "knockdown"
-        elif r < 0.08:
-            method = "draw"
-            return None, None, method
-        return winner, loser, method
+            return winner, loser, "knockdown"
+        if r < 0.08:
+            return None, None, "draw"
+        return winner, loser, "decision"
     except Exception:
         return a, b, "decision"
 
@@ -775,6 +791,24 @@ def apply_fight_consequences(sim: Any, fighter_a: Any, team_a: Any,
         except Exception:
             pass
 
+        # -- Payback that hurt the man: now it is club against club --
+        try:
+            debt = getattr(sim, "_payback_live", None)
+            target = (debt or {}).get("target")
+            if target is not None and any(
+                    i["name"] == getattr(target, "full_name", "?")
+                    for i in out["injuries"]):
+                from reputation_system import add_rivalry
+                add_rivalry(
+                    sim.rivalries, team_a, team_b, "team_team", 50,
+                    "heavy_hits",
+                    f"{debt['avenger'].full_name} hurt {target.full_name} "
+                    f"answering for an old hit. This is bigger than two "
+                    f"men now.", grudge=65)
+                out["club_feud"] = True
+        except Exception:
+            pass
+
         # -- Suspension (instigator only; DoPS pattern) --
         # The responder answered the bell -- the league punishes the one
         # who started an egregious fight.
@@ -999,6 +1033,8 @@ RECEIPT_HEAT_BEEF = 3.0
 RECEIPT_HEAT_DEFIED = 6.0
 RECEIPT_HEAT_ACCEPTED = -2.0
 RECEIPT_ANSWER_DELAY = (120.0, 420.0)   # game-seconds before a receipt comes due
+RECEIPT_CARRIED_DELAY = (30.0, 1500.0)  # the rematch: any time in the first half
+RECEIPT_SHIFTS_TO_WAIT = 8       # looks for the man himself before anyone will do
 MISSED_CALL_MEMORY = 90.0       # a whiffed dirty call accelerates intent this long
 
 
@@ -1055,16 +1091,15 @@ def perceive_intent(sim: Any, hitter: Any, victim: Any,
             score += 0.45
         if int(impact or 1) >= 2:
             score += 0.15
-        agg = _attr(hitter, "aggressiveness", 50.0)
-        dis = _attr(hitter, "discipline", 50.0)
-        con = _attr(hitter, "controversy",
-                    _attr(hitter, "base_controversy", 30.0))
-        if agg >= 80:
-            score += 0.10
-        if dis <= 35:
-            score += 0.10
-        if con >= 60:
-            score += 0.10
+        # His reputation goes into the corner with him: a known rat gets
+        # no benefit of the doubt, a clean player gets most of it.
+        score += 0.30 * min(1.0, _instigation(hitter) / 0.6)
+        try:
+            from composite_events import feud_between
+            if feud_between(sim, hitter, victim):
+                score += 0.20  # nobody believes that was an accident
+        except Exception:
+            pass
         if _overall(victim) >= 85:
             score += 0.10  # stars draw targeted hits
         # Officiating link: a recent whiffed dirty call by the hitter's
@@ -1099,7 +1134,7 @@ def maybe_open_receipt(sim: Any, hitter: Any, victim: Any,
                     if not d.get("answered") and d.get("offending_team") is off_team]
         if len(open_for) >= RECEIPT_MAX_OPEN:
             return None
-        delay = random.uniform(*RECEIPT_ANSWER_DELAY)
+        delay = _dice(sim).uniform(*RECEIPT_ANSWER_DELAY)
         debt = {
             "offending_team": off_team, "victim_team": vic_team,
             "hitter": hitter, "hitter_id": getattr(hitter, "id", None),
@@ -1204,13 +1239,13 @@ def receipt_gate(sim: Any, debt: Dict[str, Any]) -> Tuple[bool, Optional[str]]:
         hottest = None
         for sk in on_ice:
             inst = _instigation(sk)
-            if inst >= 0.70 and random.random() < (inst - 0.60) * 1.2:
+            if inst >= 0.70 and _dice(sim).random() < (inst - 0.60) * 1.2:
                 hottest = sk
                 break
         if hottest is not None:
             return True, "player"
         p = max(0.02, min(0.95, p))
-        if random.random() < p:
+        if _dice(sim).random() < p:
             return True, ("coach" if ordered else "player")
         return False, None
     except Exception:
@@ -1239,36 +1274,31 @@ def _receipt_avenger(sim: Any, debt: Dict[str, Any]) -> Optional[Any]:
         on_ice = sim._get_on_ice(debt["victim_team"]) or []
         if on_ice:
             return pick_fight_instigator(list(on_ice),
-                                         heat=getattr(sim, "_live_heat", 0.0))
+                                         heat=getattr(sim, "_live_heat", 0.0),
+                                         sim=sim)
         return None
     except Exception:
         return None
 
 
 def _receipt_target(sim: Any, debt: Dict[str, Any]) -> Tuple[Optional[Any], Any]:
-    """The receipt is for the HITTER first; if he's not dressed anymore,
-    any willing combatant from the offending team will do."""
+    """The receipt is for the HITTER. If he is not on the ice the bench
+    waits for his shift (None); a fresh debt settles for any willing man
+    once the wait runs out, one carried from the last meeting never does."""
+    off_team = debt.get("offending_team")
     try:
         hitter = debt.get("hitter")
-        dressed_ids = set()
-        try:
-            for t in (sim.home_team, sim.away_team):
-                for sk in sim._get_on_ice(t) or []:
-                    dressed_ids.add(getattr(sk, "id", None))
-        except Exception:
-            pass
-        if hitter is not None and getattr(hitter, "id", None) in dressed_ids:
-            return hitter, debt["offending_team"]
-        try:
-            cands = sim._get_on_ice(debt["offending_team"]) or []
-            opp = pick_willing_combatant(list(cands))
-            if opp is not None:
-                return opp, debt["offending_team"]
-        except Exception:
-            pass
-        return None, debt["offending_team"]
+        out_there = list(sim._get_on_ice(off_team) or [])
+        if hitter is not None and any(
+                getattr(p, "id", None) == getattr(hitter, "id", 0)
+                for p in out_there):
+            return hitter, off_team
+        debt["waited"] = int(debt.get("waited", 0)) + 1
+        if debt.get("carried") or debt["waited"] <= RECEIPT_SHIFTS_TO_WAIT:
+            return None, off_team
+        return pick_willing_combatant(out_there, sim=sim), off_team
     except Exception:
-        return None, debt.get("offending_team")
+        return None, off_team
 
 
 def _defiance_roll(sim: Any, debt: Dict[str, Any]) -> bool:
@@ -1297,7 +1327,7 @@ def _defiance_roll(sim: Any, debt: Dict[str, Any]) -> bool:
                 p_accept -= 0.15
         except Exception:
             pass
-        return random.random() >= max(0.15, min(0.9, p_accept))
+        return _dice(sim).random() >= max(0.15, min(0.9, p_accept))
     except Exception:
         return False
 
@@ -1315,9 +1345,8 @@ def _answer_receipt_with_fight(sim: Any, debt: Dict[str, Any],
         tname = getattr(target, "full_name", "a willing combatant") \
             if target is not None else "a willing combatant"
         if avenger is None or target is None:
-            # Nobody to dance with: the receipt curdles into pure heat.
-            _heat(sim, RECEIPT_HEAT_BEEF)
-            debt["due"] = _elapsed(sim) + 300.0
+            # He is on the bench: try again next shift.
+            debt["due"] = _elapsed(sim) + 40.0
             return
         try:
             sim._log_event(
@@ -1325,7 +1354,12 @@ def _answer_receipt_with_fight(sim: Any, debt: Dict[str, Any],
                 f"the debt is being collected.", "FIGHT")
         except Exception:
             pass
-        sim._book_fight_pair(avenger, vic_team, target, off_team)
+        debt["avenger"], debt["target"] = avenger, target
+        sim._payback_live = debt
+        try:
+            sim._book_fight_pair(avenger, vic_team, target, off_team)
+        finally:
+            sim._payback_live = None
         if _defiance_roll(sim, debt):
             debt["defied"] = True
             _heat(sim, RECEIPT_HEAT_DEFIED)
@@ -1340,7 +1374,7 @@ def _answer_receipt_with_fight(sim: Any, debt: Dict[str, Any],
                 from reputation_system import brawl_probability
                 t = _tension(sim)
                 bp = brawl_probability(t, bool(getattr(sim, "is_playoff", False)))
-                if random.random() < min(0.30, bp * 5.0):
+                if _dice(sim).random() < min(0.30, bp * 5.0):
                     sim._run_brawl("a defied receipt")
             except Exception:
                 pass
@@ -1408,32 +1442,136 @@ def tick_receipts(sim: Any) -> None:
         pass
 
 
-def settle_receipts(sim: Any) -> None:
-    """Game over: unanswered debts feed the rivalry store's long-term
-    memory, so the story survives into the next meeting."""
+def _club_feud(rivalries: Any, team_a: Any, team_b: Any) -> Optional[Dict[str, Any]]:
+    """The standing record between two clubs, if they have one."""
+    names = {getattr(team_a, "team_name", ""), getattr(team_b, "team_name", "")}
+    for r in rivalries or ():
+        if r.get("kind") == "team_team" \
+                and {r.get("a_name"), r.get("b_name")} == names:
+            return r
+    return None
+
+
+def remember_injury(sim: Any, hitter: Any, victim: Any, games: int,
+                    detail: str) -> None:
+    """Somebody got hurt and somebody did it. Both clubs remember, and a
+    serious one (8+ games) is personal between the two men."""
+    from reputation_system import record_game_incident, record_major_injury
+    rivalries = getattr(sim, "rivalries", None)
+    if rivalries is None:
+        return
+    record_game_incident(
+        rivalries, _team_of(sim, hitter), _team_of(sim, victim),
+        "star_injured" if _overall(victim) >= 85 else "player_injured",
+        detail)
+    if games >= 8:
+        record_major_injury(rivalries, victim, hitter,
+                            season_ending=games >= 20)
+
+
+def load_paybacks(sim: Any) -> None:
+    """Puck drop: debts from the last meeting come due tonight, if the
+    man who owes them is playing."""
+    if getattr(sim, "preseason", False):
+        return
     try:
-        open_debts = [d for d in _receipts(sim) if not d.get("answered")]
-        if not open_debts:
-            return
-        from reputation_system import record_game_incident
-        for debt in open_debts:
-            try:
-                hname = getattr(debt.get("hitter"), "full_name", "A checker")
-                vname = getattr(debt.get("victim"), "full_name", "a star")
-                record_game_incident(
-                    getattr(sim, "rivalries", []),
-                    debt["offending_team"], debt["victim_team"],
-                    "unanswered_receipt",
-                    f"{hname} hurt {vname} on a hit that read intentional "
-                    f"and no receipt ever came")
-            except Exception:
-                pass
-        try:
+        feud = _club_feud(getattr(sim, "rivalries", None),
+                          sim.home_team, sim.away_team)
+        for owed in (feud or {}).get("paybacks") or ():
+            teams = {t.team_name: t for t in (sim.home_team, sim.away_team)}
+            off, vic = teams[owed["by"]], teams[owed["against"]]
+            hitter = next((p for p in off.roster
+                           if str(p.id) == owed["hitter_id"]
+                           and not getattr(p, "is_injured", False)
+                           and not getattr(p, "suspension_games_remaining",
+                                           0)), None)
+            if hitter is None:
+                continue        # it waits until he plays them again
+            victim = next((p for p in vic.roster
+                           if str(p.id) == owed["victim_id"]), None)
+            _receipts(sim).append({
+                "offending_team": off, "victim_team": vic,
+                "hitter": hitter, "hitter_id": hitter.id,
+                "victim": victim, "victim_id": owed["victim_id"],
+                "intent": owed["intent"], "created": 0.0,
+                "due": _dice(sim).uniform(*RECEIPT_CARRIED_DELAY),
+                # The whole building already knows what this is about.
+                "answered": False, "escalation": 2, "defied": False,
+                "via": None, "carried": owed})
+            _heat(sim, RECEIPT_HEAT_OPEN)
             sim._log_event(
-                f"{len(open_debts)} retaliation debt(s) go unpaid -- the "
+                f"UNFINISHED BUSINESS: {hitter.full_name} hurt "
+                f"{owed['victim']} the last time these two met. The "
+                f"{vic.team_name} have not forgotten.", "HIT")
+    except Exception:
+        pass
+
+
+def _after_payback(sim: Any, debt: Dict[str, Any]) -> None:
+    """What the fight did to the men involved. Taken as owed, the feud
+    with the man he hurt cools; thrown back in their faces, it has a new
+    name in it."""
+    rivalries = getattr(sim, "rivalries", None)
+    hitter, victim = debt.get("hitter"), debt.get("victim")
+    if rivalries is None:
+        return
+    if debt.get("answered"):
+        who = {str(getattr(p, "id", None)) for p in (hitter, victim)}
+        for r in rivalries:
+            if r.get("kind") == "player_player" \
+                    and {str(r["a"][1]), str(r["b"][1])} == who:
+                r["intensity"] = max(0, r["intensity"] - 20)
+    else:
+        from reputation_system import add_rivalry
+        add_rivalry(
+            rivalries, debt["avenger"], debt["target"], "player_player", 35,
+            "heavy_hits",
+            f"{debt['avenger'].full_name} went after "
+            f"{debt['target'].full_name} for hurting "
+            f"{getattr(victim, 'full_name', 'a teammate')}, and it settled "
+            f"nothing.")
+
+
+def settle_receipts(sim: Any) -> None:
+    """Game over. Paid debts change how the men feel about each other.
+    An unpaid one waits for the next meeting, and only that one: after
+    the rematch it is closed whether anybody answered or not."""
+    if getattr(sim, "preseason", False):
+        return
+    try:
+        unpaid = 0
+        for debt in _receipts(sim):
+            if debt.get("avenger") is not None:
+                _after_payback(sim, debt)
+            off, vic = debt["offending_team"], debt["victim_team"]
+            if debt.get("carried"):
+                feud = _club_feud(sim.rivalries, off, vic)
+                if feud and debt["carried"] in feud.get("paybacks", ()):
+                    feud["paybacks"].remove(debt["carried"])
+                continue
+            if debt.get("answered"):
+                continue
+            unpaid += 1
+            hname = getattr(debt.get("hitter"), "full_name", "A checker")
+            vname = getattr(debt.get("victim"), "full_name", "a star")
+            from reputation_system import record_game_incident
+            record_game_incident(
+                sim.rivalries, off, vic, "unanswered_receipt",
+                f"{hname} hurt {vname} on a hit that read intentional "
+                f"and no receipt ever came")
+            feud = _club_feud(sim.rivalries, off, vic)
+            if feud is not None:
+                feud.setdefault("paybacks", []).append({
+                    "by": off.team_name, "against": vic.team_name,
+                    "hitter_id": str(debt.get("hitter_id")),
+                    "victim_id": str(debt.get("victim_id")),
+                    "hitter": hname, "victim": vname,
+                    "intent": debt["intent"]})
+                del feud["paybacks"][:-RECEIPT_MAX_OPEN * 2]
+        if unpaid:
+            sim._log_event(
+                f"{unpaid} retaliation debt(s) go unpaid -- the "
                 f"rivalry will remember.", "HIT")
-        except Exception:
-            pass
     except Exception:
         pass
 

@@ -2893,6 +2893,7 @@ class GameSim:
         self._emit_pbp("game_start",
                        home_team=self.home_team.team_name,
                        away_team=self.away_team.team_name)
+        _physicality.load_paybacks(self)   # owed since the last meeting
         # Premeditated line brawl: both teams knew this was coming before
         # the puck dropped. Two seconds in, gloves everywhere.
         if getattr(self, "_opening_brawl", None):
@@ -9288,9 +9289,10 @@ class GameSim:
             player = _physicality.pick_fight_instigator(
                 self._on_ice_skaters(team), heat=self._live_heat,
                 rivalry=_physicality.rivalry_heat_between(
-                    self.rivalries, self.home_team, self.away_team)) or player
+                    self.rivalries, self.home_team, self.away_team),
+                sim=self) or player
             opponent = _physicality.pick_willing_combatant(
-                self._on_ice_skaters(others))
+                self._on_ice_skaters(others), foe=player, sim=self)
 
         if (name != "Fighting"
                 and getattr(self, "_delayed_penalty", None) is None
@@ -9739,7 +9741,8 @@ class GameSim:
         what it costs. Returns (winner, loser, method)."""
         if opponent is None:
             return player, None, "decision"
-        winner, loser, method = _physicality.fight_outcome(player, opponent)
+        winner, loser, method = _physicality.fight_outcome(
+            player, opponent, self, team, opposing_team)
         winner_team = opposing_team if winner is opponent else team
         if winner is not None:
             _physicality.apply_fight_spark(self, winner_team,
@@ -12883,38 +12886,17 @@ class GameSim:
                 pass
         except Exception:
             pass
-        # Both clubs remember: star hurt = 25 heat, anyone else = 12.
+        # Both clubs remember, and a serious one is personal between the
+        # two men. The same rule quick sim and Watch use.
         try:
-            from reputation_system import record_game_incident as _rgi
-            hname = getattr(hitter, 'full_name', 'An opponent')
-            vname = getattr(victim, 'full_name', 'a player')
-            try:
-                star = float(getattr(victim, 'overall', 0) or 0) >= 85
-            except Exception:
-                star = False
-            kind = "star_injured" if star else "player_injured"
-            detail = (f"{hname} injured {vname}"
-                      + (f" ({injury_type})" if injury_type else "")
-                      + f" with a {hit_type.value} hit")
-            _rgi(self.rivalries, hitting_team, target_team, kind, detail)
+            _physicality.remember_injury(
+                self, hitter, victim, games_missed,
+                f"{getattr(hitter, 'full_name', 'An opponent')} injured "
+                f"{getattr(victim, 'full_name', 'a player')}"
+                + (f" ({injury_type})" if injury_type else "")
+                + f" with a {hit_type.value} hit")
         except Exception:
             pass
-        # Rivalry lifecycle: a major injury becomes personal bad blood
-        # between the two men -- the room wants payback. The offseason
-        # review can solidify it into entrenched hatred. Only the sim's
-        # top severity tier qualifies; season_ending marks the 20+ game
-        # catastrophes. Additive: rivalries only.
-        try:
-            _gm = games_missed
-        except NameError:
-            _gm = 0
-        if _gm >= 8:
-            try:
-                from reputation_system import record_major_injury as _rmi
-                _rmi(self.rivalries, victim, hitter,
-                     season_ending=bool(_gm >= 20))
-            except Exception:
-                pass
 
     def _resolve_turnover(self, player_losing_puck, player_gaining_puck, turnover_type):
         """

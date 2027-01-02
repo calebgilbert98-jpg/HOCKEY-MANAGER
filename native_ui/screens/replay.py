@@ -349,7 +349,14 @@ def _event_text(e, by_id, playoffs=False):
                 f"{_nm(by_id, d.get('player_id'))} "
                 f"({mins} min){inf}.")
     if "FIGHT" in t:
-        return pre + "🥊 <b>Fight!</b>"
+        text = pre + "🥊 <b>Fight!</b>"
+        if d.get("opponent_id") is None:    # older saves kept no names
+            return text
+        text += (f" {_nm(by_id, d.get('player_id'))} and "
+                 f"{_nm(by_id, d['opponent_id'])} drop the gloves")
+        return text + (
+            f", and <b>{_nm(by_id, d['winner_id'])}</b> takes it."
+            if d.get("winner_id") is not None else ", and nobody wins it.")
     if "SAVE" in t:
         q = d.get("shot_quality")
         qd = (f' <span style="color:{TOKENS["muted2"]}">({q} danger)</span>'

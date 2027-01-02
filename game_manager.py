@@ -6795,10 +6795,8 @@ NHL League Office""",
                                                       preseason=is_preseason)
                     except Exception:
                         _log.debug("suppressed exception", exc_info=True)
-                    # Narrative: the quick-sim never modeled fights/brawls, so
-                    # roll them post-game through the shared incident module
-                    # (same dice GameSim uses live); record the night's stories
-                    # for both engines. Headlines for the user's game only.
+                    # Narrative: record the night's stories. Headlines for the
+                    # user's game only.
                     # Skipped for preseason -- exhibitions build no lore.
                     if not is_preseason:
                         try:
@@ -6807,7 +6805,8 @@ NHL League Office""",
                             self._narrative_postgame(
                                 sim_engine, home_team, away_team, scores,
                                 went_ot=_nwent_ot, shootout=_nshootout,
-                                roll_incidents=True, deliver_headlines=True,
+                                # GameSim plays its own fights and brawls.
+                                roll_incidents=False, deliver_headlines=True,
                                 game_date=game_date)
                         except Exception:
                             _log.debug("suppressed exception", exc_info=True)
@@ -8705,6 +8704,10 @@ NHL League Office""",
                     went_ot=bool(went_ot), shootout=bool(shootout),
                     rivalries=rivalries, ledger=active_ledger(),
                     roll_incidents=bool(roll_incidents),
+                    fights=(getattr(self, "_quick_fights_by_game", None)
+                            or {}).pop((home_team.team_name,
+                                        away_team.team_name), None)
+                    if sim_engine is None else None,
                     game_date=game_date,
                     season_year=getattr(getattr(self, "league", None),
                                         "season_year", None))
@@ -16518,20 +16521,23 @@ NHL League Office""",
     def _apply_bulk_injuries(self, result):
         """Hit-event injuries via the shared injury tables."""
         import random as _random
+        _night = result["night"]
         try:
             import injury_data as _inj
             for _side, _victim, _hitter in (
                     result["injuries"] if _inj.injuries_on() else ()):
                 if getattr(_victim, "is_injured", False):
                     continue
+                _, _dirty = _night.hurt.get(_victim.id, (None, False))
                 _games, _type, _conc = _inj.hit_injury_spec(
                     _random.randint(1, 4),
-                    {"dirty": False, "big": True}, victim=_victim)
-                _inj.apply_injury(
+                    {"dirty": _dirty, "big": True}, victim=_victim)
+                _games = _inj.apply_injury(
                     _victim,
                     {"games": _games, "type": _type,
                      "concussion": _conc},
                     team=_side.team)
+                _night.remember(_victim, _games, _type)
                 if hasattr(self, "notable_events"):
                     self.notable_events.append({
                         "time": 3600, "period": 3,
@@ -16696,6 +16702,14 @@ NHL League Office""",
                 dict(_toi_map), _fat)
             if len(_tstash) > 64:
                 _tstash.clear()
+            _night = result["night"]
+            _night.league = getattr(self, "league", None)
+            _night.settle()
+            _bouts = getattr(self, "_quick_fights_by_game", None)
+            if _bouts is None or len(_bouts) > 64:
+                _bouts = self._quick_fights_by_game = {}
+            _bouts[(home_team.team_name, away_team.team_name)] = \
+                _night.pairs()
             self._apply_bulk_injuries(result)
         # Canonical block: bulk events are canonical counts now
         # (entries/attempts/PP sequences generated, not drawn).
@@ -16885,7 +16899,7 @@ NHL League Office""",
             home_goalie=self._select_starting_goalie(home_team),
             away_goalie=self._select_starting_goalie(away_team),
             rivalries=getattr(getattr(self, "league", None),
-                              "rivalries", None))
+                              "rivalries", None), live=not preseason)
         home_goals, away_goals = _result["score"]
         went_to_ot = bool(_result["went_to_ot"])
         self._last_lightweight_shootout = bool(_result["shootout"])
