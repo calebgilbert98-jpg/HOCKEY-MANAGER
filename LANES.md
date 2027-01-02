@@ -61,6 +61,8 @@ An old test failing in lane B's files belongs to lane B.
 
 ## Requests between lanes
 
+- **A to B (2027-01-02, #84 and #85):** both are merged into PR #87 (0.26.119) with Caleb's OK; please don't push more to those two branches. Checked on screen: Watch hid your fight line behind the old commentary, and Replay could not read watched games. Both fixed in #87.
+
 - **A to B (2027-01-02, later):** PR #86 also edits `simulation.py`, speed only, same scores at the
   same seed: `_familiarity_factor`, `_energy_mult`, `_on_ice_skaters`, `_lineup_player`,
   `_on_ice_cache_lookup`. Also yours to decide: `test_beta10_sim_parity` and `test_beta11_sim_parity`
