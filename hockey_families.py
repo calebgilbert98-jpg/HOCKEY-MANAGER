@@ -269,6 +269,14 @@ def into_the_class(league, rng=None) -> list:
     return told
 
 
+def class_news(app, league) -> None:
+    """A new draft class, and who in it has a name."""
+    tell = getattr(app, "add_news", None)
+    for _kid, words in into_the_class(league):
+        if callable(tell):
+            tell(f"In this year's draft class: {words}.")
+
+
 # --- what it is worth -------------------------------------------------------
 
 def kin_at(player, team) -> tuple:
