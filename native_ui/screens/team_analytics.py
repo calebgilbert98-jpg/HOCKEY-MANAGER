@@ -1,49 +1,27 @@
-"""Team Analytics: native Qt port.
+"""How the club is doing: where it stands in the league on the numbers
+that matter, whether it is getting better, who does the work, and what
+each line and pair has given you.
 
-Team-focused season analytics -- DISTINCT from the player-focused
-Analytics Hub (native_ui/screens/analytics.py: shot maps, momentum
-graphs, zone-entry maps, per-player xG, Ask the Analyst). This screen
-works from season aggregates only:
-
-  Overview tab   -- port of mainline windows.TeamAnalyticsView cards:
-                    Offense, Defense, Special Teams, Goaltenders,
-                    Scoring Mix, Discipline, Top Scorers
-  League tab     -- team rank vs every league club on GF/GP, GA/GP,
-                    shots, shooting %, PP%, PK%, SV% + league averages
-  Division tab   -- user's division: GP, W-L-OTL, PTS, GF/GA per rival
-  Lines tab      -- current 4 forward lines + 3 D pairs with combined
-                    season production from member player.stats
-  Trends tab     -- last 10 played games (record, GF/GA) + season pace
-
-Data sources (all real, read directly off the game object):
-  - game / game.game_manager -> gm.user_team (Team)
-  - player.stats (PlayerStats: goals, assists, shots, PIM, goalie stats)
-  - team.power_play_goals/_opportunities,
-    team.penalty_kill_opportunities/_goals_against (with
-    game_manager.team_stats[team_name] dict fallback, same as
-    dashboard_home._special_teams_pct)
-  - league.teams (Team: team_name, division, conference, goals_for,
-    goals_against, wins, losses, ot_losses) for comparisons
-  - team.lineup dict (Forwards: 4x3, Defense: 3x2) for line combos
-  - league.schedule entries (home_team/away_team/home_score/
-    away_score dicts) for last-10 trends
-
-Every data read is _safe-wrapped: a fresh (0-game) season shows
-placeholders, never tracebacks.
+Your own players, shot maps and the analyst are on the Analytics page's
+first tab; standings are on the Standings page. Everything here comes
+from the season's own totals.
 """
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton,
-    QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
+    QFrame, QGridLayout, QHBoxLayout, QLabel, QScrollArea, QTabWidget,
+    QVBoxLayout, QWidget,
 )
-from native_ui.wording import sentence
-from native_ui.skin import QColor
+from native_ui.widgets.league_dots import LeagueDots, ordinal, standing
+from native_ui.widgets.rolling_goals import RollingGoals
 
-from .base import BaseScreen, clear_layout
+from .base import (
+    BaseScreen, avatar_icon, bar_panel, clear_layout, last_season_line,
+    left_click,
+)
 
 from native_ui.safe import safe_call
-from native_ui.theme import TOKENS, style_text
+from native_ui.theme import style_text
 
 
 # ---------------------------------------------------------------------------
@@ -188,55 +166,6 @@ def _skater_totals(team):
             "shots": shots, "pim": pim}
 
 
-def _ls_totals(team):
-    """Last-season totals for the current roster (own club, labelled
-    LS wherever shown) -- the honest preseason read instead of 0.00."""
-    from .base import last_season_line
-    roster = safe_call(lambda: list(team.roster), [],
-                       context="team_analytics/ls_roster") or []
-    gf = ga = gp = 0
-    by_pos, scorers, goalies = {}, [], []
-    for p in roster:
-        ls = last_season_line(p)
-        if not ls:
-            continue
-        if _is_goalie(p):
-            goalies.append((p, ls))
-            continue
-        gf += ls["g"]; gp = max(gp, ls["gp"])
-        pos = _pos_value(p)
-        by_pos[pos] = by_pos.get(pos, 0) + ls["g"]
-        scorers.append((ls["pts"], p, ls))
-    scorers.sort(key=lambda x: -x[0])
-    return {"gf": gf, "gp": gp, "by_pos": by_pos,
-            "scorers": scorers, "goalies": goalies}
-
-
-def _upcoming(game, team_name, n=5):
-    league = _league(game)
-    gm = _resolve_gm(game)
-    today = str(safe_call(lambda: gm.current_date, "",
-                          context="team_analytics/today") or "")[:10]
-    out = []
-    for g in safe_call(lambda: list(getattr(league, "schedule", None)
-                                    or []), [],
-                       context="team_analytics/schedule") or []:
-        if not isinstance(g, dict) or g.get("home_score") is not None:
-            continue
-        home = _entry_team_name(g.get("home_team"))
-        away = _entry_team_name(g.get("away_team"))
-        if team_name not in (home, away):
-            continue
-        d = str(g.get("date", "") or "")[:10]
-        if today and d and d < today:
-            continue
-        opp = away if home == team_name else home
-        out.append((d, f"{'vs' if home == team_name else '@'} {opp}"
-                    + (" (PRE)" if g.get("preseason") else "")))
-    out.sort()
-    return out[:n]
-
-
 def _entry_team_name(val):
     """Schedule entries may store a name string or a Team object."""
     if val is None:
@@ -365,78 +294,73 @@ def _normalize_lines(lineup, by_id):
 
 
 # ---------------------------------------------------------------------------
-# card / table builders
+# the numbers
 # ---------------------------------------------------------------------------
 
-def _tile(parent_layout, title, row=None, col=None, rowspan=1, colspan=1):
-    """One dark card; returns its inner QVBoxLayout.
-
-    Works with QGridLayout (pass row/col) and QVBoxLayout/QHBoxLayout
-    (omit them -- falls back to a plain addWidget).
-    """
-    frame = QFrame()
-    frame.setObjectName("tile")
-    lay = QVBoxLayout(frame)
-    lay.setContentsMargins(14, 12, 14, 12)
-    lay.setSpacing(4)
-    lay.setAlignment(Qt.AlignTop)
-    head = QLabel(sentence(title))
-    style_text(head, "text_strong", 13, 700)
-    lay.addWidget(head)
-    if row is not None and col is not None:
-        try:
-            parent_layout.addWidget(frame, row, col, rowspan, colspan)
-        except TypeError:
-            parent_layout.addWidget(frame)
-    else:
-        parent_layout.addWidget(frame)
-    return lay
+def _pct(v):
+    return f"{v:.1f}%"
 
 
-def _big(lay, text):
-    w = QLabel(text)
-    w.setObjectName("tile-value")
-    lay.addWidget(w)
-    return w
+def _per_night(v):
+    return f"{v:.2f}"
 
 
-def _sub(lay, text):
-    w = QLabel(text)
-    w.setObjectName("tile-sub")
-    w.setWordWrap(True)
-    lay.addWidget(w)
-    return w
+def _whole(v):
+    return f"{v:.1f}"
 
 
-def _line(lay, text, dim=False):
-    w = QLabel(text)
-    w.setStyleSheet(f"color: {TOKENS['faint']}; font-size: 12px;" if dim
-                    else f"color: {TOKENS['text']}; font-size: 12px;")
-    w.setWordWrap(True)
-    lay.addWidget(w)
-    return w
+# (key, what it is called, high is good, how it is written, how it is
+#  said in a sentence)
+MEASURES = [
+    ("gf", "Goals a night", True, _per_night, "scoring"),
+    ("ga", "Goals against", False, _per_night, "keeping goals out"),
+    ("sf", "Shots a night", True, _whole, "getting shots"),
+    ("sa", "Shots against", False, _whole, "holding down shots"),
+    ("sh", "Shooting", True, _pct, "finishing"),
+    ("sv", "Saves", True, _pct, "stopping the puck"),
+    ("pp", "Power play", True, _pct, "the power play"),
+    ("pk", "Penalty kill", True, _pct, "killing penalties"),
+]
 
 
-def _make_table(cols, headers):
-    t = QTableWidget(0, cols)
-    t.setHorizontalHeaderLabels(headers)
-    t.setAlternatingRowColors(True)
-    t.setEditTriggers(QTableWidget.NoEditTriggers)
-    t.setSelectionBehavior(QTableWidget.SelectRows)
-    t.verticalHeader().setVisible(False)
-    t.horizontalHeader().setStretchLastSection(True)
-    return t
+def league_numbers(teams, gm):
+    """{measure: {club: number}} for every club that has played."""
+    out = {m[0]: {} for m in MEASURES}
+    by_team = _special_teams_rows(gm)
+    for t in teams:
+        gp = int(getattr(t, "games_played", 0) or 0)
+        if not gp:
+            continue
+        gt, sk = _team_goalie_totals(t), _skater_totals(t)
+        st = _team_special_teams(t, gm, by_team)
+        for key, v in (
+                ("gf", sk["gf"] / gp), ("ga", gt["ga"] / gp),
+                ("sf", sk["shots"] / gp if sk["shots"] else None),
+                ("sa", gt["sa"] / gp if gt["sa"] else None),
+                ("sh", sk["gf"] / sk["shots"] * 100
+                 if sk["shots"] else None),
+                ("sv", gt["sv_pct"]), ("pp", st["pp_pct"]),
+                ("pk", st["pk_pct"])):
+            if v is not None:
+                out[key][t.team_name] = v
+    return out
 
 
-def _cell(text, bold=False, color=None):
-    item = QTableWidgetItem(str(text))
-    if bold:
-        f = item.font()
-        f.setBold(True)
-        item.setFont(f)
-    if color:
-        item.setForeground(QColor(color))
-    return item
+def best_and_worst(numbers, mine):
+    """A sentence: what the club does best and worst in the league."""
+    placed = sorted(
+        (standing(numbers[key], mine, good), say, len(numbers[key]))
+        for key, _label, good, _text, say in MEASURES
+        if numbers[key].get(mine) is not None)
+    if len(placed) < 2 or placed[0][2] < 4:
+        return ""
+    best, worst = placed[0], placed[-1]
+    return (f"Best at {best[1]}, {ordinal(best[0])} of {best[2]}. "
+            f"Worst at {worst[1]}, {ordinal(worst[0])}.")
+
+
+def _n(p, key):
+    return int(getattr(getattr(p, "stats", None), key, 0) or 0)
 
 
 # ---------------------------------------------------------------------------
@@ -444,493 +368,278 @@ def _cell(text, bold=False, color=None):
 # ---------------------------------------------------------------------------
 
 class TeamAnalyticsScreen(BaseScreen):
-    """Team-level season analytics (distinct from the player Analytics Hub)."""
+    """The club's season in numbers (your players' are on Analytics)."""
 
     title = "Team Analytics"
 
     def _build_body(self):
-        top = QHBoxLayout()
         self._team_lbl = QLabel("")
-        self._team_lbl.setObjectName("section-header")
-        top.addWidget(self._team_lbl)
-        top.addStretch()
-        refresh_btn = QPushButton("Refresh")
-        refresh_btn.setObjectName("primary-btn")
-        refresh_btn.clicked.connect(self.refresh)
-        top.addWidget(refresh_btn)
-        self._layout.addLayout(top)
-
+        style_text(self._team_lbl, "text_strong", 20, 800)
+        self._say_lbl = QLabel("")
+        self._say_lbl.setWordWrap(True)
+        style_text(self._say_lbl, "text_soft", 13)
+        self._layout.addWidget(self._team_lbl)
+        self._layout.addWidget(self._say_lbl)
         self.tabs = QTabWidget()
         self._tab_widgets = {}
-        for key, label in (("overview", "Overview"),
-                           ("league", "League Comparison"),
-                           ("division", "Division"),
-                           ("lines", "Line Combos"),
-                           ("trends", "Trends")):
+        for key, label in (("season", "The season"),
+                           ("lines", "Lines and pairs")):
+            area = QScrollArea()
+            area.setWidgetResizable(True)
+            area.setFrameShape(QFrame.NoFrame)
             page = QWidget()
-            page.setLayout(QVBoxLayout())
-            page.layout().setContentsMargins(4, 8, 4, 4)
-            self.tabs.addTab(page, label)
+            lay = QVBoxLayout(page)
+            lay.setContentsMargins(0, 8, 4, 0)
+            lay.setSpacing(10)
+            area.setWidget(page)
+            self.tabs.addTab(area, label)
             self._tab_widgets[key] = page
         self.tabs.currentChanged.connect(self._fill_open_tab)
         self._layout.addWidget(self.tabs, 1)
 
-    # -- refresh --------------------------------------------------------
     def refresh(self):
-        game = self.game
-        team = _user_team(game)
+        team = _user_team(self.game)
         if team is None:
-            self._team_lbl.setText("No team loaded")
-            for key, page in self._tab_widgets.items():
-                self._clear(page)
-                _sub(page.layout(), "No user team is loaded yet.")
+            self._team_lbl.setText("No club loaded")
+            self._say_lbl.setText("")
             return
-        name = safe_call(lambda: team.team_name, "?", context="team_analytics/get_team_name") or "?"
-        self._team_lbl.setText(sentence(str(name)))
-        # Only the tab in front; the others when they are opened.
+        self._team_lbl.setText(self._headline(team))
+        # Only the tab in front; the other when it is opened.
         self._stale = set(self._tab_widgets)
         self._fill_open_tab()
 
+    def _headline(self, team):
+        w, l, otl = (int(getattr(team, k, 0) or 0)
+                     for k in ("wins", "losses", "ot_losses"))
+        gp = w + l + otl
+        if not gp:
+            return team.team_name
+        pts = 2 * w + otl + int(getattr(team, "bonus_points", 0) or 0)
+        length = int(getattr(_league(self.game), "season_games_count", 0)
+                     or 82)
+        if gp >= length:
+            return f"{team.team_name}: {w}-{l}-{otl}, {pts} points"
+        return (f"{team.team_name}: {w}-{l}-{otl}, on pace for "
+                f"{pts / gp * length:.0f} points")
+
     def _fill_open_tab(self, _index=None):
         team = _user_team(self.game)
-        key = next((k for k, page in self._tab_widgets.items()
-                    if page is self.tabs.currentWidget()), None)
+        key = ("season", "lines")[max(0, self.tabs.currentIndex())]
         if team is None or key not in getattr(self, "_stale", ()):
             return
         self._stale.discard(key)
-        gm = _resolve_gm(self.game)
-        if key == "overview":
-            self._fill_overview(team, gm)
-        elif key == "league":
-            self._fill_league(team, gm, self.game)
-        elif key == "division":
-            self._fill_division(team, gm, self.game)
-        elif key == "lines":
-            self._fill_lines(team)
-        elif key == "trends":
-            self._fill_trends(team, self.game)
-
-    @staticmethod
-    def _clear(page):
-        lay = page.layout()
+        lay = self._tab_widgets[key].layout()
         clear_layout(lay)
-
-    # -- overview: mainline TeamAnalyticsView cards ---------------------
-    def _fill_overview(self, team, gm):
-        page = self._tab_widgets["overview"]
-        self._clear(page)
-        grid = QGridLayout()
-        grid.setSpacing(10)
-        page.layout().addLayout(grid, 1)
-        for _r in range(3):
-            grid.setRowStretch(_r, 1)
-        for _c in range(3):
-            grid.setColumnStretch(_c, 1)
-
-        sk = _skater_totals(team)
-        gt = _team_goalie_totals(team)
-        st = _team_special_teams(team, gm)
-        tgp = sk["tgp"]
-        gf, shots, pim = sk["gf"], sk["shots"], sk["pim"]
-
-        played = sk["tgp_raw"] > 0
-        ls = _ls_totals(team) if not played else None
-        # Offense: no games -> honest dash + labelled last-season read,
-        # never a fabricated 0.00.
-        lay = _tile(grid, "Offense", 0, 0)
-        if played:
-            _big(lay, f"{gf / tgp:.2f}")
-            _line(lay, "goals per game", dim=True)
-            _line(lay, f"{gf} goals in {sk['tgp_raw']} team games",
-                  dim=True)
-            if shots:
-                _line(lay, f"{shots / tgp:.1f} shots/game — "
-                           f"{gf / shots * 100:.1f}% shooting")
+        if key == "season":
+            self._fill_season(team, lay)
         else:
-            _big(lay, "—")
-            _line(lay, "no games yet this season", dim=True)
-            if ls and ls["gf"]:
-                _line(lay, f"LS: this roster scored {ls['gf']} goals "
-                           f"last season")
-            else:
-                _line(lay, "no last-season scoring on file", dim=True)
+            self._fill_lines(team, lay)
 
-        # Defense (same honesty rule)
-        lay = _tile(grid, "Defense", 0, 1)
-        if played:
-            _big(lay, f"{gt['ga'] / tgp:.2f}")
-            _line(lay, "goals against per game", dim=True)
-            _line(lay, f"{gt['ga']} allowed in {sk['tgp_raw']} "
-                       "team games", dim=True)
-            if gt["sa"]:
-                _line(lay, f"{gt['sa'] / tgp:.1f} shots against/game — "
-                           f"{gt['sv'] / gt['sa'] * 100:.1f}% team save%")
-        else:
-            _big(lay, "—")
-            _line(lay, "no games yet this season", dim=True)
-            if ls and ls["goalies"]:
-                for p, g_ls in ls["goalies"][:2]:
-                    sv = (f"{g_ls['sv_pct']:.3f}".lstrip("0")
-                          if g_ls.get("sv_pct") else "—")
-                    _line(lay, f"LS {safe_call(lambda: p.full_name, '?', context='team_analytics/ls_goalie')}: "
-                               f"{g_ls['w']}W · {sv} SV%")
-            else:
-                _line(lay, "no last-season goalie line on file",
-                      dim=True)
+    # -- pieces ----------------------------------------------------------
+    @staticmethod
+    def _card(title, note=""):
+        card = QFrame()
+        card.setObjectName("tile")
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(14, 10, 14, 10)
+        lay.setSpacing(6)
+        top = QHBoxLayout()
+        head = QLabel(title)
+        style_text(head, "text_strong", 15, 700)
+        top.addWidget(head)
+        top.addStretch()
+        if note:
+            says = QLabel(note)
+            style_text(says, "muted", 12)
+            top.addWidget(says)
+        lay.addLayout(top)
+        return card, lay
 
-        # Special teams
-        lay = _tile(grid, "Special Teams", 0, 2)
-        if st["pp_pct"] is None:
-            _big(lay, "—")
-            _line(lay, "no power plays yet", dim=True)
-        else:
-            _big(lay, f"{st['pp_pct']:.1f}%")
-            _line(lay, st.get("pp_label", "power play"), dim=True)
-            _line(lay, f"{st['ppg']} goals on {st['ppo']} chances", dim=True)
-        if st["pk_pct"] is None:
-            _line(lay, "PK: — (no kills yet)", dim=True)
-        else:
-            _line(lay, f"PK: {st['pk_pct']:.1f}% "
-                       f"({st['pk_kills']}/{st['pk_opp']} kills)")
+    def _man(self, p, line, figure, size=40):
+        """A face, his name, what he has done. Click for his page."""
+        holder = QWidget()
+        holder.setCursor(Qt.PointingHandCursor)
+        row = QHBoxLayout(holder)
+        row.setContentsMargins(0, 1, 0, 1)
+        row.setSpacing(10)
+        face = QLabel()
+        face.setPixmap(avatar_icon(p, size=size).pixmap(size, size))
+        row.addWidget(face)
+        words = QVBoxLayout()
+        words.setSpacing(0)
+        for text, tone, px, weight in (
+                (str(getattr(p, "full_name", "?")), "text_strong", 13, 700),
+                (line, "muted", 12, 500)):
+            lab = QLabel(text)
+            style_text(lab, tone, px, weight)
+            words.addWidget(lab)
+        row.addLayout(words, 1)
+        big = QLabel(figure)
+        style_text(big, "text_strong", 17, 800)
+        row.addWidget(big)
+        holder.mouseReleaseEvent = left_click(
+            lambda p=p: self._open_man(p))
+        return holder
 
-        # Goaltenders (mainline formula)
-        lay = _tile(grid, "Goaltenders", 1, 0)
-        goalies = sorted(gt["goalies"],
-                         key=lambda p: safe_call(lambda: int(p.stats.games_played or 0), 0, context="team_analytics/get_games_played"),
-                         reverse=True)
-        if goalies:
-            for g in goalies[:4]:
-                gp = safe_call(lambda: int(g.stats.games_played or 0), 0, context="team_analytics/get_games_played")
-                gsa = safe_call(lambda: int(g.stats.shots_against or 0), 0, context="team_analytics/get_shots_against")
-                gsv = safe_call(lambda: int(g.stats.saves or 0), 0, context="team_analytics/get_saves")
-                gga = gsa - gsv
-                fname = safe_call(lambda: g.full_name, "?", context="team_analytics/get_player_name") or "?"
-                if gp:
-                    svp = f"{gsv / gsa * 100:.1f}%" if gsa else "—"
-                    _line(lay, f"{fname}: {gp} GP, {svp} SV%, "
-                               f"{gga / gp:.2f} GA/G")
-                else:
-                    _line(lay, f"{fname}: no games yet this season",
-                          dim=True)
-        else:
-            _line(lay, "No goaltenders on roster", dim=True)
+    def _open_man(self, p):
+        show = getattr(self.main_window, "show_player", None)
+        if callable(show):
+            show(p)
 
-        # Scoring mix (mainline formula)
-        lay = _tile(grid, "Scoring Mix", 1, 1)
-        pos_goals = {}
-        for p in sk["skaters"]:
-            pos = _pos_value(p)
-            pos_goals[pos] = pos_goals.get(pos, 0) + \
-                safe_call(lambda: int(p.stats.goals or 0), 0, context="team_analytics/get_goals")
-        if not played and ls and ls["by_pos"]:
-            _line(lay, "last season's goals by position (LS)", dim=True)
-            pos_goals = ls["by_pos"]
-        total = max(1, sum(pos_goals.values()))
-        for pos in ("C", "LW", "RW", "LD", "RD"):
-            gls = pos_goals.get(pos, 0)
-            bar = "■" * max(1, int(gls / total * 20)) if gls else "—"
-            _line(lay, f"{pos:3s} {gls:3d} goals  {bar}")
-
-        # Discipline (mainline formula)
-        lay = _tile(grid, "Discipline", 1, 2)
-        _big(lay, f"{pim / tgp:.1f}" if played else "—")
-        _line(lay, "PIM per game" if played
-              else "no games yet — nothing to discipline", dim=True)
-        roster = safe_call(lambda: list(team.roster), [], context="team_analytics/load_roster") or []
-        offenders = sorted(
-            roster,
-            key=lambda p: safe_call(lambda: int(p.stats.penalties_in_minutes or 0), 0, context="team_analytics/get_pim"),
-            reverse=True)[:3]
-        for p in offenders:
-            pm = safe_call(lambda: int(p.stats.penalties_in_minutes or 0), 0, context="team_analytics/get_pim")
-            if pm:
-                fname = safe_call(lambda: p.full_name, "?", context="team_analytics/get_player_name") or "?"
-                _line(lay, f"{fname}: {pm} PIM")
-
-        # Top scorers (mainline formula)
-        lay = _tile(grid, "Top Scorers", 2, 0, 1, 3)
-        skaters = sorted(
-            sk["skaters"],
-            key=lambda p: safe_call(lambda: int(p.stats.points or 0), 0, context="team_analytics/get_points"),
-            reverse=True)
-        shown = 0
-        for p in skaters[:5]:
-            pts = safe_call(lambda: int(p.stats.points or 0), 0, context="team_analytics/get_points")
-            if not pts:
-                continue
-            gp = max(1, safe_call(lambda: int(p.stats.games_played or 0), 0, context="team_analytics/get_games_played"))
-            g = safe_call(lambda: int(p.stats.goals or 0), 0, context="team_analytics/get_goals")
-            a = safe_call(lambda: int(p.stats.assists or 0), 0, context="team_analytics/get_assists")
-            fname = safe_call(lambda: p.full_name, "?", context="team_analytics/get_player_name") or "?"
-            _line(lay, f"{fname}: {g}G {a}A ({pts / gp:.2f} P/GP)")
-            shown += 1
-        if not shown and ls and ls["scorers"]:
-            _line(lay, "Last season's leaders on this roster (LS):",
-                  dim=True)
-            for pts, p, p_ls in ls["scorers"][:5]:
-                fname = safe_call(lambda: p.full_name, "?",
-                                  context="team_analytics/ls_scorer")
-                _line(lay, f"{fname}: {p_ls['g']}G {p_ls['a']}A "
-                           f"({pts} pts in {p_ls['gp']} GP)")
-        elif not shown:
-            _line(lay, "No points recorded yet", dim=True)
-        if not played:
-            # Preseason: the tiles above are honest dashes + LS;
-            # fill the rest of the screen with projected strength
-            # and last season, labelled -- not a 60% void.
-            try:
-                from .base import empty_state_panels
-                page.layout().addWidget(empty_state_panels(
-                    self.game, "", context="analytics"), 1)
-            except Exception:
-                pass
-
-    # -- league comparison ----------------------------------------------
-    def _fill_league(self, team, gm, game):
-        page = self._tab_widgets["league"]
-        self._clear(page)
-        teams = _league_teams(game)
-        my_name = safe_call(lambda: team.team_name, "", context="team_analytics/get_team_name") or ""
-        rows = []
-        by_team = _special_teams_rows(gm)
-        for t in teams:
-            try:
-                tname = safe_call(lambda: t.team_name, "", context="team_analytics/get_team_name") or ""
-                gp = max(0, safe_call(lambda: int(getattr(t, "games_played", 0) or 0), 0, context="team_analytics/get_games_played"))
-                if not gp:
-                    continue
-                gf = safe_call(lambda: int(getattr(t, "goals_for", 0) or 0), 0, context="team_analytics/get_goals_for")
-                ga = safe_call(lambda: int(getattr(t, "goals_against", 0) or 0), 0, context="team_analytics/get_goals_against")
-                st = _team_special_teams(t, gm, by_team)
-                gt = _team_goalie_totals(t)
-                sk = _skater_totals(t)
-                rows.append({
-                    "name": tname,
-                    "gf_gp": gf / gp,
-                    "ga_gp": ga / gp,
-                    "pp": st["pp_pct"],
-                    "pk": st["pk_pct"],
-                    "sv": gt["sv_pct"],
-                    "sh_pct": (gf / sk["shots"] * 100.0) if sk["shots"] else None,
-                    "mine": tname == my_name,
-                })
-            except Exception:
-                continue
-
-        metrics = [
-            ("gf_gp", "Goals For / Game", True),
-            ("ga_gp", "Goals Against / Game", False),
-            ("sh_pct", "Shooting %", True),
-            ("sv", "Team Save %", True),
-            ("pp", "Power Play %", True),
-            ("pk", "Penalty Kill %", True),
-        ]
-        if not rows:
-            _line(page.layout(), "No league games played yet — "
-                                 "comparison unlocks once the season "
-                                 "starts. Your first fixtures:", dim=True)
-            for d, fx in _upcoming(game, my_name, 6):
-                _line(page.layout(), f"{d}  {fx}" if d else fx)
-            div = safe_call(lambda: team.division, "",
-                            context="team_analytics/division") or ""
-            rivals = [safe_call(lambda: t.team_name, "?",
-                                context="team_analytics/rival")
-                      for t in teams
-                      if div and (safe_call(lambda: t.division, "",
-                                            context="team_analytics/rival_div") or "") == div
-                      and safe_call(lambda: t.team_name, "",
-                                    context="team_analytics/rival_name") != my_name]
-            if rivals:
-                _line(page.layout(),
-                      f"{div} Division rivals: " + ", ".join(rivals),
-                      dim=True)
-            page.layout().addStretch()
+    # -- the season ------------------------------------------------------
+    def _fill_season(self, team, lay):
+        if not int(getattr(team, "games_played", 0) or 0):
+            from .award_races import before_the_season
+            last = [ls for ls in map(last_season_line, team.roster) if ls]
+            goals = sum(ls.get("g", 0) or 0 for ls in last)
+            self._say_lbl.setText("")
+            lay.addWidget(before_the_season(
+                self.game, "No games played yet."
+                + (f" The men on this roster scored {goals} goals last "
+                   "season." if goals else "")), 1)
             return
+        gm = _resolve_gm(self.game)
+        mine = team.team_name
+        teams = [t for t in _league_teams(self.game)]
+        numbers = league_numbers(teams, gm)
+        self._say_lbl.setText(best_and_worst(numbers, mine))
+        top = QHBoxLayout()
+        top.setSpacing(10)
+        card, cl = self._card(
+            "Where you stand", "Every dot is a club. Hover for whose.")
+        dots = LeagueDots()
+        dots.show_rows([(label, numbers[key], good, text)
+                        for key, label, good, text, _say in MEASURES], mine)
+        cl.addWidget(dots)
+        cl.addStretch()
+        top.addWidget(card, 3)
+        side = QVBoxLayout()
+        side.setSpacing(10)
+        games = [(g["gf"], g["ga"])
+                 for g in _played_games_for(self.game, mine, 200)]
+        if games:
+            card, cl = self._card("Goals, ten games at a time")
+            graph = RollingGoals()
+            graph.show_games(games)
+            cl.addWidget(graph, 1)
+            side.addWidget(card, 1)
+        side.addWidget(self._by_position(team))
+        top.addLayout(side, 2)
+        lay.addLayout(top)
+        lay.addLayout(self._who(team))
+        lay.addStretch()
 
-        def avg(key):
-            vals = [r[key] for r in rows if r[key] is not None]
-            return sum(vals) / len(vals) if vals else None
-
-        def rank(key, higher_better):
-            me = next((r for r in rows if r["mine"]), None)
-            if me is None or me[key] is None:
-                return "—"
-            contenders = [r for r in rows if r[key] is not None]
-            better = sum(1 for r in contenders
-                         if r is not me
-                         and ((r[key] > me[key]) if higher_better
-                              else (r[key] < me[key])))
-            return f"{better + 1} of {len(contenders)}"
-
-        mine = next((r for r in rows if r["mine"]), None)
-        table = _make_table(4, ["Metric", "You", "League Avg", "Rank"])
-        table.setRowCount(len(metrics))
-        for i, (key, label, higher) in enumerate(metrics):
-            mv = mine[key] if mine else None
-            av = avg(key)
-            table.setItem(i, 0, _cell(label, bold=True))
-            table.setItem(i, 1, _cell(f"{mv:.2f}" if mv is not None else "—",
-                                      bold=True, color=TOKENS["accent"]))
-            table.setItem(i, 2, _cell(f"{av:.2f}" if av is not None else "—"))
-            table.setItem(i, 3, _cell(rank(key, higher)))
-        table.resizeColumnsToContents()
-        page.layout().addWidget(QLabel("Your team vs the league "
-                                       "(higher rank = better):"))
-        page.layout().addWidget(table)
-        page.layout().addStretch()
-
-    # -- division --------------------------------------------------------
-    def _fill_division(self, team, gm, game):
-        page = self._tab_widgets["division"]
-        self._clear(page)
-        teams = _league_teams(game)
-        my_div = safe_call(lambda: team.division, "", context="team_analytics/get_division") or ""
-        my_name = safe_call(lambda: team.team_name, "", context="team_analytics/get_team_name") or ""
-        rivals = [t for t in teams
-                  if (safe_call(lambda: t.division, "", context="team_analytics/get_division") or "") == my_div] if my_div else []
-
-        if not rivals:
-            _line(page.layout(), "Division data unavailable.", dim=True)
-            page.layout().addStretch()
-            return
-
-        def points(t):
-            w = safe_call(lambda: int(getattr(t, "wins", 0) or 0), 0, context="team_analytics/get_wins")
-            otl = safe_call(lambda: int(getattr(t, "ot_losses", 0) or 0), 0, context="team_analytics/get_ot_losses")
-            return 2 * w + otl + getattr(t, "bonus_points", 0)
-
-        rivals.sort(key=points, reverse=True)
-        table = _make_table(8, ["Team", "GP", "W", "L", "OTL",
-                                "PTS", "GF", "GA"])
-        table.setRowCount(len(rivals))
-        for i, t in enumerate(rivals):
-            tname = safe_call(lambda: t.team_name, "?", context="team_analytics/get_team_name") or "?"
-            w = safe_call(lambda: int(getattr(t, "wins", 0) or 0), 0, context="team_analytics/get_wins")
-            l = safe_call(lambda: int(getattr(t, "losses", 0) or 0), 0, context="team_analytics/get_losses")
-            otl = safe_call(lambda: int(getattr(t, "ot_losses", 0) or 0), 0, context="team_analytics/get_ot_losses")
-            gf = safe_call(lambda: int(getattr(t, "goals_for", 0) or 0), 0, context="team_analytics/get_goals_for")
-            ga = safe_call(lambda: int(getattr(t, "goals_against", 0) or 0), 0, context="team_analytics/get_goals_against")
-            is_me = tname == my_name
-            vals = [tname, w + l + otl, w, l, otl, points(t), gf, ga]
-            for j, v in enumerate(vals):
-                table.setItem(i, j, _cell(v, bold=is_me,
-                                          color=TOKENS["accent"] if is_me else None))
-        table.resizeColumnsToContents()
-        page.layout().addWidget(QLabel(f"{my_div} Division standings:"))
-        page.layout().addWidget(table)
-        page.layout().addStretch()
-
-    # -- line combos -----------------------------------------------------
-    def _fill_lines(self, team):
-        page = self._tab_widgets["lines"]
-        self._clear(page)
-        lineup = safe_call(lambda: getattr(team, "lineup", None), None, context="team_analytics/get_lineup")
-        roster = safe_call(lambda: list(team.roster), [], context="team_analytics/load_roster") or []
-        ahl = safe_call(lambda: list(team.ahl_roster), [], context="team_analytics/load_ahl_roster") or []
-        by_id = {}
-        for p in roster + ahl:
-            pid = safe_call(lambda: getattr(p, "id", None), None, context="team_analytics/get_player_id")
-            if pid is not None:
-                by_id[pid] = p
-
-        def line_card(lay, label, pls):
-            g = sum(safe_call(lambda: int(p.stats.goals or 0), 0, context="team_analytics/get_goals") for p in pls)
-            a = sum(safe_call(lambda: int(p.stats.assists or 0), 0, context="team_analytics/get_assists") for p in pls)
-            if g + a:
-                _big(lay, f"{g}G · {a}A · {g + a}P")
-            else:
-                from .base import last_season_line
-                ls_pts = sum((last_season_line(p) or {}).get("pts", 0)
-                             for p in pls)
-                _big(lay, f"LS {ls_pts}P" if ls_pts else "—")
-                _line(lay, "combined last-season points" if ls_pts
-                      else "no production on file yet", dim=True)
-            _line(lay, label, dim=True)
-            for p in pls:
-                fname = safe_call(lambda: p.full_name, "?", context="team_analytics/get_player_name") or "?"
+    def _by_position(self, team):
+        goals = {}
+        for p in team.roster:
+            if not _is_goalie(p):
                 pos = _pos_value(p)
-                pg = safe_call(lambda: int(p.stats.goals or 0), 0, context="team_analytics/get_goals")
-                pa = safe_call(lambda: int(p.stats.assists or 0), 0, context="team_analytics/get_assists")
-                _line(lay, f"{fname} ({pos}) — {pg}G {pa}A")
+                goals[pos] = goals.get(pos, 0) + _n(p, "goals")
+        total = max(1, sum(goals.values()))
+        top = max(goals.values(), default=1) or 1
+        rows = [(word, goals.get(pos, 0), top,
+                 f"{goals.get(pos, 0)}  ({goals.get(pos, 0) / total:.0%})")
+                for pos, word in (("C", "Centres"), ("LW", "Left wings"),
+                                  ("RW", "Right wings"),
+                                  ("LD", "Left defence"),
+                                  ("RD", "Right defence"))]
+        return bar_panel("Where the goals come from", rows)
 
+    def _who(self, team):
+        """Three columns of men: the scorers, the goalies, the box."""
+        row = QHBoxLayout()
+        row.setSpacing(10)
+        men = [p for p in team.roster if not _is_goalie(p)]
+        total = max(1, sum(_n(p, "goals") for p in men))
+        scorers = sorted(men, key=lambda p: (
+            -_n(p, "goals") - _n(p, "assists"), -_n(p, "goals")))[:5]
+        nets = sorted((p for p in team.roster
+                       if _is_goalie(p) and _n(p, "games_played")),
+                      key=lambda p: -_n(p, "games_played"))[:3]
+        sinners = [p for p in sorted(
+            team.roster, key=lambda p: -_n(p, "penalties_in_minutes"))[:5]
+            if _n(p, "penalties_in_minutes")]
+        played = max(1, int(team.games_played))
+        pim = sum(_n(p, "penalties_in_minutes") for p in team.roster)
+        for title, note, rows in (
+                ("Who scores", "points", [
+                    (p, f"{_n(p, 'goals')} goals, {_n(p, 'assists')} "
+                     f"assists, {_n(p, 'goals') / total:.0%} of the goals",
+                     str(_n(p, "goals") + _n(p, "assists")))
+                    for p in scorers
+                    if _n(p, "goals") + _n(p, "assists")]),
+                ("Who stops them", "save percentage", [
+                    (p, f"{_n(p, 'games_played')} of {played} games, "
+                     f"{_n(p, 'wins')} wins, "
+                     f"{(_n(p, 'shots_against') - _n(p, 'saves')) / max(1, _n(p, 'games_played')):.2f} against",
+                     f"{_n(p, 'saves') / max(1, _n(p, 'shots_against')):.3f}"
+                     .lstrip("0"))
+                    for p in nets]),
+                ("Who is in the box",
+                 f"minutes, {pim / played:.1f} a night as a team", [
+                     (p, f"{_n(p, 'games_played')} games",
+                      str(_n(p, "penalties_in_minutes")))
+                     for p in sinners])):
+            card, cl = self._card(title, note)
+            for r in rows:
+                cl.addWidget(self._man(*r))
+            if not rows:
+                none = QLabel("Nobody yet.")
+                style_text(none, "muted", 12)
+                cl.addWidget(none)
+            cl.addStretch()
+            row.addWidget(card, 1)
+        return row
+
+    # -- lines and pairs -------------------------------------------------
+    def _fill_lines(self, team, lay):
+        men = list(team.roster) + list(getattr(team, "ahl_roster", None)
+                                       or [])
+        lines, pairs = _normalize_lines(
+            getattr(team, "lineup", None),
+            {p.id: p for p in men if getattr(p, "id", None) is not None})
+        units = ([(f"Line {i + 1}", u) for i, u in enumerate(lines) if u]
+                 + [(f"Pair {i + 1}", u) for i, u in enumerate(pairs) if u])
+        if not units:
+            from .base import empty_state_panels
+            lay.addWidget(empty_state_panels(
+                self.game, "No lines are set. Set them on the Lines page "
+                "and each one's season shows here."), 1)
+            return
+        goals = sum(_n(p, "goals") for p in men)
+        say = QLabel(
+            "What the men on each unit have scored this season, whoever "
+            "they played with." if goals else
+            "Nobody has scored yet this season. Last season's points are "
+            "shown.")
+        style_text(say, "muted", 12)
+        lay.addWidget(say)
         grid = QGridLayout()
         grid.setSpacing(10)
-        page.layout().addLayout(grid)
-        page.layout().addStretch()
+        at = {"Line": [], "Pair": []}
+        for title, unit in units:
+            at[title[:4]].append(self._unit(title, unit, goals))
+        for i, card in enumerate(at["Line"]):
+            grid.addWidget(card, i // 2, i % 2 * 3, 1, 3)
+        for i, card in enumerate(at["Pair"]):
+            grid.addWidget(card, 2, i * 2, 1, 2)
+        for c in range(6):
+            grid.setColumnStretch(c, 1)
+        lay.addLayout(grid)
+        lay.addStretch()
 
-        fwd_lines, d_pairs = _normalize_lines(lineup, by_id)
-
-        any_lines = any(fwd_lines) or any(d_pairs)
-        if not any_lines:
-            _line(page.layout(),
-                  "Line combinations are not set — assign them on the "
-                  "Lines screen to see per-line production.", dim=True)
-            return
-
-        for i, pls in enumerate(fwd_lines[:4]):
-            if not pls:
-                continue
-            lay = _tile(grid, f"Line {i + 1}", 0, i)
-            line_card(lay, "forwards", pls)
-        for i, pls in enumerate(d_pairs[:3]):
-            if not pls:
-                continue
-            lay = _tile(grid, f"Pair {i + 1}", 1, i)
-            line_card(lay, "defense", pls)
-
-    # -- trends ----------------------------------------------------------
-    def _fill_trends(self, team, game):
-        page = self._tab_widgets["trends"]
-        self._clear(page)
-        name = safe_call(lambda: team.team_name, "", context="team_analytics/get_team_name") or ""
-        games = _played_games_for(game, name, 10)
-
-        if not games:
-            _line(page.layout(), "No games played yet this season — "
-                                 "trends appear after the first game. "
-                                 "Coming up:", dim=True)
-            for d, fx in _upcoming(game, name, 8):
-                _line(page.layout(), f"{d}  {fx}" if d else fx)
-            page.layout().addStretch()
-            return
-
-        w = sum(1 for g in games if g["result"] == "W")
-        l = sum(1 for g in games if g["result"] == "L")
-        otl = sum(1 for g in games if g["result"] == "OTL")
-        gf = sum(g["gf"] for g in games)
-        ga = sum(g["ga"] for g in games)
-
-        n = len(games)
-        lay = _tile(page.layout(), "Last 10 Games")
-        _big(lay, f"{w}-{l}-{otl}")
-        _line(lay, f"W-L-OTL over the last {n}", dim=True)
-        _line(lay, f"{gf} goals for, {ga} against "
-                   f"({gf / n:.2f} / {ga / n:.2f} per game)")
-
-        table = _make_table(4, ["Opponent", "Score", "Result", "Diff"])
-        table.setRowCount(n)
-        for i, g in enumerate(games):
-            res, color = g["result"], {"W": TOKENS["good"], "L": TOKENS["danger"],
-                                       "OTL": TOKENS["warn2"]}[g["result"]]
-            table.setItem(i, 0, _cell(g["opp"]))
-            table.setItem(i, 1, _cell(f"{g['gf']}–{g['ga']}"))
-            table.setItem(i, 2, _cell(res, bold=True, color=color))
-            table.setItem(i, 3, _cell(f"{g['gf'] - g['ga']:+d}"))
-        table.resizeColumnsToContents()
-        page.layout().addWidget(table)
-
-        # season pace
-        gw = safe_call(lambda: int(getattr(team, "wins", 0) or 0), 0, context="team_analytics/get_wins")
-        gl = safe_call(lambda: int(getattr(team, "losses", 0) or 0), 0, context="team_analytics/get_losses")
-        gotl = safe_call(lambda: int(getattr(team, "ot_losses", 0) or 0), 0, context="team_analytics/get_ot_losses")
-        gp = gw + gl + gotl
-        if gp:
-            pts = 2 * gw + gotl
-            league = getattr(_resolve_gm(self.game), "league", None)
-            season_games = int(getattr(league, "season_games_count", 0)
-                               or 84)
-            pace = pts / gp * season_games
-            pl = _tile(page.layout(), "Season Pace")
-            _big(pl, f"{pace:.0f} pts")
-            _line(pl, f"{pts} points in {gp} games — {season_games}-game pace", dim=True)
-        page.layout().addStretch()
+    def _unit(self, title, unit, goals):
+        def line(p):
+            if goals:
+                return _n(p, "goals"), _n(p, "assists")
+            ls = last_season_line(p) or {}
+            return int(ls.get("g", 0) or 0), int(ls.get("a", 0) or 0)
+        got = [line(p) for p in unit]
+        g, a = (sum(x[k] for x in got) for k in (0, 1))
+        card, cl = self._card(title, f"{g} goals, {a} assists")
+        for p, (pg, pa) in zip(unit, got):
+            cl.addWidget(self._man(
+                p, f"{_pos_value(p)}, {pg} goals, {pa} assists",
+                str(pg + pa), size=52))
+        cl.addStretch()
+        return card

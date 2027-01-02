@@ -109,12 +109,16 @@ def test_team_analytics_no_fake_zero(app):
     game,_t,_r=_game(); scr=TeamAnalyticsScreen(game,_mw()); scr.refresh()
     txt=_texts(scr)
     assert "0.00" not in txt and "0.0" not in txt.replace("0.915","")
-    assert "LS: this roster scored 50 goals" in txt
-    assert "Alpha Centre: 30G 40A" in txt
+    assert "scored 50 goals last season" in txt
+    from PySide6.QtWidgets import QPushButton
+    assert any("Alpha Centre" in b.text()
+               for b in scr.findChildren(QPushButton))
+    assert "30 goals, 40 assists" in txt
     # played: real computed values return
     game2,_t2,_r2=_game(played=True)
     scr2=TeamAnalyticsScreen(game2,_mw()); scr2.refresh()
-    assert "3.00" in _texts(scr2)  # the club's 30 goals / 10 GP
+    from native_ui.screens.team_analytics import league_numbers
+    assert league_numbers([_t2], game2)["gf"][_t2.team_name] == 3.0
 
 def test_analytics_preseason_fog_safe(app):
     from native_ui.screens.analytics import AnalyticsScreen

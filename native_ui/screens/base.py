@@ -805,7 +805,6 @@ def portrait_file(person):
     """His picture: always the same one, picked by his id. Staff get a
     face of their age, not a junior's. None without the picture set."""
     global _PORTRAIT_FILES
-    import hashlib
     import os
     root = os.path.dirname(os.path.dirname(os.path.dirname(
         os.path.abspath(__file__))))
@@ -820,10 +819,26 @@ def portrait_file(person):
             "".join(c for c in f if c.isdigit()) or 0) in _OLDER] or files
     if not files:
         return None
+    return os.path.join(d, files[_face_number(person) % len(files)])
+
+
+def _face_number(person):
+    import hashlib
     key = str(getattr(person, "id", "")
               or getattr(person, "full_name", "?") or "?")
-    at = int(hashlib.md5(key.encode("utf-8")).hexdigest(), 16)
-    return os.path.join(d, files[at % len(files)])
+    return int(hashlib.md5(key.encode("utf-8")).hexdigest(), 16)
+
+
+def face_picture(person):
+    """His picture. Half the men face the other way,
+    so two with the same picture are not twins side by side."""
+    from PySide6.QtGui import QPixmap, QTransform
+    path = portrait_file(person)
+    turned = bool(_face_number(person) // 1009 % 2)
+    pic = QPixmap(path or "")
+    if turned and not pic.isNull():
+        pic = pic.transformed(QTransform().scale(-1, 1))
+    return pic
 
 
 def portrait(person, size=84, radius=12, ring=None):
@@ -833,7 +848,7 @@ def portrait(person, size=84, radius=12, ring=None):
     from PySide6.QtGui import QPainter, QPainterPath, QPen, QPixmap
     from native_ui.skin import QColor
     try:
-        src = QPixmap(portrait_file(person) or "")
+        src = face_picture(person)
     except OSError:
         return None
     if src.isNull():
@@ -873,15 +888,16 @@ def avatar_icon(player, team_colours=None, size=28, faces=True):
     pm.fill(Qt.transparent)
     face = None
     try:
-        path = portrait_file(player) if faces else None
-        if path:
-            face = _PORTRAIT_FACE_CACHE.get((path, size))
+        if faces:
+            which = (portrait_file(player),
+                     bool(_face_number(player) // 1009 % 2), size)
+            face = _PORTRAIT_FACE_CACHE.get(which)
             if face is None:
-                src = QPixmap(path)
+                src = face_picture(player)
                 if not src.isNull():
                     face = src.scaled(size, size, Qt.KeepAspectRatio,
                                       Qt.SmoothTransformation)
-                    _PORTRAIT_FACE_CACHE[(path, size)] = face
+                    _PORTRAIT_FACE_CACHE[which] = face
     except Exception:
         face = None
     pt = QPainter(pm)

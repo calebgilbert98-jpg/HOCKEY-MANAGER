@@ -66,6 +66,8 @@ is part of the Next game page. Then 397: Morale's Rivalries and Coach
 hiring tabs in their own files. Then 399: the trophy races and
 the season strip. Then 400: news_pages, the tabs beside the news wire.
 Then 401: wrapped_so_far, Season Wrapped before the season is over.
+Then 403: league_dots and rolling_goals, the pictures on Team Analytics.
+Then 404: history_book, the club records and who is chasing them.
 
 Packaging beta25/26 attempted local-only and halted on
 execution-risk (VERSION mismatch + tree mutating under concurrent
@@ -97,7 +99,7 @@ class TestBundleClosure(unittest.TestCase):
             closure, allow,
             f"missing={sorted(closure - allow)[:10]} "
             f"extra={sorted(allow - closure)[:10]}")
-        self.assertEqual(len(closure), 401)  # see header census
+        self.assertEqual(len(closure), 404)  # see header census
 
     def test_quarantined_stay_out_and_excluded(self):
         _mods, closure, importers = _census()

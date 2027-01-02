@@ -15,6 +15,9 @@ America/Halifax time.
 - Discipline shows your time in the box by player and where you stand in the league.
 - News is a full page. The wire had gone blank after every load; now it keeps the real stories and puts waiver moves under their own button. Open a story to see the men in it. Storylines, the press, fines and the fans are rebuilt too.
 - Staff pages have a face and say what a coach is like, where he stands, his deal and how each player takes to him.
+- Team Analytics shows where you stand against every club on eight numbers, your goals for and against ten games at a time, who does the work, and each line and pair with faces. The division table it repeated is on Standings.
+- History opens on your club's record book: who set each record, and the man closest to taking it. Past seasons, career leaders, the Hall of Fame and the advanced numbers have people in them from day one.
+- Advanced numbers: power play and penalty kill no longer read 0.0 for every club, and shot shares average 50.
 - Player cards show the whole face. Before, only the middle of the picture fitted.
 - Season Wrapped tells the season so far until the cards are ready: every game, your best and worst nights, runs, months, and the clubs that have your number.
 - Decision Journal is one page: who got whom, with faces, what each man was then and what he has done since. Homegrown shows your young players until your first draft.
