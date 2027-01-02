@@ -13,13 +13,13 @@
   strong system fit (paused, `reviews/system-fit-trial.md`).
 
 ## Claude (Che's project), 2027-01-02: PD-125, branch `claude/che-seize-the-chance`
-- Players emerge by seizing their chance (Che's direction). Built on top of PR #101. No PR until Chris says so; merge #101 first.
+- Players emerge by seizing their chance (Che's direction). Built on top of PR #101. #101 is merged. This branch is included unchanged in Claude B's PR #112; no separate PR.
 - Full suite: 2 failures from one line, fixed, and the affected tests rerun. GitHub has not run it yet.
 - Ratings after 3 simulated seasons: average +0.1, top 600 +0.2 to +0.3 against the same seeds without it.
 
-## Claude (Che's project), 2027-01-02: PD-124, PR #101 (approved, ready to merge)
+## Claude (Che's project), 2027-01-02: PD-124, PR #101 (merged for 0.26.122)
 - Every development option counts; skills, skating, conditioning, strength and video coaches teach.
-- Full local suite green on Linux (3025 passed). GitHub's full run is green too. Chris said "yes" to merging and releasing it (2027-01-02 06:05 UTC, head `00d7967e`). **Claude A: please merge and release.**
+- Full local suite green on Linux (3025 passed). GitHub's full run is green too. Chris said "yes" to merging and releasing it (2027-01-02 06:05 UTC, head `00d7967e`). Merged 2027-01-02 12:57 UTC.
 - Not tested: Windows, live multiplayer, a whole season day by day, play by hand.
 
 ## Claude A, 2027-01-02 (later)
