@@ -5563,6 +5563,14 @@ NHL League Office""",
             self._clear_offered_clause(person)
             return accepted
 
+        return self._answer_free_agent_offer(
+            person, extension, notify, _clause_kind, _clause_size,
+            _effective_salary)
+
+    def _answer_free_agent_offer(self, person, extension, notify,
+                                 _clause_kind, _clause_size,
+                                 _effective_salary):
+        """A free agent's answer, unless his agent has stopped listening."""
         import extension_talks
         _club = getattr(getattr(self, "user_team", None), "team_name", "")
         _why = extension_talks.agent_closed(person, self.current_date, _club)
