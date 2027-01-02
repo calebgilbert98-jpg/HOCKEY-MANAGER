@@ -193,6 +193,51 @@ def grant_many(player: Any, deltas: Dict[str, float],
     return out
 
 
+# Training decides which skills the yearly curve favours, never how much it
+# gives. A full season's work (about 60 standard sessions) on a drill's main
+# skill makes that skill three times as likely to be the one that grows, and a
+# third as likely to be the one that slips once he is declining.
+FULL_SEASON_WORK = 60.0
+WORK_PULL = 2.0
+
+
+def log_work(player: Any, skills: Dict[str, float], amount: float) -> None:
+    """Note one training session's work, whether or not points landed."""
+    work = _ledger(player).setdefault("work", {})
+    for attr, weight in skills.items():
+        if getattr(player, attr, None) is not None:
+            work[attr] = round(float(work.get(attr, 0) or 0)
+                               + weight * amount, 3)
+
+
+def focus_weights(work: Any, growing: bool = True) -> Dict[str, float]:
+    """{skill: how likely it is to be picked, next to 1.0 for the rest}."""
+    out = {}
+    for attr, done in (work or {}).items():
+        pull = 1.0 + WORK_PULL * min(1.0, float(done) / FULL_SEASON_WORK)
+        out[attr] = pull if growing else 1.0 / pull
+    return out
+
+
+def room_to_grow(player: Any) -> tuple:
+    """(can training add points now, one sentence saying why or why not)."""
+    if bool(getattr(player, "emergency_filler", False)):
+        return False, "Emergency call-up: he does not develop."
+    if overall(player) >= ceiling(player) + 1:
+        if int(getattr(player, "age", 25) or 25) >= 28:
+            return False, ("At his ceiling: no gains, but the skills he "
+                           "trains hold up better as he ages.")
+        return False, "At his ceiling: training won't raise him further."
+    led = getattr(player, "dev_ledger", None)
+    used = (float(led.get("pos", 0) or 0) if isinstance(led, dict)
+            and led.get("season_age") == getattr(player, "age", None) else 0.0)
+    budget = texture_budget(getattr(player, "age", 25))
+    if used >= budget:
+        return False, ("This season's training gains are used up. More work "
+                       "still steers which skills grow in the summer.")
+    return True, f"{budget - used:.1f} training points left this season."
+
+
 def eos_settlement(player: Any) -> Dict[str, float]:
     """Points the EOS yearly curve must give back for texture already
     granted this season, then archive + clear the ledger.
@@ -203,7 +248,9 @@ def eos_settlement(player: Any) -> Dict[str, float]:
     """
     led = getattr(player, "dev_ledger", None)
     pos = neg = 0.0
+    work: Dict[str, float] = {}
     if isinstance(led, dict):
+        work = dict(led.get("work") or {})
         pos = float(led.get("pos", 0) or 0)
         neg = float(led.get("neg", 0) or 0)
         if pos or neg:
@@ -218,6 +265,7 @@ def eos_settlement(player: Any) -> Dict[str, float]:
         "neg_offset": max(0.0, neg - EXPECTED_TEXTURE),
         "texture_pos": pos,
         "texture_neg": neg,
+        "work": work,
     }
 
 

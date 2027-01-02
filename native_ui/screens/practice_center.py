@@ -38,6 +38,8 @@ DRILL_TYPES = [
     ("hockey_iq", "Hockey IQ"),
     ("teamwork", "Teamwork"),
     ("leadership", "Leadership"),
+    ("mental_toughness", "Mental toughness"),
+    ("position_skills", "Position skills"),
 ]
 
 INTENSITIES = [
@@ -436,11 +438,15 @@ class PracticeCenterScreen(BaseScreen):
         try:
             import coach_practice as _cp
             team = self._user_team()
-            value = self._drill_combo.currentData()
-            bd = _cp.practice_breakdown(team, self._selected_player,
-                                        str(value))
+            eps = importlib.import_module("enhanced_practice_system")
+            drill = eps.PracticeType(str(self._drill_combo.currentData()))
+            read = eps.training_read(self._selected_player, drill, team)
+            bd = _cp.practice_breakdown(
+                team, self._selected_player,
+                eps.drill_for(self._selected_player, drill).value)
             desc = _cp.describe_session(bd)
             if desc:
+                desc = [f"Builds {read['trains']}", read["room"]] + desc
                 lbl.setText("\n".join("• " + line for line in desc))
             else:
                 lbl.setText("No coaching staff on file.")

@@ -287,6 +287,13 @@ class StaffRole(Enum):
     MEDIA_RELATIONS = "Media Relations"
 
 
+# Rated on how well they teach their craft (coach_practice.specialist_rating).
+SPECIALIST_ROLES = frozenset(r.value for r in (
+    StaffRole.SKILLS_COACH, StaffRole.SKATING_COACH,
+    StaffRole.CONDITIONING_COACH, StaffRole.STRENGTH_COACH,
+    StaffRole.VIDEO_COACH))
+
+
 _STAFF_DEPARTMENTS = (
     (StaffRole.GENERAL_MANAGER, StaffRole.ASSISTANT_GENERAL_MANAGER),
     (StaffRole.HEAD_COACH, StaffRole.ASSOCIATE_COACH,
@@ -1884,6 +1891,13 @@ class Player:
             _settle = _da_eos.eos_settlement(self)
         except Exception:
             _settle = {"pos_offset": 0.0, "neg_offset": 0.0}
+        # What he trained this season pulls the year's points towards it,
+        # and is the last to go once he declines.
+        try:
+            _grow_pull = _da_eos.focus_weights(_settle.get("work"))
+            _fade_pull = _da_eos.focus_weights(_settle.get("work"), False)
+        except Exception:
+            _grow_pull = _fade_pull = None
         dev = self._grade_development()
 
         # Development arc: the player's individual trajectory variance, wired
@@ -2020,7 +2034,7 @@ class Player:
             except NameError:
                 _attr_cap = None
             for _ in range(attr_points):
-                self._change_random_attribute(1, _attr_cap)
+                self._change_random_attribute(1, _attr_cap, _grow_pull)
         elif self.age >= 30 + peak_shift + goalie_shift:
             # Aging decline (gate lane A 2026-12-25): the old branch
             # (age > 32, 40% chance of ONE attribute point ~0.05 ovr)
@@ -2043,7 +2057,7 @@ class Player:
             _decline_pts = max(0, int(_loss / _per + random.random())
                                - int(round(_settle["neg_offset"])))
             for _ in range(_decline_pts):
-                self._change_random_attribute(-1)
+                self._change_random_attribute(-1, None, _fade_pull)
 
         # Signature composite guarantee (Muck 2026-10-02): elite (A-/A) and
         # generational (A+) prospects must be ABLE to reach 80+/85+ on their
@@ -2148,9 +2162,11 @@ class Player:
                 'composure', 'endurance', 'determination', 'off_the_puck',
                 'loose_puck']
 
-    def _change_random_attribute(self, amount: int, ceiling=None):
+    def _change_random_attribute(self, amount: int, ceiling=None,
+                                 pull=None):
         """Helper to randomly increase or decrease a skill attribute.
-        Skills at ``ceiling`` are passed over while others have room."""
+        Skills at ``ceiling`` are passed over while others have room.
+        ``pull``: {skill: weight} from his training; the rest weigh 1."""
         # Development targets attributes that actually move the player's OVR;
         # occasionally (25%) it touches a secondary attribute for flavor.
         if random.random() < 0.75:
@@ -2175,7 +2191,12 @@ class Player:
             skill_attributes = [a for a in skill_attributes
                                 if getattr(self, a) < ceiling] \
                 or skill_attributes
-        attr_to_change = random.choice(skill_attributes)
+        if pull:
+            attr_to_change = random.choices(
+                skill_attributes,
+                [pull.get(a, 1.0) for a in skill_attributes])[0]
+        else:
+            attr_to_change = random.choice(skill_attributes)
         current_value = getattr(self, attr_to_change)
         
         new_value = max(GameBalance.MIN_ATTRIBUTE, min(GameBalance.MAX_ATTRIBUTE, current_value + amount))
@@ -3749,6 +3770,11 @@ class Staff:
                 self.working_with_youngsters * 0.20 +
                 self.man_management * 0.15
             ))
+        elif self.role.value in SPECIALIST_ROLES:
+            # How well he teaches his craft: the number practice and yearly
+            # growth use.
+            from coach_practice import specialist_rating
+            return int(specialist_rating(self))
         elif 'SCOUT' in self.role.value.upper():
             return int((
                 self.judging_player_ability * 0.35 +
@@ -3815,6 +3841,7 @@ class Staff:
                          StaffRole.ASSOCIATE_COACH, StaffRole.POWER_PLAY_COACH,
                          StaffRole.PENALTY_KILL_COACH, StaffRole.SKILLS_COACH,
                          StaffRole.CONDITIONING_COACH,
+                         StaffRole.STRENGTH_COACH, StaffRole.VIDEO_COACH,
                          StaffRole.SKATING_COACH):
             return coaching
         if 'SCOUT' in self.role.value.upper():
@@ -3846,8 +3873,11 @@ class Staff:
             StaffRole.AMATEUR_SCOUT: "Evaluates amateur players for the NHL draft.",
             StaffRole.EUROPEAN_SCOUT: "Focuses on European leagues and international talent.",
             StaffRole.ANALYTICS_DIRECTOR: "Runs the analytics department: sharper models, fresher numbers, tighter confidence intervals in everything you see.",
-            StaffRole.SKILLS_COACH: "Develops individual player skills and techniques.",
-            StaffRole.CONDITIONING_COACH: "Manages player fitness and physical conditioning.",
+            StaffRole.SKILLS_COACH: "Runs shooting, passing and position drills, and speeds up yearly growth for skaters.",
+            StaffRole.SKATING_COACH: "Runs skating drills and speeds up yearly growth for every player.",
+            StaffRole.CONDITIONING_COACH: "Runs conditioning drills and speeds up yearly growth for every player.",
+            StaffRole.STRENGTH_COACH: "Runs conditioning and checking drills and speeds up yearly growth for every player.",
+            StaffRole.VIDEO_COACH: "Runs hockey IQ sessions and speeds up yearly growth for every player.",
         }
         return descriptions.get(self.role, "Provides specialized support to the organization.")
     

@@ -86,7 +86,30 @@ DRILL_SPECIALTY: Dict[str, Tuple[str, ...]] = {
                   "attacking_coaching", "defensive_coaching"),
     "teamwork": ("man_management", "leadership", "motivating"),
     "leadership": ("leadership", "motivating", "man_management"),
+    "mental_toughness": ("mental_coaching", "motivating", "leadership"),
+    "position_skills": ("technical_coaching", "player_development",
+                        "tactical_knowledge"),
 }
+
+# The specialists: what each one runs, his own craft first. They only take
+# these drills, but at them they beat an equally rated bench coach.
+SPECIALIST_DRILLS: Dict[str, Tuple[str, ...]] = {
+    "Skills Coach": ("position_skills", "shooting", "passing", "faceoffs"),
+    "Skating Coach": ("skating",),
+    "Conditioning Coach": ("conditioning",),
+    "Strength & Conditioning Coach": ("conditioning", "checking"),
+    "Video Coach": ("hockey_iq", "defense"),
+    "Power Play Coach": ("shooting", "passing"),
+    "Penalty Kill Coach": ("defense", "checking"),
+}
+SPECIALIST_EDGE = 6.0
+# The chairs whose teaching also counts in a season's growth, and how much
+# of it: a point better than the league's average department is worth this
+# share of a point on the bench.
+DEVELOPMENT_CHAIRS = ("Skills Coach", "Skating Coach", "Conditioning Coach",
+                      "Strength & Conditioning Coach", "Video Coach")
+DEPARTMENT_SHARE = 0.35
+EMPTY_CHAIR = 40.0
 
 # Practice types that are skater-only in spirit (goalies get little from
 # them) and the goalie-friendly set. Used for the position sanity check.
@@ -218,6 +241,39 @@ def _match_assignment(cands: List[Any], assignment: str) -> List[Any]:
         return list(cands)
 
 
+def _is_specialist(staff: Any, practice_type: str) -> bool:
+    return practice_type in SPECIALIST_DRILLS.get(_role_of(staff), ())
+
+
+def specialist_rating(staff: Any) -> float:
+    """0-100: how well a specialist coach teaches his own craft."""
+    craft = SPECIALIST_DRILLS[_role_of(staff)][0]
+    return (specialty_rating(staff, craft) * 0.7
+            + _num(staff, "player_development") * 0.3)
+
+
+def department_teaching(team: Any, group: str) -> float:
+    """0-100: the specialist chairs as a whole. They work with the farm too,
+    so both levels share them. Goalies don't use the skills coach."""
+    chairs = [c for c in DEVELOPMENT_CHAIRS
+              if not (group == "goalie" and c == "Skills Coach")]
+    total = 0.0
+    for chair in chairs:
+        total += max((specialist_rating(s) for s in _staff_list(team)
+                      if _role_of(s) == chair), default=EMPTY_CHAIR)
+    return total / len(chairs)
+
+
+def position_teaching(team: Any) -> float:
+    """0-100: who teaches a man a new position: the head coach, or the
+    skills coach if he is better at it."""
+    attrs = ("technical_coaching", "tactical_knowledge", "player_development")
+    skills = [s for s in _staff_list(team) if _role_of(s) == "Skills Coach"]
+    rated = [sum(_num(s, a) for a in attrs) / len(attrs)
+             for s in [head_coach_of(team)] + skills if s is not None]
+    return _clamp(max(rated, default=50.0), 1.0, 100.0)
+
+
 def session_coach(team: Any, player: Any,
                   practice_type: str,
                   assignment: str = "nhl") -> Tuple[Optional[Any], str]:
@@ -249,16 +305,21 @@ def session_coach(team: Any, player: Any,
         if gc is not None:
             return gc, "Goalie coach"
     specs = DRILL_SPECIALTY.get(ptype, ("technical_coaching",))
-    best, best_score = None, -1.0
+    best, best_score, best_role = None, -1.0, "Assistant"
     for ac in _match_assignment(
             [stf for stf in _staff_list(team)
              if ("Assistant Coach" in _role_of(stf)
-                 or "Associate Coach" in _role_of(stf))], asg):
+                 or "Associate Coach" in _role_of(stf)
+                 or _is_specialist(stf, ptype))], asg):
         score = sum(_num(ac, a) for a in specs[:2]) / 2.0
+        special = _is_specialist(ac, ptype)
+        if special:
+            score += SPECIALIST_EDGE
         if score > best_score:
             best, best_score = ac, score
+            best_role = _role_of(ac) if special else "Assistant"
     if best is not None and best_score >= 55:
-        return best, "Assistant"
+        return best, best_role
     hc_cands = [stf for stf in _staff_list(team)
                 if "Head Coach" in _role_of(stf)]
     if asg == "nhl":
@@ -331,7 +392,9 @@ def season_teaching(teams: Any) -> Dict[Tuple, float]:
             for group in _GROUP_ATTR:
                 for young in (True, False):
                     peers.setdefault((league, level, group, young), []).append(
-                        (id(team), bench_teaching(team, level, group, young)))
+                        (id(team), bench_teaching(team, level, group, young)
+                         + department_teaching(team, group)
+                         * DEPARTMENT_SHARE))
     out: Dict[Tuple, float] = {}
     for (_league, level, group, young), rows in peers.items():
         mean = sum(r for _, r in rows) / len(rows)
@@ -379,16 +442,21 @@ def coach_drill_rating(coach: Any, player: Any,
     if coach is None:
         return 50.0, ["No coach on staff"]
     ptype = str(practice_type or "").lower()
-    spec = specialty_rating(coach, ptype)
     group = _position_group(player)
+    spec = (_num(coach, "coaching_goalies") if group == "goalie"
+            else specialty_rating(coach, ptype))
     group_attr = {"offense": "coaching_forwards",
                   "defense": "coaching_defensemen",
                   "goalie": "coaching_goalies"}[group]
     group_rate = _num(coach, group_attr)
     teaching = _num(coach, "player_development")
     rating = spec * 0.55 + group_rate * 0.25 + teaching * 0.20
-    drivers.append(f"{_staff_name(coach)} teaches {ptype} "
-                   f"at {spec:.0f}")
+    drill = ptype.replace("_", " ")
+    drivers.append(f"{_staff_name(coach)}'s knowledge of {drill}: "
+                   f"{spec:.0f}")
+    if group != "goalie" and _is_specialist(coach, ptype):
+        rating += SPECIALIST_EDGE
+        drivers.append(f"{drill} is his specialty")
     # The youth touch.
     age = _num(player, "age", 26)
     if age <= 23:
@@ -723,6 +791,8 @@ def practice_breakdown(team: Any, player: Any,
     # spread (0.76..1.18) is where staff quality actually matters now.
     coach_mult = _clamp(0.55 + (rating / 100.0) * 0.7, 0.55, 1.25)
     affinity, affinity_why = archetype_affinity(player, ptype)
+    if affinity < 1.0 and _position_group(player) == "goalie":
+        affinity, affinity_why = 1.0, ""   # he runs the goalies' version
     attitude, attitude_label, attitude_drivers = practice_attitude(player)
     fit, fit_label, morale_cost = practice_fit_factor(coach, player)
     system, system_label, trains_system = system_practice_fit(team, ptype)
@@ -787,15 +857,15 @@ def describe_session(breakdown: Dict[str, Any]) -> List[str]:
                 f"Run by {cn} ({breakdown.get('coach_role', 'coach')}) "
                 f"-- teaches this drill at {breakdown.get('coach_rating', 50):.0f}")
         for d in (breakdown.get("coach_drivers") or [])[:2]:
-            lines.append(d.capitalize())
+            lines.append(d[:1].upper() + d[1:])
         aw = breakdown.get("affinity_why", "")
         if aw:
-            lines.append(aw.capitalize())
+            lines.append(aw[:1].upper() + aw[1:])
         al = breakdown.get("attitude_label", "")
         if al:
             lines.append(f"Attitude: {al}")
         for d in (breakdown.get("attitude_drivers") or [])[:2]:
-            lines.append(d.capitalize())
+            lines.append(d[:1].upper() + d[1:])
         fl = breakdown.get("fit_label", "")
         if fl and not fl.startswith("Neutral"):
             lines.append(f"Coach fit: {fl}")

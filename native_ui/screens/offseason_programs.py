@@ -6,6 +6,7 @@ Each player gets one focus + intensity; weekly development ticks run
 through July and August (no game fatigue in summer, smaller gains than
 in-season programs). Results surface at training camp (Sept 12-30).
 """
+import importlib
 from datetime import date
 
 from PySide6.QtWidgets import (
@@ -77,6 +78,11 @@ class OffseasonProgramsScreen(BaseScreen):
         self._int_combo.setCurrentText("Standard")
         ctrl.addWidget(self._int_combo)
         self._layout.addLayout(ctrl)
+        self._read_lbl = QLabel("")
+        self._read_lbl.setWordWrap(True)
+        style_text(self._read_lbl, "muted", 12)
+        self._layout.addWidget(self._read_lbl)
+        self._focus_combo.currentIndexChanged.connect(self._update_read)
 
         btn_row = QHBoxLayout()
         self._assign_btn = QPushButton("Assign to Selected")
@@ -206,6 +212,24 @@ class OffseasonProgramsScreen(BaseScreen):
                 self._int_combo.setCurrentText(str(prog.get("intensity", "")))
         except Exception:
             pass
+        self._update_read()
+
+    def _update_read(self, _idx=None):
+        """What the chosen focus builds in the selected player."""
+        p = self._selected_player()
+        if p is None:
+            self._read_lbl.setText("")
+            return
+        try:
+            eps = importlib.import_module("enhanced_practice_system")
+            read = eps.training_read(
+                p, eps.FOCUS_TO_PRACTICE_TYPE[self._focus_combo.currentText()],
+                getattr(self.game, "user_team", None))
+            self._read_lbl.setText(
+                f"{getattr(p, 'full_name', '')}: builds {read['trains']}. "
+                f"Run by {read['coach']}. {read['room']}")
+        except Exception:
+            self._read_lbl.setText("")
 
     def _on_assign(self):
         p = self._selected_player()
