@@ -227,7 +227,8 @@ def room_to_grow(player: Any) -> tuple:
         if int(getattr(player, "age", 25) or 25) >= 28:
             return False, ("At his ceiling: no gains, but the skills he "
                            "trains hold up better as he ages.")
-        return False, "At his ceiling: training won't raise him further."
+        return False, ("At his ceiling: training won't raise him further. "
+                       "Playing above his level in NHL games can.")
     led = getattr(player, "dev_ledger", None)
     used = (float(led.get("pos", 0) or 0) if isinstance(led, dict)
             and led.get("season_age") == getattr(player, "age", None) else 0.0)
@@ -236,6 +237,397 @@ def room_to_grow(player: Any) -> tuple:
         return False, ("This season's training gains are used up. More work "
                        "still steers which skills grow in the summer.")
     return True, f"{budget - used:.1f} training points left this season."
+
+
+# ---------------------------------------------------------------------------
+# Seizing the chance
+#
+# Potential says where a player is expected to end up, not where he must. A
+# player who keeps out-producing his rating, above all when he has just been
+# handed a chance, gets better now and has his ceiling lifted. The bar is his
+# own rating, so it rises with him: he has to keep doing it. A young player
+# who is given a chance and drowns loses some of that ceiling again.
+# ---------------------------------------------------------------------------
+STRETCH_GAMES = 10          # NHL games judged at a time (goalies: starts)
+FIRST_LOOK_GAMES = 8        # a call-up's first stretch is judged sooner
+SEIZE_CHANCE = 1.15         # luck-sized swings above his level, with a chance
+SEIZE_ANYWAY = 2.25         # ...and without one
+SEASON_LIFT = 5.0           # most ceiling one season can add
+CAREER_LIFT = 15.0
+CAREER_DROP = -4.0
+SEASON_SKILL = 24.0         # most skill points one season of this can add
+LAST_LIFT_AGE = 33
+FARM_SEASON = 0.65          # a farm or junior season this far above par
+
+_SKILLS_BY_STORY = {
+    "scoring": ("shooting", "shooting_accuracy", "shooting_power",
+                "offensive_awareness", "off_the_puck", "one_timer",
+                "wristshot", "composure", "slapshot"),
+    "playmaking": ("passing", "passing_accuracy", "passing_creativity",
+                   "vision", "hockey_iq", "stickhandling", "deking",
+                   "composure"),
+    "defending": ("defensive_awareness", "shot_blocking", "pokecheck",
+                  "anticipation", "hockey_iq", "checking", "strength",
+                  "composure"),
+    "goaltending": ("goaltending", "reflexes", "positioning",
+                    "rebound_control", "glove_hand", "stick_side",
+                    "confidence", "focus", "composure"),
+}
+
+
+def moment_of(player: Any) -> Dict[str, Any]:
+    """His record of chances taken and missed ({} if there is none)."""
+    m = getattr(player, "moment", None)
+    return m if isinstance(m, dict) else {}
+
+
+def ceiling_lift(player: Any) -> float:
+    """How far his own play has moved his ceiling."""
+    try:
+        return max(CAREER_DROP, min(CAREER_LIFT, float(
+            moment_of(player).get("lift", 0.0) or 0.0)))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def lift_this_season(player: Any) -> float:
+    """This season's share of it; at the yearly birthday, the season just
+    played."""
+    m = moment_of(player)
+    try:
+        if int(getattr(player, "age", 0)) - int(m.get("age", -9)) > 1:
+            return 0.0
+        return float(m.get("season_lift", 0.0) or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _share(player: Any, age: int) -> float:
+    """How much of a seized chance turns into lasting skill. Most for the
+    young and the overlooked: a star having a big month is just a star."""
+    return max(0.15, min(1.0, (90.0 - overall(player)) / 14.0)) * (1.0 if age <= 25 else 0.8 if age <= 28 else 0.55 if age <= 31
+            else 0.3 if age <= LAST_LIFT_AGE else 0.0)
+
+
+_COUNTS = ("games_played", "goals", "assists", "plus_minus",
+           "time_on_ice", "saves", "shots_against")
+
+
+def _counts(stats: Any) -> Dict[str, float]:
+    return {k: float(getattr(stats, k, 0) or 0) for k in _COUNTS}
+
+
+def _is_g(player: Any) -> bool:
+    return getattr(getattr(player, "primary_position", None),
+                   "name", "") == "GOALIE"
+
+
+def _is_d(player: Any) -> bool:
+    return "DEFENSE" in getattr(getattr(player, "primary_position", None),
+                                "name", "")
+
+
+def _group(player: Any) -> str:
+    return "G" if _is_g(player) else "D" if _is_d(player) else "F"
+
+
+def league_norms(players: list) -> Dict[str, Dict[int, float]]:
+    """What a player of each rating is giving this season, by position:
+    points a game, or save percentage. Read from the league itself, so the
+    bar is what others like him do, and no rating has an easier one."""
+    import math
+    from mesh_system import _expected_points
+    rows: Dict[str, list] = {"F": [], "D": [], "G": []}
+    guess = {"F": 0.0, "D": 0.0}
+    got = {"F": 0.0, "D": 0.0}
+    for p in players:
+        st = getattr(p, "stats", None)
+        gp = float(getattr(st, "games_played", 0) or 0)
+        if gp <= 0:
+            continue
+        g = _group(p)
+        if g == "G":
+            rows[g].append((overall(p), float(st.saves or 0),
+                            float(st.shots_against or 0)))
+            continue
+        pts = float(st.goals + st.assists)
+        rows[g].append((overall(p), pts, gp))
+        got[g] += pts
+        guess[g] += gp * _expected_points(p)
+    shots = sum(r[2] for r in rows["G"])
+    sv = (sum(r[1] for r in rows["G"]) + 905.0) / (shots + 1000.0)
+    out: Dict[str, Dict[int, float]] = {}
+    for g, have in rows.items():
+        table = out[g] = {}
+        scale = got[g] / guess[g] if g != "G" and guess[g] and got[g] else 1.0
+        for ovr in range(40, 101):
+            if g == "G":
+                prior, trust = sv + (ovr - 82) * 0.0008, 1500.0
+            else:
+                prior = scale * (0.75 if g == "D" else 1.0) * 0.30 \
+                    * math.exp(4.5 * (ovr / 100.0 - 0.654))
+                trust = 60.0
+            done, size = prior * trust, trust
+            for o, a, n in have:
+                w = math.exp(-((o - ovr) / 2.0) ** 2)
+                if w > 0.01:
+                    done += w * a
+                    size += w * n
+            table[ovr] = done / size
+    return out
+
+
+def _standout(player: Any, d: Dict[str, float], norms: dict,
+              club_pm: float = 0.0) -> tuple:
+    """(how many luck-sized swings he was above his level, what he did)."""
+    group = _group(player)
+    level = norms[group][int(max(40, min(100, round(overall(player)))))]
+    if group == "G":
+        sa = d["shots_against"]
+        if sa < 100:
+            return 0.0, "goaltending"
+        level = min(0.97, max(0.80, level))
+        return ((d["saves"] - sa * level)
+                / (sa * level * (1.0 - level)) ** 0.5, "goaltending")
+    want = max(0.8, d["games_played"] * level)
+    # Two lucky bounces for a fourth-liner are not a breakthrough.
+    z = (d["goals"] + d["assists"] - want) / max(2.5, want) ** 0.5
+    story = ("scoring" if d["goals"] * 1.4 >= d["assists"] else "playmaking")
+    if group == "D":
+        # A shutdown defenceman's case is what stays out of his net.
+        gp = max(1.0, d["games_played"])
+        stop = (d["plus_minus"] - club_pm * gp) / (1.3 * gp ** 0.5)
+        if 0.4 * z + 0.65 * stop > z:
+            return 0.4 * z + 0.65 * stop, "defending"
+    return z, story
+
+
+def _chances(team: Any) -> Dict[Any, str]:
+    """{player id: the chance he has been given} for one NHL club."""
+    out: Dict[Any, str] = {}
+    roster = list(getattr(team, "roster", None) or [])
+    for group in ("F", "D", "G"):
+        men = [p for p in roster
+               if _group(p) == group
+               and float(getattr(getattr(p, "stats", None),
+                                 "games_played", 0) or 0) >= 1]
+
+        def _ice(p):
+            st = p.stats
+            return (float(st.games_played) if group == "G" else
+                    float(getattr(st, "time_on_ice", 0) or 0)
+                    / max(1.0, float(st.games_played)))
+        by_ice = {p.id: i for i, p in enumerate(
+            sorted(men, key=_ice, reverse=True))}
+        by_rating = {p.id: i for i, p in enumerate(
+            sorted(men, key=overall, reverse=True))}
+        big, jump = {"F": (6, 3), "D": (4, 2), "G": (1, 1)}[group]
+        for p in men:
+            farm = float(getattr(getattr(p, "ahl_stats", None),
+                                 "games_played", 0) or 0)
+            if farm > 0 and p.stats.games_played <= 45:
+                out[p.id] = "call-up"
+            elif (by_ice[p.id] < big
+                    and by_rating[p.id] - by_ice[p.id] >= jump):
+                out[p.id] = "big role"
+    return out
+
+
+def _raise_skills(player: Any, story: str, points: float) -> float:
+    """Put ``points`` into the skills he showed. These stand apart from the
+    training budget and the yearly settlement: he earned them in games."""
+    import random
+    cap = ceiling(player) + ATTR_CAP_TOLERANCE
+    rated = set(player._ovr_attributes())
+    done = 0.0
+    for _ in range(int(points + random.random())):
+        room = [a for a in _SKILLS_BY_STORY[story]
+                if a in rated and float(getattr(player, a, 0) or 0) + 1 <= cap]
+        room = room or [a for a in rated
+                        if float(getattr(player, a, 0) or 0) + 1 <= cap]
+        if not room or overall(player) >= ceiling(player) + 1:
+            break
+        a = random.choice(room)
+        setattr(player, a, getattr(player, a) + 1)
+        done += 1.0
+    if done:
+        by = _ledger(player).setdefault("by_source", {})
+        by["seized_chance"] = round(
+            float(by.get("seized_chance", 0) or 0) + done, 3)
+    return done
+
+
+def _world_notices(player: Any, m: Dict[str, Any]) -> bool:
+    """Scouts raise his grade a rung once his play has earned it."""
+    import potential_bands as pb
+    if float(m.get("lift", 0)) - float(m.get("noticed", 0) or 0) < 3.0:
+        return False
+    grade = str(getattr(player, "potential_grade", "") or "C").upper()
+    ladder = list(player.POTENTIAL_LADDER)
+    if grade not in ladder or grade == ladder[-1] \
+            or pb.grade_cap(grade) >= ceiling(player):
+        return False
+    player.potential_grade = ladder[ladder.index(grade) + 1]
+    m["noticed"] = float(m.get("lift", 0))
+    return True
+
+
+def review_player(player: Any, norms: dict, chance: str = "",
+                  when: str = "", club_pm: float = 0.0) -> Dict[str, Any] | None:
+    """Judge his latest stretch of NHL games once it is long enough.
+    Returns what happened, or None when there is nothing to tell."""
+    st = getattr(player, "stats", None)
+    if st is None or bool(getattr(player, "emergency_filler", False)):
+        return None
+    now = _counts(st)
+    age = int(getattr(player, "age", 25) or 25)
+    m = getattr(player, "moment", None)
+    if not isinstance(m, dict):
+        m = player.moment = {"lift": 0.0, "log": []}
+    seen = m.get("seen")
+    if not isinstance(seen, dict) or m.get("age") != age \
+            or now["games_played"] < seen.get("games_played", 0):
+        m.update(age=age, season_lift=0.0, season_skill=0.0, looks=0,
+                 seen=dict.fromkeys(_COUNTS, 0.0))
+        seen = m["seen"]
+    d = {k: now[k] - float(seen.get(k, 0) or 0) for k in _COUNTS}
+    need = (FIRST_LOOK_GAMES if chance == "call-up" and not m.get("looks")
+            else STRETCH_GAMES)
+    if d["games_played"] < need:
+        return None
+    m["seen"] = now
+    m["looks"] = int(m.get("looks", 0) or 0) + 1
+    z, story = _standout(player, d, norms, club_pm)
+    share = _share(player, age)
+    event = None
+    if z >= (SEIZE_CHANCE if chance else SEIZE_ANYWAY) and share:
+        size = min(2.0, 1.0 + 0.5 * (z - SEIZE_CHANCE)) * share
+        before = overall(player)
+        lift = max(0.0, min(1.25 * size, SEASON_LIFT - m["season_lift"],
+                            CAREER_LIFT - float(m.get("lift", 0) or 0)))
+        m["lift"] = round(float(m.get("lift", 0) or 0) + lift, 2)
+        m["season_lift"] = round(m["season_lift"] + lift, 2)
+        gained = _raise_skills(player, story, min(
+            5.0 * size, SEASON_SKILL - m["season_skill"]))
+        m["season_skill"] += gained
+        if lift or gained:
+            event = {"kind": "seized", "skill": gained,
+                     "lift": round(lift, 2), "from": before,
+                     "to": overall(player),
+                     "noticed": _world_notices(player, m)}
+    elif z <= -(SEIZE_CHANCE if chance else SEIZE_ANYWAY) and age <= 26:
+        drop = min(1.25, float(m.get("lift", 0) or 0) - CAREER_DROP,
+                   3.0 + m["season_lift"])
+        if drop > 0:
+            m["lift"] = round(float(m.get("lift", 0) or 0) - drop, 2)
+            m["season_lift"] = round(m["season_lift"] - drop, 2)
+            event = {"kind": "slipped", "skill": 0.0, "lift": -drop}
+    if event is None:
+        return None
+    event.update(age=age, when=str(when), chance=chance, story=story,
+                 gp=int(d["games_played"]), goals=int(d["goals"]),
+                 assists=int(d["assists"]), pm=int(d["plus_minus"]),
+                 sv=round(d["saves"] / d["shots_against"], 3)
+                 if d["shots_against"] else 0.0)
+    log = m.get("log") if isinstance(m.get("log"), list) else []
+    m["log"] = (log + [event])[-12:]
+    return event
+
+
+def review_league(league: Any, when: str = "") -> list:
+    """Judge every NHL player's latest stretch. Run once a week by the
+    host. Returns [(player, team, event)]."""
+    clubs = [t for t in getattr(league, "teams", None) or []
+             if getattr(t, "roster", None)]
+    men = [p for t in clubs for p in t.roster]
+    norms = league_norms(men)
+    out = []
+    for t in clubs:
+        chances = None
+        for p in t.roster:
+            if not float(getattr(getattr(p, "stats", None),
+                                 "games_played", 0) or 0):
+                continue
+            if chances is None:
+                chances = _chances(t)
+                back = [q.stats for q in t.roster if _is_d(q)]
+                club_pm = sum(x.plus_minus for x in back) / max(
+                    1, sum(x.games_played for x in back))
+            event = review_player(p, norms, chances.get(p.id, ""), when,
+                                  club_pm)
+            if event:
+                out.append((p, t, event))
+    return out
+
+
+def club_chances(team: Any) -> list:
+    """[(player, chance, games into this stretch, games it runs, points)]
+    for everyone at the club with a chance in front of him now."""
+    out = []
+    given = _chances(team)
+    for p in getattr(team, "roster", None) or []:
+        chance = given.get(p.id)
+        if not chance:
+            continue
+        m = moment_of(p)
+        fresh = (m.get("age") == getattr(p, "age", None)
+                 and isinstance(m.get("seen"), dict))
+        seen = m["seen"] if fresh else {}
+        now = _counts(p.stats)
+        gp, pts = (now["games_played"] - float(seen.get("games_played", 0)),
+                   now["goals"] + now["assists"]
+                   - float(seen.get("goals", 0)) - float(seen.get("assists", 0)))
+        if gp < 0:
+            gp, pts = now["games_played"], now["goals"] + now["assists"]
+        runs = (FIRST_LOOK_GAMES if chance == "call-up"
+                and not (fresh and m.get("looks")) else STRETCH_GAMES)
+        out.append((p, chance, int(gp), runs, int(pts)))
+    return out
+
+
+def farm_lift(player: Any, score: float, gp: int, league: str) -> float:
+    """A season away from the NHL that outgrew what anyone expected of him
+    (``score`` is potential_bands' -1..1 read of it) lifts his ceiling too:
+    the sixth-round pick who tears up another league."""
+    if score < FARM_SEASON or gp < 25:
+        return 0.0
+    m = getattr(player, "moment", None)
+    if not isinstance(m, dict):
+        m = player.moment = {"lift": 0.0, "log": []}
+    have = float(m.get("lift", 0) or 0)
+    lift = min(4.0 * (score - FARM_SEASON) / (1.0 - FARM_SEASON) + 1.0,
+               CAREER_LIFT - have)
+    lift *= max(0.15, min(1.0, (92.0 - ceiling(player)) / 14.0))
+    if lift <= 0:
+        return 0.0
+    m["lift"] = round(have + lift, 2)
+    m["log"] = (list(m.get("log") or []) + [{
+        "kind": "farm", "lift": round(lift, 2), "skill": 0.0,
+        "age": int(getattr(player, "age", 25) or 25), "gp": int(gp),
+        "league": str(league), "when": "", "chance": "", "story": ""}])[-12:]
+    _world_notices(player, m)
+    return lift
+
+
+def moment_line(event: Dict[str, Any]) -> str:
+    """What he did, in one sentence, for screens and news."""
+    if event.get("kind") == "farm":
+        return (f"Outgrew the {event.get('league') or 'farm'}: a season well "
+                "beyond what anyone expected.")
+    if event.get("story") == "goaltending":
+        did = f"a {event['sv']:.3f} save percentage"
+    elif event.get("story") == "defending":
+        did = (f"{event['pm']:+d} with {event['goals'] + event['assists']} "
+               "points")
+    else:
+        did = (f"{event['goals']} goal{'s' * (event['goals'] != 1)} and "
+               f"{event['assists']} assist{'s' * (event['assists'] != 1)}")
+    how = {"call-up": " after his call-up",
+           "big role": " in a bigger role"}.get(event.get("chance"), "")
+    lead = "Seized his chance" if event["kind"] == "seized" and how \
+        else "Forced his way up" if event["kind"] == "seized" \
+        else "Couldn't take his chance" if how else "Lost his way"
+    return f"{lead}: {did} in {event['gp']} games{how}."
 
 
 def eos_settlement(player: Any) -> Dict[str, float]:
