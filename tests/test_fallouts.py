@@ -173,3 +173,110 @@ def test_it_is_saved_with_him(game):
     p = game.user_team.roster[1]
     fallouts.push(p, game.user_team, 50, "promise", DAY)
     assert saver._serialize_player(p)["fallout"] == p.fallout
+
+
+# --- your answer ------------------------------------------------------------
+
+@pytest.fixture
+def split(game):
+    """A public split between a player and his coach at the user's club."""
+    team = game.user_team
+    p = team.roster[2]
+    p.happiness = p.morale = 70
+    fallouts.push(p, team, 80, "scratched", game.current_date)
+    p.fallout["stage"] = fallouts.PUBLIC
+    import dressing_room
+    coach = dressing_room._room_head_coach(team)
+    coach.gm_trust = coach.influence = 70
+    yield game, team, p, coach
+    p.fallout = None
+
+
+def test_backing_either_man_has_a_price(split):
+    game, team, p, coach = split
+    mate = team.roster[5]
+    mate.happiness, mate.fallout = 70, None
+    p.relationships[mate.id] = 60
+    fallouts.answer(game, team, p, "player")
+    assert p.fallout["heat"] == 50 and p.happiness > 70
+    assert mate.happiness > 70
+    assert coach.gm_trust < 70 and coach.influence < 70
+
+    p.fallout["heat"], p.happiness, mate.happiness = 80, 70, 70
+    coach.gm_trust = coach.influence = 70
+    fallouts.answer(game, team, p, "coach")
+    assert p.fallout["heat"] > 80 and p.happiness < 70
+    assert mate.happiness < 70
+    assert coach.gm_trust > 70 and coach.influence == 70
+
+
+def test_staying_out_of_it_upsets_both_a_little(split):
+    game, team, p, coach = split
+    fallouts.answer(game, team, p, "neutral")
+    assert 70 < p.fallout["heat"] < 80
+    assert 65 < p.happiness < 70 and 65 < coach.gm_trust < 70
+
+
+def test_sides_form_among_men_with_the_same_problem(split):
+    game, team, p, coach = split
+    other = team.roster[6]
+    p.relationships[other.id] = 0
+    fallouts.push(other, team, 40, "coach", game.current_date)
+    other.fallout["stage"] = fallouts.TENSION
+    assert other in fallouts.sides(team, p)
+    other.fallout["with"] = "gm"        # his problem is with you
+    assert other not in fallouts.sides(team, p)
+    other.fallout = None
+
+
+def test_a_promise_is_checked_later():
+    p = man(contract=NS(years_remaining=1, pending_extension_years=0),
+            extension_talks={"refused": 3}, stats=NS(games_played=30),
+            is_injured=False, pending_extension=None)
+    fallouts.push(p, TEAM, 40, "contract", DAY)
+    p.fallout["promised"] = DAY.isoformat()
+    soon, late = DAY + timedelta(20), DAY + timedelta(60)
+    assert "promise" not in fallouts.complaints(p, club(p), soon)
+    assert "promise" in fallouts.complaints(p, club(p), late)
+    p.extension_talks = None            # you sorted it out
+    assert "promise" not in fallouts.complaints(
+        p, club(p), date(2027, 7, 10))
+    assert "promised" not in p.fallout
+
+
+def test_a_letter_is_answered_once_and_never_stops_the_day(split):
+    import workflow_inbox
+    game, team, p, coach = split
+    c = fallouts._club(game, team, game.current_date)
+    p.fallout["stage"] = fallouts.LEAK
+    fallouts._reached(game, team, p, fallouts.LEAK, c, game.current_date)
+    letter = team.inbox.messages[0] if getattr(
+        team.inbox.messages[0], "action_type", "") == "fallout" \
+        else team.inbox.messages[-1]
+    assert letter.action_type == "fallout"
+    assert set(letter.action_data["choices"]) == {
+        "coach", "player", "neutral"}
+    assert workflow_inbox.classify(letter, game.current_date)[0] \
+        != workflow_inbox.TIER_BLOCKER
+    ok, _said = game._mp_fallout_answer(
+        {"message_id": letter.id, "choice": "sack him"}, team, None)
+    assert not ok and not letter.action_done
+    ok, said = game._mp_fallout_answer(
+        {"message_id": letter.id, "choice": "neutral"}, team, None)
+    assert ok and letter.action_data["outcome"] == said
+    heat = p.fallout["heat"]
+    ok, _said = game._mp_fallout_answer(
+        {"message_id": letter.id, "choice": "player"}, team, None)
+    assert not ok and p.fallout["heat"] == heat
+
+
+def test_ai_clubs_answer_their_own(game):
+    team = next(t for t in game.league.teams
+                if t.league_name == fallouts.NHL and t is not game.user_team)
+    p = team.roster[0]
+    fallouts.push(p, team, 50, "scratched", game.current_date)
+    p.fallout["stage"] = fallouts.MEETING
+    c = fallouts._club(game, team, game.current_date)
+    fallouts._reached(game, team, p, fallouts.MEETING, c, game.current_date)
+    assert p.fallout["answered"] == fallouts.MEETING
+    p.fallout = None

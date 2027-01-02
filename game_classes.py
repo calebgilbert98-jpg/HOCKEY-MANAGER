@@ -4472,7 +4472,8 @@ class EmailMessage:
 _DECISION_MAIL = frozenset({
     "staff_renewal", "trade_offer", "trade_counter", "rfa_qualifying",
     "offer_sheet_trade_alt", "offer_sheet_match", "contract_counter",
-    "buyout_window", "arbitration_walkaway", "media_fine_response"})
+    "buyout_window", "arbitration_walkaway", "media_fine_response",
+    "fallout"})
 
 
 def _awaits_decision(msg):

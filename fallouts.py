@@ -197,6 +197,13 @@ def complaints(player, club, today) -> dict:
         out["cup"] = 1.0
     if happy < 45:
         out["unhappy"] = (45 - happy) / 30
+    word = _day((getattr(player, "fallout", None) or {}).get("promised"))
+    if word and (today - word).days > KEEP_BY:
+        why = player.fallout["why"]
+        if why in out:              # nothing came of it
+            out["promise"] = 1.2
+        else:
+            player.fallout.pop("promised")
     return out
 
 
@@ -312,7 +319,8 @@ def _weigh(player, team, club, today):
 # --- what it does and who hears about it ------------------------------------
 
 def _tell(app, team, player, stage, subject, text):
-    """A letter to the GM of this club, when a person runs it."""
+    """A letter to the GM of this club, with his choices, when a person
+    runs it. Returns whether one does."""
     from game_classes import EmailMessage
 
     import headlines
@@ -323,7 +331,15 @@ def _tell(app, team, player, stage, subject, text):
                 content=text, category="Contracts",
                 date_sent=getattr(app, "current_date", None),
                 is_important=stage >= LEAK,
-                related_player_id=str(getattr(player, "id", ""))))
+                related_player_id=str(getattr(player, "id", "")),
+                action_type="fallout", action_data={
+                    "player_id": str(getattr(player, "id", "")),
+                    "stage": stage, "sides": [
+                        _name(m) for m in sides(team, player)][:6],
+                    "choices": {k: v.format(name=_name(player)) for k, v in
+                                options(player.fallout).items()}}))
+            return True
+    return False
 
 
 def _reached(app, team, player, stage, club, today):
@@ -341,10 +357,11 @@ def _reached(app, team, player, stage, club, today):
         player.morale = max(1, _num(player, "morale", 70) - 2)
         return
     if stage == MEETING:
-        _tell(app, team, player, stage, "Can we talk in private?",
-              f"{name} wants a word. It is about {about}.\n\n"
-              "Nobody outside the room knows. Hold a private chat with him "
-              "on the Squad tab of your Manager page before it grows.")
+        if not _tell(app, team, player, stage, "Can we talk in private?",
+                     f"{name} wants a word. It is about {about}.\n\n"
+                     "Nobody outside the room knows. A private chat on the "
+                     "Squad tab of your Manager page helps too."):
+            _ai_answer(app, team, player, club)
         return
     if stage == REQUEST:
         player.transfer_requested = True
@@ -365,13 +382,207 @@ def _reached(app, team, player, stage, club, today):
                                     f"a public split over {about}")
     if hasattr(app, "add_news"):
         app.add_news(("\U0001f4e3 " if loud else "RUMOR: ") + line)
-    _tell(app, team, player, stage,
+    told = _tell(app, team, player, stage,
           f"{name} has gone public" if loud else f"{name}'s problem is out",
           f"{line}\n\n" + (
               "The room and the fans have taken notice. If nothing changes, "
               "the next step is asking for a trade." if loud else
               "It can still be settled. Talk to him, or fix what is "
               "bothering him."))
+    if not told:
+        _ai_answer(app, team, player, club)
+
+
+# --- your answer ------------------------------------------------------------
+
+#: choice -> the words on the button.
+CHOICES = {
+    "coach": {"coach": "Back the coach", "player": "Back {name}",
+              "neutral": "Stay out of it"},
+    "gm": {"promise": "Promise to fix it", "listen": "Hear him out",
+           "refuse": "Hold your ground"},
+}
+#: A promise to sort it out is checked after this many days.
+KEEP_BY = 45
+#: What you can actually promise to put right.
+FIXABLE = ("contract", "cup", "losing", "unhappy")
+
+
+def options(now) -> dict:
+    """{choice: label} for this dispute."""
+    found = dict(CHOICES[now["with"]])
+    if now["with"] == "gm" and now["why"] not in FIXABLE:
+        del found["promise"]
+    return found
+
+
+def sides(team, player) -> list:
+    """Who stands with him: teammates with an open dispute of their own with
+    the same man, and his close friends."""
+    now = _state(player, team) or {}
+    bonds = getattr(player, "relationships", None) or {}
+    found = []
+    for mate in getattr(team, "roster", None) or ():
+        if mate is player:
+            continue
+        his = _state(mate, team)
+        shared = (his is not None and his.get("stage") is not None
+                  and his["with"] == now.get("with"))
+        if shared or float(bonds.get(getattr(mate, "id", None), 0)) >= 45:
+            found.append(mate)
+    return found
+
+
+def _mood(men, happiness, morale=0):
+    for man in men:
+        man.happiness = max(0, min(100, _num(man, "happiness", 70)
+                                   + happiness))
+        man.morale = max(1, min(100, _num(man, "morale", 70) + morale))
+
+
+def _fans(app, team, player, coach):
+    """(how far the fans lean to him, -1 to 1, and in words). Both can be
+    loved: then they are torn, and nothing you do pleases them all."""
+    league = getattr(app, "league", None)
+    his = (_call("reputation_system", "fan_favourite_score", player, team,
+                 rivalries=getattr(league, "rivalries", None) or [])
+           or {}).get("score", 40)
+    theirs = 50 if coach is None else (_call(
+        "reputation_system", "coach_fan_appeal", coach) or {}).get(
+            "score", 50)
+    lean = max(-1.0, min(1.0, (float(his) - float(theirs)) / 50))
+    if abs(lean) < 0.2:
+        return lean, "The fans are torn."
+    return lean, ("Most fans are with him." if lean > 0 else
+                  "Few fans are on his side.")
+
+
+def answer(app, team, player, choice) -> str:
+    """The GM steps in. Returns what came of it. What he gets depends on
+    the man, on who stands with him and on how the club is doing."""
+    import fan_sentiment
+    import reputation_system as rs
+    now = _state(player, team)
+    if now is None or now.get("stage") is None:
+        return f"{_name(player)} has already let it go."
+    if choice not in options(now):
+        raise ValueError(f"not a choice here: {choice}")
+    how, name = tendencies(player), _name(player)
+    with_him = sides(team, player)
+    coach = importlib.import_module("dressing_room")._room_head_coach(team)
+    public = now["stage"] >= PUBLIC
+    lean, fans = _fans(app, team, player,
+                       coach if now["with"] == "coach" else None)
+    boss = _name(coach) if coach is not None else "The coach"
+    friends = (f" {len(with_him)} teammate"
+               f"{'s' if len(with_him) != 1 else ''} stood with him."
+               if with_him else "")
+    gate = 0.0                      # what the public makes of it
+    if choice == "coach":
+        calm(player, -14 * (1.2 - how["forgives"]))
+        _mood([player], -6, -4)
+        _mood(with_him, -3, -2)
+        if coach is not None:
+            rs._bump_trust(coach, 6)
+        gate = -6 * lean
+        text = (f"You backed {boss}. He won't forget it, and neither will "
+                f"{name}.{friends}")
+    elif choice == "player":
+        calm(player, 30)
+        _mood([player], 8, 5)
+        _mood(with_him, 2, 2)
+        for mate in with_him:       # the next man has seen that it works
+            if _state(mate, team):
+                calm(mate, -6)
+        if coach is not None:
+            rs._bump_trust(coach, -9)
+            coach.influence = max(0, _num(coach, "influence", 70) - 3)
+        gate = 6 * lean
+        text = (f"You backed {name}. {boss} has lost some of the room's "
+                f"ear, and some of his trust in you.{friends}")
+    elif choice == "neutral":
+        calm(player, 6)
+        if coach is not None:
+            rs._bump_trust(coach, -2)
+        _mood([player], -2)
+        text = (f"You left it to them. It buys time, and neither "
+                f"{name} nor {boss} is happy with you.")
+    elif choice == "promise":
+        calm(player, 30)
+        _mood([player], 5, 3)
+        today = getattr(app, "current_date", None)
+        now["promised"] = str(today)[:10]
+        text = (f"{name} takes you at your word. He will look again in "
+                f"about {KEEP_BY // 7} weeks.")
+    elif choice == "listen":
+        heard = 8 + 20 * how["forgives"]
+        calm(player, heard)
+        _mood([player], 2, 2)
+        text = (f"{name} got it off his chest. "
+                + ("It helped." if heard >= 18 else
+                   "It didn't change much."))
+    else:
+        proud = how["forgives"] < 0.4
+        calm(player, -16 if proud else 4)
+        _mood([player], -6 if proud else -2, -3)
+        text = (f"You told {name} how it is. "
+                + ("He didn't take it well." if proud else
+                   "He didn't like it, but he respects it."))
+    if public and gate:
+        fan_sentiment.nudge_fan_sentiment(
+            team, gate, f"{name}: you took a side",
+            getattr(app, "current_date", None))
+    if public:
+        text += " " + fans
+    now["answered"] = now["stage"]
+    rs.record_team_event(team, "fallout", text,
+                         tone="down" if choice in ("coach", "refuse")
+                         else "neutral")
+    return text
+
+
+def _close_letters(team, player, outcome) -> None:
+    who = player if isinstance(player, str) else str(
+        getattr(player, "id", ""))
+    for mail in list(getattr(getattr(team, "inbox", None),
+                             "messages", None) or ()):
+        theirs = getattr(mail, "action_data", None) or {}
+        if getattr(mail, "action_type", None) == "fallout" \
+                and str(theirs.get("player_id", "")) == who \
+                and not getattr(mail, "action_done", False):
+            mail.action_done = True
+            theirs["outcome"] = outcome
+
+
+def answer_letter(app, team, message, choice) -> str:
+    """Answer one of his letters. It is spent, and so are the older ones
+    about the same man: one answer a stage."""
+    data = message.action_data
+    who = str(data.get("player_id", ""))
+    player = next((p for p in getattr(team, "roster", None) or ()
+                   if str(getattr(p, "id", "")) == who), None)
+    outcome = ("He isn't with the club any more." if player is None
+               else answer(app, team, player, choice))
+    _close_letters(team, who, outcome)
+    message.action_done = True
+    data["outcome"] = outcome
+    return outcome
+
+
+def _ai_answer(app, team, player, club) -> None:
+    """An AI GM weighs the same choices by the same rules."""
+    now = _state(player, team)
+    group, place = club["places"].get(id(player), ("F", 99))
+    if now["with"] == "coach":
+        trust = _num(club["coach"], "gm_trust", 70)
+        choice = ("player" if place <= CORE[group] and trust < 60 else
+                  "coach" if trust >= 75 or place > REGULARS[group] else
+                  "neutral")
+    else:
+        choice = ("promise" if "promise" in options(now)
+                  and place <= CORE[group] else
+                  "listen" if place <= REGULARS[group] else "refuse")
+    answer(app, team, player, choice)
 
 
 def weekly(app) -> dict:
@@ -391,6 +602,8 @@ def weekly(app) -> dict:
             if stage is None:
                 continue
             counts[stage] = counts.get(stage, 0) + 1
-            if stage != "over":
+            if stage == "over":
+                _close_letters(team, player, "It blew over.")
+            else:
                 _reached(app, team, player, stage, club, today)
     return counts
