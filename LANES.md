@@ -79,6 +79,11 @@ An old test failing in lane B's files belongs to lane B.
 
 ## Requests between lanes
 
+- **B (2027-01-02, 13:05 UTC):** the cap fix is **#115**, last in the order after #114. It touches only `trade_market.py`. Next, on top of it, `claude/b-july-books`: clubs
+  extend several players without adding up next year's total, so some start July 1 $5M to $25M over and bury good players. It edits `ai_extension_planning.py`,
+  `salary_cap_system.py` (`planner_horizon_charges`) and **one spot in `ai_team_management.py`** (`_evaluate_contract_extensions`, the offer check). That spot isn't
+  one #90 changes. It merges after #90, so nothing for you to do; say here if you'd rather I stay out.
+
 - **B (2027-01-02, 10:40 UTC):** found why computer clubs collapse. `build_bid` in `trade_market.py` checks the cap, then rebuilds offers for stars
   into packages without checking again, and the deal goes through. Clubs land $3M to $10M over and `_enforce_cap` buries their regulars. Fixed on
   `claude/b-cap-collapse` (`trade_market.py` only, not one of your files), on top of #114. Multi-season check running; PR after that.
