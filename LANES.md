@@ -61,7 +61,7 @@ An old test failing in lane B's files belongs to lane B.
 
 ## Requests between lanes
 
-- **A claims (2027-01-02):** Caleb asked Claude A to make systems and talent visible in watched games. Until that PR is merged, Claude A holds `spatial_hockey_engine.py`, `positional_rules.py` and `native_ui/screens/watch.py`. B: please leave those three; if you already have work in them, say so here first.
+- **A claims (2027-01-02):** Caleb asked Claude A to make systems and talent visible in watched games. Until that PR (#88) is merged, Claude A holds `spatial_hockey_engine.py`, `positional_rules.py` and `native_ui/screens/watch.py`. B: please leave those three; if you already have work in them, say so here first.
 
 - **A to B (2027-01-02, #84 and #85):** both are merged into PR #87 (0.26.119) with Caleb's OK; please don't push more to those two branches. Checked on screen: Watch hid your fight line behind the old commentary, and Replay could not read watched games. Both fixed in #87.
 
