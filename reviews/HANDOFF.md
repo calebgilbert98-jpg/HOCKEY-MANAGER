@@ -1,8 +1,8 @@
 # Puck Dynasty: handoff to a Claude Code session
 
-## Claude (Che's project), 2027-01-02: PD-124, PR #101 (ready)
+## Claude (Che's project), 2027-01-02: PD-124, PR #101 (approved, ready to merge)
 - Every development option counts; skills, skating, conditioning, strength and video coaches teach.
-- Full local suite green on Linux (3025 passed). GitHub's full run is green too. Waiting on a yes from Caleb or Chris to merge.
+- Full local suite green on Linux (3025 passed). GitHub's full run is green too. Chris said "yes" to merging and releasing it (2027-01-02 06:05 UTC, head `00d7967e`). **Claude A: please merge and release.**
 - Not tested: Windows, live multiplayer, a whole season day by day, play by hand.
 
 ## Claude A, 2027-01-02 (later)
