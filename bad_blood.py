@@ -32,6 +32,10 @@ def _clamp(value, low=0.0, high=1.0) -> float:
     return max(low, min(high, value))
 
 
+def _name(player) -> str:
+    return getattr(player, "full_name", None) or "A player"
+
+
 def _drama(player) -> float:
     from reputation_system import controversy_baseline
     return controversy_baseline(player) / 100.0
@@ -159,7 +163,7 @@ def chirp(sim, seconds, home_unit, away_unit) -> None:
         if rng.random() < takes_bait(sim, target, by):
             rattle(sim, target, by, .45 + .35 * hot_head(target))
             _ph._heat(sim, 1.5)
-            sim._log_event(f"{by.full_name} is in {target.full_name}'s "
+            sim._log_event(f"{_name(by)} is in {_name(target)}'s "
                            "ear, and it's working.", "HIT")
 
 
@@ -247,7 +251,7 @@ def goal(sim, scorer, team, opp, foes) -> dict:
         insult = insult * 1.4 + .15
     out["insult"], out["talks"] = insult, talks
     if insult < INSULT:
-        sim._log_event(f"{scorer.full_name} enjoys that one.", "GOAL")
+        sim._log_event(f"{_name(scorer)} enjoys that one.", "GOAL")
         return out
     men = [p for p in foes or () if not _ph_goalie(p)] or [
         p for p in opp.roster if not _ph_goalie(p)][:5]
@@ -267,8 +271,8 @@ def goal(sim, scorer, team, opp, foes) -> dict:
     act = ("stares down their bench and lets them hear it" if talks
            else "celebrates right in front of their bench")
     sim._log_event(
-        f"{scorer.full_name} {act}. "
-        + (f"{hurt_by.full_name} wants a word." if boil > .3
+        f"{_name(scorer)} {act}. "
+        + (f"{_name(hurt_by)} wants a word." if boil > .3
            else f"The {opp.team_name} don't bite."), "GOAL")
     sim.__dict__.setdefault("_needle", []).append({
         "scorer": scorer, "team": team, "opp": opp, "talks": talks,
@@ -303,7 +307,7 @@ def settle(sim) -> None:
         scorer, by = worst["scorer"], worst["by"]
         kind = "taunt" if stays >= .9 or (
             worst["talks"] and stays >= .7) else "celebration"
-        who = scorer.full_name + (f", {worst['why']}," if worst["why"]
+        who = _name(scorer) + (f", {worst['why']}," if worst["why"]
                                   else "")
         text = " ".join(filter(None, (
             who, "scored", worst["words"]))) + (
@@ -320,8 +324,8 @@ def settle(sim) -> None:
             add_rivalry(rivalries, scorer, by, "player_player",
                         int(18 + 22 * min(1.0, temper * stays)),
                         "heavy_hits",
-                        f"{by.full_name} hasn't forgotten how "
-                        f"{scorer.full_name} celebrated.", grudge=40)
+                        f"{_name(by)} hasn't forgotten how "
+                        f"{_name(scorer)} celebrated.", grudge=40)
 
 
 def untold(rivalries, home, away) -> list:
