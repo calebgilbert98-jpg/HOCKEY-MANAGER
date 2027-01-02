@@ -151,7 +151,7 @@ def test_profile_tabs_filled_no_bottom_void(app):
         "Personality": ("STATE OF MIND", "PERSONALITY READ"),
         # Composites are hidden unless switched on in Settings.
         "Scout Report": ("SCOUT READ",),
-        "Dynamics": ("DRESSING ROOM HIERARCHY", "ROOM READ"),
+        "Dynamics": ("HIS PLACE IN THE ROOM", "ROOM READ"),
         "History": ("SEASON HISTORY", "CAREER READ"),
     }
     for idx, label in enumerate(scr._tab_labels):

@@ -71,6 +71,7 @@ America/Halifax time.
 - Standings: Divisions draws your division's race over the whole season, Head-to-Head shows real records, and the stat tables are shaded from best to worst.
 - Firing one coach after another no longer buys a boost each time: a new voice lifts the club at most twice a season.
 - A player's Analytics tab shows how he compares with everyone at his position in the league, where his shots come from, and how he has played lately, in plain words.
+- The Dynamics tab says in words how he gets on with his teammates, and the player page drops its jargon.
 - Goalies get their shutouts. In fully simulated games nobody was ever credited with one.
 - A good goalie of 25 or older no longer becomes a free agent as if he had hardly played. His games were never counted.
 - Systems still matter, but tempo, the rush and the forecheck carry less of the scoring, so good players show more. The gap in shots between clubs is smaller.

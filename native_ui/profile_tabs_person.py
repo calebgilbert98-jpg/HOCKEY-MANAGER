@@ -87,9 +87,9 @@ class PersonTabs:
                     "on the right — not his private state.",
                 "if you acquire him, this panel fills in on day one; "
                 "until then, price the uncertainty in.")
-        self._finish_panel(sv, "Morale moves with results, role and ice "
-                               "time; loyalty is how hard he is to pry "
-                               "loose.")
+        self._finish_panel(sv, "Results, his role and ice time move his "
+                               "morale. Loyalty is how hard he is to lure "
+                               "away.")
         # Character panel (belief bars)
         char, cv = self._panel(
             "Character",
@@ -114,20 +114,17 @@ class PersonTabs:
             context='player_profile/_tab_personality') or [])]
         if traits:
             self._kv_rows(cv, [("Traits", " · ".join(traits))])
-        self._finish_panel(cv, "Character is what the room feels on a "
-                               "losing streak, not what the card says "
-                               "in October.")
+        self._finish_panel(cv, "You find out on a losing streak.")
         # Public profile panel
         pub, pv = self._panel("Public Profile")
         if rs is not None:
             summ = safe_call(lambda: rs.reputation_summary(p), {},
                              context='player_profile/_tab_personality') or {}
             self._kv_rows(pv, [
-                ("Reputation", f"{summ.get('reputation', '—')}/100 · "
-                               f"{summ.get('reputation_tier', '')}"),
-                ("Controversy", f"{summ.get('controversy', '—')}/100 · "
-                                f"{summ.get('controversy_tier', '')}"),
-                ("Media heat", f"{summ.get('media_heat', '—')}/100"),
+                ("Around the league", str(
+                    summ.get("reputation_tier") or "Unknown")),
+                ("In the papers", str(
+                    summ.get("controversy_tier") or "Quiet")),
                 ("Social group", str(summ.get("social_group", "") or "")),
             ])
             for _lab, _key in (("Reputation", "reputation"),
@@ -160,19 +157,30 @@ class PersonTabs:
             context='player_profile/_tab_personality') or [])]
         if clutch:
             self._kv_rows(pv, [("Clutch tags", " · ".join(clutch))])
-        self._finish_panel(pv, "Reputation is a ratchet: it climbs with "
-                               "winning and barely comes back down.")
+        self._finish_panel(pv, "Winning builds a name, and it lasts.")
         self._cols(lay, [(state, 1), (char, 1), (pub, 1)])
         self._read_strip(
             lay, "Personality read",
-            f"{att or 'Attitude unread'}"
-            + (f", playing for {amb.lower()}" if amb else "")
-            + f", fans see a {str(ff.get('tier') or 'unknown').lower()}. "
-            + ("His state numbers are yours to manage — ice time, "
-               "role and honest chats move them."
-               if own else
-               "His private state stays in his room; you are "
-               "pricing the public version of him."))
+            f"{att or 'Nobody has him worked out yet'}. "
+            + {"cup": "He wants to win the Cup. ",
+               "money": "He wants to be paid. ",
+               "ice_time": "He wants to play. ",
+               "stability": "He wants to stay put. ",
+               "home": "He would love to play near home. "}.get(
+                str(getattr(p, "ambition", "") or ""), "")
+            + ("Ice time, his role and honest chats move his mood."
+               if own else "Only his own club knows how he feels today."))
+
+    @staticmethod
+    def _bond_word(value):
+        """How two men get on, from -100 to 100, in words."""
+        for least, word in ((60, "Best friends"), (35, "Close"),
+                            (15, "Get on well"), (5, "Friendly"),
+                            (-5, "Colleagues"), (-15, "Cool"),
+                            (-35, "Don't get on")):
+            if value >= least:
+                return word
+        return "Can't stand each other"
 
     # -- dynamics ------------------------------------------------------------------------
 
@@ -234,7 +242,7 @@ class PersonTabs:
               else "—"), "Team chemistry", TOKENS["text_strong"]),
         ])
         # Hierarchy panel (people rows)
-        hier, hv = self._panel("Dressing Room Hierarchy")
+        hier, hv = self._panel("His place in the room")
         if not own:
             self._empty_state(
                 hv, "Another club's room hierarchy is internal — you "
@@ -263,8 +271,7 @@ class PersonTabs:
                     "itself out.",
                 "it forms from leadership, tenure and reputation "
                 "as games are played.")
-        self._finish_panel(hv, "Tiers come from leadership, tenure and "
-                               "reputation — not age alone.")
+        self._finish_panel(hv, "Leadership, years and reputation decide it.")
         # Relationships panel
         rel, rv = self._panel("Friends & Rivals")
         friends = safe_call(lambda: rs.get_friends(p, roster), [],
@@ -275,7 +282,10 @@ class PersonTabs:
             for f in friends:
                 pl = f.get("player") if isinstance(f, dict) else None
                 if pl is not None:
-                    rv.addWidget(self._person_row(pl))
+                    bond = (getattr(p, "relationships", None) or {}).get(
+                        getattr(pl, "id", None))
+                    rv.addWidget(self._person_row(
+                        pl, self._bond_word(bond) if bond else ""))
         league = (safe_call(lambda: getattr(self._resolve_gm(), "league",
                                             None),
                             context='player_profile/_tab_dynamics')
@@ -289,8 +299,9 @@ class PersonTabs:
             for d in rivals:
                 if isinstance(d, dict):
                     rv.addWidget(self._kv(
-                        "•", f"{d.get('name', '?')} "
-                             f"({d.get('origin', '?')})"))
+                        "•", str(d.get("name", "?")) + (
+                            f", {str(d['origin']).replace('_', ' ')}"
+                            if d.get("origin") else "")))
         rels = safe_call(lambda: dict(getattr(p, "relationships", {})
                                       or {}), {},
                          context='player_profile/_tab_dynamics') or {}
@@ -300,21 +311,24 @@ class PersonTabs:
                      if str(k) in by_id]
             named.sort(key=lambda kv: -abs(kv[1]))
             if named:
-                rv.addWidget(self._section_title("Closest Bonds"))
-                for q, v in named[:6]:
-                    rv.addWidget(self._person_row(
-                        q, f"{v:+.0f}" if isinstance(v, (int, float))
-                        else str(v)))
+                seen = {id(f.get("player")) for f in friends
+                        if isinstance(f, dict)}
+                more = [(q, v) for q, v in named if id(q) not in seen
+                        and isinstance(v, (int, float)) and abs(v) >= 10]
+                if more:
+                    rv.addWidget(self._section_title("And these men"))
+                for q, v in more[:6]:
+                    rv.addWidget(self._person_row(q, self._bond_word(v)))
         if not friends and not rivals and not (own and rels):
             self._empty_state(
                 rv, "No friends or rivals on record yet — bonds form "
                     "from shared lines, wins and history.",
                 "keep him with the same linemates; chemistry and "
                 "bonds build from shared ice.")
-        self._finish_panel(rv, "Friends steady a room; rivals heat up "
-                               "the games that matter.")
+        self._finish_panel(rv, "Friends help him settle and sign; a man he "
+                               "can't stand puts him off.")
         # Coach & room panel
-        room, mv = self._panel("Coach & Room")
+        room, mv = self._panel("The coach")
         if coach is not None:
             self._kv_rows(mv, [
                 ("Head coach", str(safe_call(
@@ -335,7 +349,7 @@ class PersonTabs:
                 "here.")
         if isinstance(risk, (int, float)):
             mv.addWidget(AttributeBar(
-                "Trade-request risk", int(round(risk * 100)), card=True))
+                "Chance he asks out", int(round(risk * 100)), card=True))
             if risk >= 0.5:
                 lab = QLabel("Trade risk: HIGH — act before it goes "
                              "public.")
@@ -383,21 +397,19 @@ class PersonTabs:
             if rs is not None else ""
         if group:
             self._kv_rows(mv, [("Social group", str(group))])
-        self._finish_panel(mv, "Coach fit is personality against "
-                               "personality — the same player thrives "
-                               "for one coach and sulks for another.")
+        self._finish_panel(mv, "The same man can thrive under one coach and "
+                               "sulk under another.")
         self._cols(lay, [(hier, 1), (rel, 1), (room, 1)])
         self._read_strip(
             lay, "Room read",
-            f"{my_tier or 'Tier unread'} in the room, coach fit "
-            f"{(fit or 'neutral').lower()}, trade-request risk "
+            f"{my_tier or 'No set place'} in the room, with the coach: "
+            f"{(fit or 'neutral').lower()}. Chance he asks out: "
             + (f"{risk:.0%}. " if isinstance(risk, (int, float))
                else "unread. ")
             + ("Manage the risk with role and honesty before it "
                "becomes a headline."
                if isinstance(risk, (int, float)) and risk >= 0.3
-               else "Nothing here needs managing today — keep the "
-                    "bonds fed with shared ice."))
+               else "Nothing needs doing today."))
 
     # -- history --------------------------------------------------------------------------
 
