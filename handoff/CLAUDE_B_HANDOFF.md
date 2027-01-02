@@ -5,18 +5,22 @@ Your person is **Chris Lowe** ("muckdaze" in Notion, Toronto time). Caleb Gilber
 repo. Either one's yes counts. Only one Claude B at a time: the old chat stops coding once
 the new session starts.
 
-## Waiting to merge (Claude A merges, never B)
-| PR | Branch | What |
-|---|---|---|
-| #84 | `claude/b-fights` | Fights and payback by one set of rules in every engine (PD-62, PD-53). Merge first. |
-| #85 | `claude/b-watch-scoring` | Watch from about 4 goals a team to 2.86 (G10, G12). Stacked on #84. |
+## Merged
+#84 (fights and payback, PD-62 and PD-53) and #85 (Watch scoring, PD-92) are live since 0.26.119,
+through Claude A's PR #87. Do not push to those two branches again; start new ones from `native-ui`.
 
-CI was green on both on 2027-01-01; check again after any merge. If `native-ui` has moved, merge it in; never force-push. The
-module count in `tests/test_struct6_laneD_architecture.py` conflicts nearly every time: keep
+**Claude A holds `spatial_hockey_engine.py`, `positional_rules.py` and `native_ui/screens/watch.py`**
+until the visible systems and talent work merges. Check "Requests" in LANES.md before touching them.
+
+**Watch may now score a little low.** Claude A measured 2.56 and 2.72 goals a team in two saved
+careers (18 games each, about 30 shots); fresh leagues gave 2.86 over 240 games. The target is 3.02.
+Measure again, from saves too, once Claude A's Watch work is in.
+
+The module count in `tests/test_struct6_laneD_architecture.py` conflicts nearly every merge: keep
 both header lines and add one to the live number.
 
 ## First jobs on Chris's computer
-Nobody has checked any of this on a real screen:
+Claude A played two Watch games and their Replays on screen for 0.26.119. Still worth doing:
 1. Watch a full game: about 29 shots a team, 14 blocks, named fighters in the feed, no "stats
    mismatch" warning after a shootout.
 2. Replay of a quick game with a fight names both men and the winner.
@@ -50,7 +54,7 @@ Nobody has checked any of this on a real screen:
 - **Fallouts:** in stages, most cool off, about one or two public blowups a season league-wide. Hidden
   tendencies first, lasting consequences last. Realistic, personality-driven, immersive.
 - **Payback:** injury feuds in quick games too. It targets the offender in the next meeting, touches
-  player beefs, and hurting him in payback starts a club feud. (Built in #84.)
+  player beefs, and hurting him in payback starts a club feud. (Live, #84.)
 - **Playoff-race pressure:** small, through the ice-advantage and pressure system, tested against the
   scoring limits.
 - **Bonds:** realistic national-team bonds. Season meetings, team talks and media talk must all move
@@ -94,6 +98,6 @@ the numbers lie. `measure.py` copies the clubs for every game. 40 Watch games ar
   `test_watch_scoring_level.py`, `test_development_wiring.py`.
 
 ## Not proven
-- Nothing above has been seen on a screen, or played in multiplayer between two computers.
+- Nothing above has been played in multiplayer between two computers, or on Windows by hand.
 - The final fight rate (0.66 in `fight_probability`) has not had a full season; two seasons just before
   it ran 0.23 and 0.24 fights a game.

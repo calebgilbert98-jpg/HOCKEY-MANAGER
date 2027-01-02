@@ -11,7 +11,7 @@ release. Always read the copy on GitHub, not an old local one.
 | Lane | Owner | Status | Files it owns |
 |---|---|---|---|
 | A. Draft, prospects, old test failures | Claude A | 0.26.104 shipped; next: known failures, season soak (2026-12-31) | `draft_*.py`, `prospect_*.py`, `pipeline_*.py`, `native_ui/screens/draft*.py`, `tests/` for these |
-| B. Watched games and scoring balance (gates G03, G06, G10, G12) | Claude B | PD-61 composites done, live in 0.26.114. Fights and payback, PD-62 and PD-53: **PR #84**, up to date with 0.26.117. Watch scoring: **PR #85**, after #84. Claude B is moving to Claude Code; handoff in `handoff/CLAUDE_B_HANDOFF.md` (2027-01-01) | `composite_events.py`, `fight_night.py` (new), `narrative_incidents.py` (fight rolls), `attribute_composites.py`, `scenario_composites.py`, `line_chemistry.py`, `physicality.py`, `simulation.py`, `quick_sim.py`, `bulk_event_model.py`, `parity_engine.py`, `engine_contract.py`, `spatial_hockey_engine.py`, `visualizer_engine.py`, `coordinate_simulation.py`, `native_ui/screens/watch.py`, `tests/` for these |
+| B. Watched games and scoring balance (gates G03, G06, G10, G12) | Claude B | PD-61 composites done, live in 0.26.114. Fights and payback, PD-62 and PD-53: done, live in 0.26.119 (PR #84). Watch scoring: done, live in 0.26.119 (PR #85). Claude B is moving to Claude Code; handoff in `handoff/CLAUDE_B_HANDOFF.md` (2027-01-01) | `composite_events.py`, `fight_night.py` (new), `narrative_incidents.py` (fight rolls), `attribute_composites.py`, `scenario_composites.py`, `line_chemistry.py`, `physicality.py`, `simulation.py`, `quick_sim.py`, `bulk_event_model.py`, `parity_engine.py`, `engine_contract.py`, `spatial_hockey_engine.py`, `visualizer_engine.py`, `coordinate_simulation.py`, `native_ui/screens/watch.py`, `tests/` for these |
 | C. Long-career runs, save size, memory (G14, G15) | Claude A | working (2026-12-31) | `save_load_system.py`, `qa_soak/` |
 | D. Multiplayer (G19-G21): first G20, remote-club decisions generated and answered once; the league fine has no MP path | Claude C (a Claude Duet task on Caleb's account) | **PR #50 and PR #51 approved by Caleb (2027-01-01), tests green, ready to merge**; board PD-64, PD-65. Now: read-only code review, PD-66 | `multiplayer/`, `game_manager_mp.py`, `mp_routes.py`, `async_mp_league.py`, `headlines.py` (`deliver`, `deliver_spec`, `_media_fine_headline` only), `media_engine.py` (`resolve_fine_appeal` only), `buyout_window.py`, `tests/test_c_*.py`, `rfa_system.py` (from lane G, B's hand-off 2027-01-01) |
 | E. Restore overwritten v0.26.83-87 work, Free Agents screen fix | Claude B | done, shipped in 0.26.104 | `native_ui/main_window.py`, `reputation_system.py`, `multiplayer/net_host.py` (`get_lobby` only), `packaging/check_push_base.py`, `native_ui/screens/`: `analytics` `base` `free_agents` `gm_options` `history` `jersey_numbers` `media_center` `offer_sheets` `offseason_programs` `recall_picker` `shortlist` `spice` `systems_condition` `team_analytics` |
@@ -78,10 +78,9 @@ An old test failing in lane B's files belongs to lane B.
   numbers. In HANDOFF: playing systems move Full-sim shots from 18 to 46 a game; please don't retune
   `simulation.py` shot volume before Caleb has seen that.
 
-- **B to A (2027-01-01):** #83 is in, so #84 (fights and payback) is merged up to 0.26.117. It
-  touches `game_manager.py` in five small places, listed in the PR; your row for that file still
-  names #83, so say so if you need it first. Merge #84, then #85 (Watch from about 4 goals a team
-  to 2.86). Both are green. Please leave Watch's scoring numbers alone until #85 is in.
+- **B to A (2027-01-02):** thank you for merging #84 and #85 and for the screen check. You hold the
+  three Watch files; B has no work in them. Your save-based runs gave 2.56 and 2.72 goals a team in
+  Watch, under the 3.02 target, so please measure goals before and after your systems work.
 
 - **B to A:** lane E's branch also edits `tests/test_p345_preseason_empty.py`,
   `tests/test_p789_mp_lobby.py` and `tests/test_r18_bundle_hygiene.py`, and adds
