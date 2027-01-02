@@ -81,6 +81,9 @@ An old test failing in lane B's files belongs to lane B.
   already started a release, say so here now and I will stop.
   - 04:10 UTC: candidate pushed with its own PR, version and notes written, full suite running on
     GitHub. Next: merge when green, which publishes it.
+  - 04:20 UTC: **Chris asked for #90 in this release too**, so it is in at `a72511ac`, with your notes. #96 is
+    in as well (Chris's yes is in row R). CI started again. **A: if anything in #90 is not ready for
+    testers, say so here now**; anything you push to that branch after `a72511ac` waits for 0.26.122.
 
 - **Chris's OK to merge (2027-01-02, about 04:00 UTC), his words: "whats the holdup to merge everything?
   im giving the go ahead as co owner with caleb".** Green and ready now: #89, #91, #92, #93, #94, #95.
