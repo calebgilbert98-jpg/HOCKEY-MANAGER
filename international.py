@@ -834,6 +834,28 @@ def announce_olympics(app: Any, year: int,
     return olympic_announcement_text(year, nations, rosters, coach_map)
 
 
+def _bond_the_teams(league: Any, rosters: Dict[str, Dict[str, Any]],
+                    bracket: Dict[str, Any]) -> None:
+    """Two weeks together for the country: teammates come home closer, more
+    so with a medal. NHL teammates on the two sides of the final come home
+    with a little edge, which fades like any other."""
+    import reputation_system as rs
+    rivalries = getattr(league, "rivalries", None)
+    if not isinstance(rivalries, list):
+        rivalries = []
+    won = {bracket.get(m): m for m in ("gold", "silver", "bronze")}
+    for nation, side in rosters.items():
+        rs.apply_international_tournament(
+            rivalries, [p for p, _team in side["roster"]], nation,
+            won.get(nation, "early_exit"))
+    sides = [[(p, t) for p, t in rosters.get(
+        bracket.get(m), {}).get("roster", ())] for m in ("gold", "silver")]
+    for p, club in sides[0]:
+        for q, other in sides[1]:
+            if club is other:
+                rs.nudge_relationship(p, q, -8)
+
+
 def _resolve(app: Any, year: int, event: str, title: str, worlds: bool,
              injury_pct: float, max_injury_games: int,
              rosters: Dict[str, Dict[str, Any]],
@@ -849,6 +871,8 @@ def _resolve(app: Any, year: int, event: str, title: str, worlds: bool,
     cons = _apply_consequences(rosters, bracket, scores, f"{title} {year}",
                                rng, injury_pct, max_injury_games,
                                user_team_name)
+
+    _bond_the_teams(getattr(app, "league", None), rosters, bracket)
 
     result = {
         "event": event, "title": title, "year": year,

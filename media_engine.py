@@ -1955,6 +1955,8 @@ def gm_public_backing(league: Any, team: Any, target: str = "room",
             try:
                 coach.gm_trust = max(0, min(100,
                                            _f(coach, "gm_trust", 70) + 3))
+                import fallouts
+                fallouts.coach_backed(team)
             except Exception:
                 pass
         _bump(roster, "happiness", 1)
@@ -2017,6 +2019,8 @@ def gm_public_backing(league: Any, team: Any, target: str = "room",
                         getattr(player, "last_name", "the player"))
         _bump([player], "morale", 2)
         _bump([player], "happiness", 2)
+        import fallouts
+        fallouts.said_in_public(team, player, "supportive")
         for n in (getattr(league, "media_narratives", []) or []):
             if (n.team_name == team_name
                     and getattr(player, "id", None) in (n.subjects or [])):

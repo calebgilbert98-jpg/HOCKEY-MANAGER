@@ -1632,7 +1632,9 @@ def integration_of(team: Any, player: Any) -> int:
     except Exception:
         played = 0
     base = 25 if clique_of(team, player) is None else 60
-    return _clamp(base + played * 8, 0, 100)
+    from reputation_system import who_he_knows
+    return _clamp(base + 15 * who_he_knows(player, team)[0] + played * 8,
+                  0, 100)
 
 
 def _event_player_names(event: Any):
@@ -1674,6 +1676,7 @@ def _event_player_names(event: Any):
 def cascade_on_press(team: Any, event: Any,
                      response_choice: str) -> List[str]:
     """Press answers ripple through the room -- individuals AND groups."""
+    import fallouts
     lines: List[str] = []
     roster = _roster(team)
     if not roster:
@@ -1697,10 +1700,12 @@ def cascade_on_press(team: Any, event: Any,
     if rc == "critical" and target is not None:
         _bump(target, -6)
         _clique_bump(target, -3)
+        fallouts.said_in_public(team, target, rc)
         lines.append(f"You hung {_name(target)} out to dry. His group noticed.")
     elif rc == "supportive" and target is not None:
         _bump(target, 4)
         _clique_bump(target, 2)
+        fallouts.said_in_public(team, target, rc)
         lines.append(f"Backing {_name(target)} publicly lifted his corner of the room.")
     elif rc == "confident":
         for p in roster:
@@ -1720,6 +1725,7 @@ def cascade_on_press(team: Any, event: Any,
         if target is not None:
             _bump(target, -4)
             _clique_bump(target, -2)
+            fallouts.said_in_public(team, target, rc)
         for p in roster:
             _bump(p, _leader_dampen(team, p, -1))
         lines.append("A controversial answer always costs someone in the room.")
@@ -1837,6 +1843,11 @@ def talk_taste(team: Any, player: Any, speaker: str = "coach"):
             pull = {t: v - 1 - (heard == "Quit on coach")
                     for t, v in pull.items()}
             words = "Has stopped listening to the coach"
+        import fallouts
+        if any(p is player for p in fallouts.open_ones(
+                team, "coach", fallouts.MEETING)):
+            pull = {t: v - 1 for t, v in pull.items()}
+            words = "At odds with the coach"
     return {t: max(-2, min(2, v)) for t, v in pull.items()}, words
 
 
@@ -1870,7 +1881,8 @@ def give_talk(team: Any, tone: str, context: Dict[str, Any],
         speaker_inf = influence_of(cap) if cap is not None else 50
         speaker_name = _name(cap) if cap is not None else "the captain"
     else:
-        speaker_inf = _coach_influence(team)
+        import fallouts
+        speaker_inf = _coach_influence(team) - fallouts.talk_weight(team)
         speaker_name = "the coach"
 
     fit = talk_fit(tone, score_state, situation, context.get("rival"),
@@ -1925,6 +1937,10 @@ def give_talk(team: Any, tone: str, context: Dict[str, Any],
                 raised = raised or change > 0
         if raised:
             _rs.use_action(team, "talk_lift")
+        if speaker == "captain" and outcome == "landed":
+            import fallouts     # a captain who is heard settles people
+            for p in fallouts.open_ones(team):
+                fallouts.calm(p, 5)
 
     record = {"tone": tone, "speaker": speaker, "speaker_name": speaker_name,
               "outcome": outcome, "boost": boost, "note": note,
@@ -1955,14 +1971,23 @@ def give_talk(team: Any, tone: str, context: Dict[str, Any],
 MORALE_SETTLE = 0.05
 
 
-def usual_morale(player: Any, team: Any, senior: bool = True) -> float:
+def usual_morale(player: Any, team: Any, senior: bool = True,
+                 led: Any = None) -> float:
     """Where a player's morale sits when nothing special happened: higher
-    on a winning club and for a man happy with his lot, lower otherwise."""
+    on a winning club and for a man happy with his lot, lower otherwise.
+    Good leaders take the edge off a bad run, and a room without any feels
+    it more. `led` is the room's leader_strength, if already known."""
     level = 70.0
     recent = list(getattr(team, "recent_results", None) or [])[-10:]
     if senior and len(recent) >= 5:
         points = sum({"W": 2, "OTL": 1}.get(r, 0) for r in recent)
-        level += (points / (2.0 * len(recent)) - 0.55) * 30.0
+        run = (points / (2.0 * len(recent)) - 0.55) * 30.0
+        if run < 0:
+            if led is None:
+                from reputation_system import leader_strength
+                led = leader_strength(_roster(team))
+            run *= 1.3 - 0.6 * led
+        level += run
     happy = getattr(player, "happiness", 70)
     level += ((70 if happy is None else float(happy)) - 70.0) * 0.3
     return max(45.0, min(88.0, level))
@@ -1970,13 +1995,15 @@ def usual_morale(player: Any, team: Any, senior: bool = True) -> float:
 
 def settle_morale(league: Any) -> None:
     """Once a day: every player's morale drifts towards his usual mood."""
+    from reputation_system import leader_strength
     for team in getattr(league, "teams", None) or ():
+        led = leader_strength(_roster(team))
         for bucket, senior in (("roster", True), ("ahl_roster", False)):
             for p in getattr(team, bucket, None) or ():
                 try:
                     now = float(getattr(p, "morale", 70) or 70)
                     p.morale = round(now + MORALE_SETTLE * (
-                        usual_morale(p, team, senior) - now), 2)
+                        usual_morale(p, team, senior, led) - now), 2)
                 except Exception:
                     continue
 
