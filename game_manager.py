@@ -5234,6 +5234,7 @@ NHL League Office""",
                 try:
                     import reputation_system as _rs_tick
                     _rs_tick.room_implications_monthly_tick(self)
+                    self._rumour_mill()
                 except Exception as e:
                     print(f"Room implications tick error (non-fatal): {e}")
                 # Monthly headline check: rare trade requests (risk-model
@@ -14693,11 +14694,26 @@ NHL League Office""",
         except Exception:
             _log.debug("suppressed exception", exc_info=True)
 
+    def _rumour_mill(self):
+        """Once a month in the season: who is said to want what, and what
+        he has to say about it. In the winter, friends make plans."""
+        import rumour_mill
+        import star_pacts
+        month = self.current_date.month
+        if month in (12, 1, 2):
+            star_pacts.plot(self.league)
+        if month in (7, 8, 9):
+            return
+        for story in rumour_mill.monthly(self.league):
+            self.add_news(story["text"])
+
     def _family_news(self, league):
         """Somebody's little brother or boy is in the new draft class."""
         import hockey_families
         for _kid, words in hockey_families.into_the_class(league):
             self.add_news(f"In this year's draft class: {words}.")
+        import star_pacts
+        star_pacts.class_friends(league)
 
     def _second_career_mail(self):
         """One of your own has retired and wants to stay in the game."""

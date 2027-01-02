@@ -880,6 +880,9 @@ class DatabaseGenerator:
         import hockey_families
         hockey_families.found(main_league)
         hockey_families.into_the_class(main_league)
+        import star_pacts
+        star_pacts.old_friends(main_league)
+        star_pacts.class_friends(main_league)
 
         return main_league
 

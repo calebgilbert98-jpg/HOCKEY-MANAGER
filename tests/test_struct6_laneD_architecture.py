@@ -80,6 +80,7 @@ Then 416: power_play (the men, the setup, the night) and bad_blood (pests).
 Then 417: where_to_live (markets, towns, home and the flag).
 Then 418: second_career (what a player becomes, and who he stays loyal to).
 Then 420: hockey_families and pair_chemistry (who knows whom on the ice).
+Then 422: star_pacts (friends with a plan) and rumour_mill.
 
 Packaging beta25/26 attempted local-only and halted on
 execution-risk (VERSION mismatch + tree mutating under concurrent
@@ -111,7 +112,7 @@ class TestBundleClosure(unittest.TestCase):
             closure, allow,
             f"missing={sorted(closure - allow)[:10]} "
             f"extra={sorted(allow - closure)[:10]}")
-        self.assertEqual(len(closure), 420)  # see header census
+        self.assertEqual(len(closure), 422)  # see header census
 
     def test_quarantined_stay_out_and_excluded(self):
         _mods, closure, importers = _census()

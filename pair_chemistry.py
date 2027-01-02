@@ -138,6 +138,9 @@ def two_egos(a, b) -> float:
     season and every Cup, when there is credit to fight over, as with
     Shaq and Kobe. What they have on the ice is not touched by it."""
     both = ego(a) * ego(b) * _unlike(a, b)
+    from star_pacts import plans_with
+    if plans_with(a, b):
+        both *= .2              # they chose each other
     for man in (a, b):
         both *= GLORY.get(getattr(man, "ambition", ""), .4)
     if both < .04:

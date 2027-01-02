@@ -4503,8 +4503,10 @@ def bonds_monthly(teams: List[Any], league: Any, month: str,
         for p in roster:
             bonds = _ensure_relationships(p)
             family = set(getattr(p, "family_ids", None) or ())
+            lifelong = getattr(p, "old_friends", None) or {}
             for other, value in list(bonds.items()):
-                if other in here or other in family:
+                if other in here or other in family or (
+                        0 < value <= 60 and str(other) in lifelong):
                     continue
                 left = int(value * APART_KEEPS ** months)
                 if abs(left) < 3:

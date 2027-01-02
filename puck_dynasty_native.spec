@@ -151,6 +151,8 @@ _ENGINE_ALLOWLIST = [
     "second_career",
     "hockey_families",
     "pair_chemistry",
+    "star_pacts",
+    "rumour_mill",
     "manager_career",
     "manager_hub_window",
     "market_value",

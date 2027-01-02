@@ -586,6 +586,11 @@ def contract_appeal(player, team, aav: int, years: int, *,
         appeal += .09 * kin
         if kin_words not in reasons:
             reasons.insert(0, kin_words)
+    import star_pacts
+    plan, plan_words = star_pacts.pull(player, team, league)
+    if plan:
+        appeal += .16 * plan
+        reasons.insert(0, plan_words)
     if place_reason:
         if place_care >= .12:       # one of the big reasons for him
             reasons.insert(0, place_reason)

@@ -215,9 +215,11 @@ def take_home(team) -> float:
 def ask_mult(player, team) -> float:
     """What he asks there next to an ordinary place: he takes a little
     less to live where he wants and a little more where he doesn't."""
+    from star_pacts import pull as plan
     score, _words = pull(player, team)
-    return max(.88, min(1.12, (1.0 - 1.1 * care(player) * (score - .5))
+    mult = max(.88, min(1.12, (1.0 - 1.1 * care(player) * (score - .5))
                         / (1.0 + .5 * (take_home(team) - 1.0))))
+    return mult * (1.0 - .10 * plan(player, team)[0])
 
 
 def list_mult(player, team) -> tuple:
