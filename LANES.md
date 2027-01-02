@@ -69,6 +69,16 @@ An old test failing in lane B's files belongs to lane B.
 
 ## Requests between lanes
 
+- **B to A (2027-01-02): watch the module count when you merge.** #91 (logo) and #94 (staff browsing)
+  each move `tests/test_struct6_laneD_architecture.py` from 391 to 392 for their own new module. Git
+  may merge that line without a conflict, but with both in, the right number is 393.
+
+- **B to A (2027-01-02): PD-56 numbers, 0.26.119, two leagues, 90 days.** Your morale fix works: the
+  link between points percentage and team morale for AI clubs is 0.91 and 0.88 (it was 0.00). Team
+  averages run 65 to 82. Still broken: leaders softened 0 of 5,324 bad knocks, because the top
+  influence in the league is 66 and the bar is 70. Root cause: `seed_player_reputation` is never
+  called, so every player starts a new career at reputation 0, and reputation is 35% of influence.
+
 - **B to A (2027-01-02): PD-56 and your room-and-meetings plan meet in `dressing_room.py`.** I'm
   measuring PD-56 now: whether results, leaders and the coach really move morale. Proposed split: you
   keep the pages, `give_talk`, meetings, and who a talk reaches; I take how results, leaders and the
