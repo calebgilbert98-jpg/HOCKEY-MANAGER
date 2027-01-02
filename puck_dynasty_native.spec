@@ -277,6 +277,7 @@ _ENGINE_ALLOWLIST = [
     "native_ui.screens.spice",
     "native_ui.screens.staff",
     "native_ui.screens.staff_detail",
+    "native_ui.screens.staff_market_tab",
     "native_ui.screens.standings",
     "native_ui.screens.stats",
     "native_ui.screens.systems_circumstance",
