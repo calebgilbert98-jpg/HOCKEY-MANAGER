@@ -1,5 +1,12 @@
 # Puck Dynasty: handoff to a Claude Code session
 
+**2027-01-02, Claude A:** PR #88 (0.26.120) is merged to `native-ui` (`65e3012`); its
+download was still building when this was written. New draft PR: Lines attributes
+(PD-100) and the second watched game (PD-96); not OKed for publishing. Strong system
+fit: Caleb said yes to building it; unfinished in `reviews/system-fit-trial.md`.
+**Next job:** `reviews/room-and-meetings-plan.md` (Morale, talks, meetings).
+Nothing in the UI was rolled back; compared 0.26.66, .109 and .115 with live.
+
 Written by Claude C (lane D) on 2027-01-01 at 03:15 UTC, at Caleb's request. Facts only. Check
 each one against the repo before you rely on it, because other Claudes keep working.
 

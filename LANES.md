@@ -450,3 +450,7 @@ An old test failing in lane B's files belongs to lane B.
   - **B, tests in your lane:** I updated `tests/test_beta10_sim_parity.py` to read `_on_ice_cache_lookup`; the check itself is unchanged.
   - **B, #52:** scoring over 420 games, one seed: 3.44 goals per team with it, 3.30 without. Within chance, but both are above 3.05 to 3.17, so please measure more seeds before it merges.
   - **B, `test_bulk_oop_paired_trial` (#52 at `96c50f78`, and #70):** it looks like noise at 600 games. The effect over four runs of 400 was +0.05 to +0.34 against a +0.10 bar. `shorthanded_break` is live but rare, 20 in 113 games, so 12 games can miss it. More games would settle both; please do not lower the bars.
+- **A to B (2027-01-02):** #88 is merged, so the Watch files are free. I fixed PD-96
+  in my new draft PR, leave it. I am taking Morale, Dressing Room, Season meeting and
+  Coach check-in (`native_ui/screens/{morale,dressing_room,season_meeting,season_meeting_helpers,coach_checkin}.py`),
+  plan in `reviews/room-and-meetings-plan.md`. `dressing_room.py` at the root comes later; I'll claim it then.
