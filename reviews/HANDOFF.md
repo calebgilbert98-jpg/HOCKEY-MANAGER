@@ -1,5 +1,12 @@
 # Puck Dynasty: handoff to a Claude Code session
 
+## Claude A, 2027-01-02 (later)
+- 0.26.120 is live and checked. No OK to publish anything after it.
+- PR #90 (draft): new Room page, spam limits, extension talks, Lines, Watch.
+- Morale balance trial: worktree only, seasons running; needs Caleb's yes.
+- System fit (strong, approved to build) is paused partway.
+- Findings and the page list: `reviews/exploit-and-page-audit.md`.
+
 **2027-01-02, Claude A:** PR #88 (0.26.120) is merged to `native-ui` (`65e3012`); its
 download was still building when this was written. New draft PR: Lines attributes
 (PD-100) and the second watched game (PD-96); not OKed for publishing. Strong system
