@@ -1,3 +1,18 @@
+What's new in Puck Dynasty 0.26.122
+==================================
+0.26.122 (2027-01-02)
+- Dozens of bare pages are rebuilt with faces, pictures and plain words: News, Staff, History, Standings, Playoffs, Scouting, Finances, Tactics and more.
+- Veterans have full careers behind them, season by season, in the saves you already have too.
+- Lineups make sense: defencemen stay on defence, stars get back to the top lines, and ice time follows the lines.
+- Good players show more. Fast systems carry less of the scoring, and goalies get their shutouts.
+- Leaders, friendships and results move every dressing room by the same rules.
+- All training options count, and specialist coaches teach.
+- Computer clubs trade more fairly, and waivers have settled down.
+- No more wearing people down with low offers to free agents, staff or offer sheets.
+- Continue is much faster on days with a lot of news.
+- Restricted free agents may cost more or less than before: everyone uses one price list now.
+- Still a playtest build, not beta.
+
 What's new in Puck Dynasty 0.26.121
 ==================================
 0.26.121 (2027-01-02)

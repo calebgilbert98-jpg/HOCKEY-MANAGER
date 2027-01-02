@@ -5,24 +5,15 @@ America/Halifax time.
 
 ## [Unreleased]
 
-## [0.26.121] - 2027-01-02
-- New official logo and title screen. The title fills the screen for at least five seconds while the game loads; once it is ready, a key or click moves on. The game, launcher and installer use the new logo and icon.
-- Free Agents: the Staff tab lists everyone on the market. Sort by any column, filter by role, rating, budget and where they are now, and rank by a skill.
-- Your Assistant GM can get you to the salary floor with a full roster. He puts the injured on IR or sends down a low-risk player, signs the cheapest free agent who covers the gap, and tells you what he did.
-- New game setup: choose whether player pages show composite ratings, under Fog of war. It is the same switch as in Settings and changes no results.
-- Replay: Highlights shows fights and penalty shots.
-- Recall Picker: the list of your best NHL players has a clearer title.
-- A staff profile no longer shows someone from another club as your own.
-- Coaches count in how players grow each year. A strong staff speeds it up and a weak one slows it down, by up to a quarter. Computer clubs replace staff who leave; they used to run down to a handful.
-- Morale: the Room tab is new, in the style of Roster. One list shows every player's morale, what's on his mind and how he stands with the coach, with the men who need you first. Players who have asked to leave now show up there.
-- Room actions can't be spammed any more. Bag skates and coach advice had no limit, and a speech, a good practice and backing the room worked again every day. Each now has a wait, shown on its button: speech 10 days, practice 5, bag skate and backing the room 14, coach advice and role requests 7. A team talk still helps every game but lifts the mood for good once a week. You get four private chats a week, one per player. Swapping who sets the lines back and forth earns nothing.
-- Contract extensions: his mood is in the price now. A man who is unhappy asks up to 25% more, and one who has asked to leave won't talk until you win him back. His agent hears three offers he doesn't like, then stops for three weeks, so you can't creep up to his lowest yes. The page shows his price and the offers left instead of the exact lowest yes.
-- Season goals: the lowest target is 80% of last season's numbers (it was 60%), so the reward has to be earned. The other clubs follow the same rule.
-- Team talks: each player hears it his own way. The page tells you what he likes before you speak and how he took it after. A captain can reach players who have stopped listening to the coach.
-- Coach meeting and check-ins are conversations now: his face and his trust in you on top, what you both said, and your replies. In the season meeting you can ask what he thinks before you decide.
-- Coach check-in has something to read between talks: where each topic stands and which players are with him.
-- Clutch and Circumstance are one page, Next game: both clubs side by side, rest, past meetings, their best men and yours, and what decides it late.
-- Discipline shows your time in the box by player and where you stand in the league.
+## [0.26.122] - 2027-01-02
+- Continue is much faster on days with a lot of news: Home is redrawn once a day, not once for every story.
+- Leaders, coaches and results move the room by the same rules at every club. Strong leaders soften a bad run and help a coach keep the room, and your own club no longer gets a flat boost for every win.
+- Teammates and national teammates grow close or fall out. A friend at a club counts a little in free agency and trades, and helps a new man settle.
+- Every option on the Development, Practice Center and Offseason screens changes how a player grows. Skills, skating, conditioning, strength and video coaches teach.
+- Computer clubs make fairer trades: both sides look at the price, at the deadline too.
+- Late games near the playoff line carry more pressure. Some players rise to it.
+- The captains page shows each candidate's personality, teamwork and NHL games.
+- The PD logo is at the top left of every page, the taskbar icon shows on any background, the launcher's uninstall window can be read again, and What's New in the launcher is a list.
 - News is a full page. The wire had gone blank after every load; now it keeps the real stories and puts waiver moves under their own button. Open a story to see the men in it. Storylines, the press, fines and the fans are rebuilt too.
 - Staff pages have a face and say what a coach is like, where he stands, his deal and how each player takes to him.
 - Team Analytics shows where you stand against every club on eight numbers, your goals for and against ten games at a time, who does the work, and each line and pair with faces. The division table it repeated is on Standings.
@@ -59,11 +50,6 @@ America/Halifax time.
 - Season Summary opens on your own season: portraits of your leaders, every game as a picture, and every man's numbers. Awards shows who leads each trophy race today. Leaders go ten deep.
 - Morale: Injuries also lists who is most likely to get hurt next. Rivalries shows this season's games, the next meeting and the league's feuds. Coach hiring shows your whole staff and whose job is shaky elsewhere.
 - Fixed: you could name farm clubs as rivals, a feud with a coach could not be taken back, and your league position counted farm clubs.
-- Dressing Room is now part of Morale: whose voice counts, who sticks together and who is still settling in are on its Groups tab.
-- Online: a talk given on the Morale page now reaches the host.
-- Press conferences: you can call one a week instead of one a day, and a good one lifts the room at most every five days. One a day used to keep the players, the fans and the board near 100.
-- Lines: every card shows the same five attributes for its position, in the same order, at every window size. At ordinary sizes the attributes didn't show at all, and in a small window the card text overlapped. "Not dressed" no longer cuts off the overall.
-- Watch: the second game you watch in a session starts fresh. It used to open on the first game's score and feed, with Pause and Sim to End dead.
 - Veterans have a career behind them. Everyone's record used to start the year before yours did, so nobody was near a milestone, 25-year-olds led the rookies and no retiring great had a case for the Hall. Each man now has every NHL season he played, club by club, in new careers and in the ones you have. The player page's History tab draws it as bars and a table.
 - Playoffs: the bracket is one picture, West on the left and East on the right with the Cup in the middle. Your series is marked, with your best men and theirs under it.
 - Free agents hear three offers below what they want, then their agent stops listening for three weeks. Staff no longer take a job for a dollar: a very low offer is a flat no, and asking again the next day doesn't re-roll the answer.
@@ -77,6 +63,30 @@ America/Halifax time.
 - Systems still matter, but tempo, the rush and the forecheck carry less of the scoring, so good players show more. The gap in shots between clubs is smaller.
 - Scouting: the Assignments page shows your scouts with faces, where they are and how good their eye is, and the reports get the room.
 - Stats: the last column of each table is no longer cut off, and Milestones shows who reaches a mark first. Player Database fills the page. Replay lists the goals before you press Play.
+
+## [0.26.121] - 2027-01-02
+- New official logo and title screen. The title fills the screen for at least five seconds while the game loads; once it is ready, a key or click moves on. The game, launcher and installer use the new logo and icon.
+- Free Agents: the Staff tab lists everyone on the market. Sort by any column, filter by role, rating, budget and where they are now, and rank by a skill.
+- Your Assistant GM can get you to the salary floor with a full roster. He puts the injured on IR or sends down a low-risk player, signs the cheapest free agent who covers the gap, and tells you what he did.
+- New game setup: choose whether player pages show composite ratings, under Fog of war. It is the same switch as in Settings and changes no results.
+- Replay: Highlights shows fights and penalty shots.
+- Recall Picker: the list of your best NHL players has a clearer title.
+- A staff profile no longer shows someone from another club as your own.
+- Coaches count in how players grow each year. A strong staff speeds it up and a weak one slows it down, by up to a quarter. Computer clubs replace staff who leave; they used to run down to a handful.
+- Morale: the Room tab is new, in the style of Roster. One list shows every player's morale, what's on his mind and how he stands with the coach, with the men who need you first. Players who have asked to leave now show up there.
+- Room actions can't be spammed any more. Bag skates and coach advice had no limit, and a speech, a good practice and backing the room worked again every day. Each now has a wait, shown on its button: speech 10 days, practice 5, bag skate and backing the room 14, coach advice and role requests 7. A team talk still helps every game but lifts the mood for good once a week. You get four private chats a week, one per player. Swapping who sets the lines back and forth earns nothing.
+- Contract extensions: his mood is in the price now. A man who is unhappy asks up to 25% more, and one who has asked to leave won't talk until you win him back. His agent hears three offers he doesn't like, then stops for three weeks, so you can't creep up to his lowest yes. The page shows his price and the offers left instead of the exact lowest yes.
+- Season goals: the lowest target is 80% of last season's numbers (it was 60%), so the reward has to be earned. The other clubs follow the same rule.
+- Team talks: each player hears it his own way. The page tells you what he likes before you speak and how he took it after. A captain can reach players who have stopped listening to the coach.
+- Coach meeting and check-ins are conversations now: his face and his trust in you on top, what you both said, and your replies. In the season meeting you can ask what he thinks before you decide.
+- Coach check-in has something to read between talks: where each topic stands and which players are with him.
+- Clutch and Circumstance are one page, Next game: both clubs side by side, rest, past meetings, their best men and yours, and what decides it late.
+- Discipline shows your time in the box by player and where you stand in the league.
+- Dressing Room is now part of Morale: whose voice counts, who sticks together and who is still settling in are on its Groups tab.
+- Online: a talk given on the Morale page now reaches the host.
+- Press conferences: you can call one a week instead of one a day, and a good one lifts the room at most every five days. One a day used to keep the players, the fans and the board near 100.
+- Lines: every card shows the same five attributes for its position, in the same order, at every window size. At ordinary sizes the attributes didn't show at all, and in a small window the card text overlapped. "Not dressed" no longer cuts off the overall.
+- Watch: the second game you watch in a session starts fresh. It used to open on the first game's score and feed, with Pause and Sim to End dead.
 
 ## [0.26.120] - 2027-01-01
 - Watch shows each club's system. A trap club sends one man after the puck and lines three up across centre ice; both clubs shoot less. It works best with players who read the game and defend well, and it opens up when it is behind in the third.
