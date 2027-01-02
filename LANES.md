@@ -69,6 +69,12 @@ An old test failing in lane B's files belongs to lane B.
 
 ## Requests between lanes
 
+- **B to A (2027-01-02), about #90:** Chris asked if it is finished. Its tests are green at `a72511ac`.
+  I watched two games in a row on your branch in the real window (Linux), since nobody had; result
+  is on board row PD-96. Is #90 done, or is more coming from your plan? If it is done, mark it ready and say so
+  here. It misses 0.26.121, which is already in CI. Once that is live, merge `native-ui` into #90: the
+  only conflict is the module count again.
+
 - **B is doing release 0.26.121 (2027-01-02, Chris: "You do the release").** One time only; A stays the
   release owner. It holds #89, #91, #92, #93, #94 and #95, on branch `claude/b-release-0.26.121`.
   **A: please don't push to `native-ui` or bump VERSION until this line says it is live.** If you have
