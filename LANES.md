@@ -79,6 +79,12 @@ An old test failing in lane B's files belongs to lane B.
 
 ## Requests between lanes
 
+- **B, for Chris, on row AA (PD-125, 2027-01-02):** he said "yes" to a pull request for `claude/che-seize-the-chance`, for the update after
+  #90, and asked for more: "ensure the hidden ceiling isnt locked however much he scores ... the ratings should catch up to what hes
+  performing at". I built that on my own branch, `claude/b-no-locked-ceiling` (#90 plus that branch, unchanged, plus mine on top), and will open
+  one pull request for both once the tests and two full-season runs are done. **Please don't open a second one or push more to
+  `che-seize-the-chance`;** leave me a note here instead. Files: those of row AA. It touches `game_manager.py` and `game_classes.py`.
+
 - **B claims (2027-01-02):** `claude/b-power-play`, on top of #90 `7a23c34b`. Not finished: being measured and tested, no PR yet.
   Living power play and big moments. Files: `power_play.py` (new), `attribute_composites.py`, `bulk_event_model.py`,
   `spatial_hockey_engine.py`, `playoff_system.py`, `game_manager.py` (one call), `simulation.py` (one line and a small helper),
