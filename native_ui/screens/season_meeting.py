@@ -23,6 +23,9 @@ from . import season_meeting_helpers as _helpers
 from .base import BaseScreen, clear_layout
 from native_ui.wording import sentence
 from native_ui.safe import safe_call
+from native_ui.widgets.conversation import (
+    ChatLog, PersonHead, reply_button,
+)
 from native_ui.theme import TOKENS, style_text
 
 
@@ -35,8 +38,6 @@ class SeasonMeetingScreen(BaseScreen):
               "lines", "tactics_own", "deployer", "closing", "done"]
 
     def __init__(self, game, main_window, parent=None):
-        self._transcript_layout = None
-        self._transcript_inner = None
         self._prompt_label = None
         self._options_layout = None
         self._options_inner = None
@@ -134,18 +135,9 @@ class SeasonMeetingScreen(BaseScreen):
         head_row.addWidget(self._context_toggle, 0, Qt.AlignVCenter)
         col.addLayout(head_row)
 
-        sub = QLabel("Sit down with your head coach and agree on the season.")
-        style_text(sub, "muted", 13)
-        sub.setWordWrap(True)
-        col.addWidget(sub)
-        # Coach ambition / style / tendency / youth / mood chips
-        # (Tk header parity; _personality_chips had no native
-        # consumer, so the meeting hid who you were negotiating with).
-        self._chips_lbl = QLabel("")
-        self._chips_lbl.setWordWrap(True)
-        style_text(self._chips_lbl, "accent_light", 12, 700)
-        col.addWidget(self._chips_lbl)
-        self._render_chips()
+        # Who you are talking to: face, manner, how much he trusts you.
+        self._head = PersonHead()
+        col.addWidget(self._head)
         # Agreement-so-far strip: fills the early meeting (few
         # transcript lines) with the decisions already made instead
         # of void, and keeps them visible at every later beat.
@@ -158,22 +150,8 @@ class SeasonMeetingScreen(BaseScreen):
 
         # Transcript (scrollable, flexible): grows with the window
         # and shrinks first when height is tight.
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        scroll.setMinimumHeight(110)
-        self._transcript_scroll = scroll
-        self._transcript_inner = QWidget()
-        self._transcript_layout = QVBoxLayout(self._transcript_inner)
-        self._transcript_layout.setContentsMargins(2, 4, 8, 4)
-        self._transcript_layout.setSpacing(8)
-        # Stretch FIRST: conversation anchors to the bottom of its
-        # area, just above the prompt (chat-style), instead of a
-        # few lines at the top and a void under them.
-        self._transcript_layout.addStretch()
-        scroll.setWidget(self._transcript_inner)
-        col.addWidget(scroll, 1)
+        self._chat = ChatLog()
+        col.addWidget(self._chat, 1)
 
         # Prompt + options: plain layout, no height cap and no
         # scroll area -- at most four options, always fully shown.
@@ -374,7 +352,6 @@ class SeasonMeetingScreen(BaseScreen):
         """Set up team/coach and start or resume the conversation."""
         try:
             _get_head_coach = _helpers._get_head_coach
-            _coach_name = _helpers._coach_name
             _board_expectation = _helpers._board_expectation
             _meeting_reason = _helpers._meeting_reason
             _opening_line = _helpers._opening_line
@@ -424,14 +401,15 @@ class SeasonMeetingScreen(BaseScreen):
         self._render_all()
 
     def _render_chips(self):
-        lbl = getattr(self, "_chips_lbl", None)
-        if lbl is None:
-            return
+        """The coach on top of the page: manner and trust."""
         try:
             chips = _helpers._personality_chips(self.coach) if self.coach else []
         except Exception:
             chips = []
-        lbl.setText("   ·   ".join(f"{k}: {v}" for k, v in chips))
+        self._head.show_person(
+            self.coach, "  ·  ".join(f"{k}: {v}" for k, v in chips),
+            _helpers._num(getattr(self.coach, "gm_trust", 70), 70.0)
+            if self.coach is not None else None)
 
     def _show_degraded(self, msg):
         if self._prompt_label:
@@ -472,43 +450,19 @@ class SeasonMeetingScreen(BaseScreen):
         self._render_stage()
 
     def _render_transcript(self):
-        if not self._transcript_layout:
-            return
-        # Clear, then re-add the top stretch (bottom-anchored).
-        clear_layout(self._transcript_layout)
-        self._transcript_layout.addStretch()
-
-        coach_name = safe_call(lambda: self._coach_name(), "Coach", context="season_meeting/_render_transcript")
+        self._chat.start_over()
         for entry in self.draft.get("log", []):
-            speaker = entry.get("speaker", "")
-            text = entry.get("text", "")
+            speaker, text = entry.get("speaker", ""), entry.get("text", "")
             if speaker == "coach":
-                prefix, color = f"{coach_name}:", TOKENS["accent_light"]
+                self._chat.he_says(text, entry.get("trust"))
             elif speaker == "gm":
-                prefix, color = "You:", TOKENS["gold"]
+                self._chat.you_say(text)
             else:
-                prefix, color = "", TOKENS["muted"]
-
-            lbl = QLabel()
-            if prefix:
-                lbl.setText(f'<b style="color:{color};">{prefix}</b> {text}')
-            else:
-                lbl.setText(f'<i style="color:{color};">{text}</i>')
-            lbl.setTextFormat(Qt.RichText)
-            lbl.setWordWrap(True)
-            lbl.setMaximumWidth(1024)
-            style_text(lbl, "text", 14, None, extra="padding: 4px 0;")
-            self._transcript_layout.addWidget(lbl)
+                self._chat.note(text)
         # No words on file: the agreement stands on top, no empty box.
         said = bool(self.draft.get("log"))
-        self._transcript_scroll.setVisible(said)
+        self._chat.setVisible(said)
         self._gap.setVisible(not said)
-        # Latest line in view as the meeting grows.
-        scroll = getattr(self, "_transcript_scroll", None)
-        if scroll is not None:
-            from PySide6.QtCore import QTimer
-            bar = scroll.verticalScrollBar()
-            QTimer.singleShot(0, lambda: bar.setValue(bar.maximum()))
 
     def _coach_name(self):
         try:
@@ -521,6 +475,7 @@ class SeasonMeetingScreen(BaseScreen):
 
     def _render_stage(self):
         stage = self.draft.get("stage", "opening")
+        self._render_chips()            # his trust moves as you talk
         step = getattr(self, "_step_lbl", None)
         if step is not None:
             beats = [s for s in self.STAGES if s != "done"]
@@ -546,21 +501,15 @@ class SeasonMeetingScreen(BaseScreen):
         if lbl is None:
             return
         ch = self.draft.get("choices", {}) or {}
-        names = {
-            "expectation": "Expectation", "rookie_stance": "Rookies",
-            "tactical_approach": "Identity",
-            "lines_owner": "Lineup card",
-            "tactics_owner": "Systems",
-        }
         bits = []
-        assessed = self.draft.get("coach_assessment")
-        if assessed:
-            bits.append(f"Coach's read: {str(assessed).replace('_', ' ')}")
-        for key, label in names.items():
-            if ch.get(key):
-                bits.append(
-                    f"{label}: {str(ch[key]).replace('_', ' ')}")
-        lbl.setText("   ·   ".join(bits))
+        if ch:
+            try:
+                bits = _helpers.mandate_summary_lines(
+                    dict(ch, coach_assessment=self.draft.get(
+                        "coach_assessment")), _helpers._identity_presets())
+            except Exception:
+                bits = []
+        lbl.setText("Agreed so far:  " + "   ·   ".join(bits))
         lbl.setVisible(bool(bits))
 
     def _clear_options(self):
@@ -568,20 +517,31 @@ class SeasonMeetingScreen(BaseScreen):
             return
         clear_layout(self._options_layout)
 
-    def _option_button(self, label, callback):
-        btn = QPushButton(label)
-        btn.setObjectName("primary-btn")
-        btn.setMinimumHeight(42)
-        style_text(btn, None, None, None, extra="text-align: left; padding: 10px 14px;")
-        # clicked(checked) must not reach the callback: stage
-        # lambdas capture their key as a default arg
-        # (lambda r=rung: ...), and the signal's False overwrote
-        # it -- every meeting choice recorded False ("Season
-        # expectation: False" on the closing screen, filmed
-        # 2026-12-29).
-        btn.clicked.connect(lambda _checked=False, cb=callback: cb())
+    def _option_button(self, label, callback, line=""):
+        btn = reply_button(label, line, callback)
         self._options_layout.addWidget(btn)
         return btn
+
+    def _ask_him(self, stage, question):
+        """Ask what he thinks before you decide. Once a topic."""
+        if stage in self.draft.setdefault("asked", []):
+            return          # he has already told you
+        self._option_button(
+            "What do you think?", lambda: self._asked(stage, question))
+
+    def _asked(self, stage, question):
+        if stage != self.draft.get("stage") or stage in self.draft["asked"]:
+            return
+        from mp_routes import HOST_ONLY_TEXT, is_mp_client
+        if is_mp_client(self.game):
+            self._set_prompt(HOST_ONLY_TEXT)
+            return
+        self.draft["asked"].append(stage)
+        self._log("gm", question)
+        self._log("coach", _helpers.coach_opinion(
+            self.team, self.coach, stage,
+            self.draft.get("coach_assessment")))
+        self._render_all()
 
     def _set_prompt(self, text):
         if self._prompt_label:
@@ -598,8 +558,7 @@ class SeasonMeetingScreen(BaseScreen):
 
     def _stage_expectations(self):
         self._set_prompt(
-            "Set the season expectation. The menu is built from your "
-            "roster's strength and the board's mandate.")
+            "What do you expect from this season?")
         self._clear_options()
         try:
             _EXPECT_LABELS = _helpers._EXPECT_LABELS
@@ -608,61 +567,53 @@ class SeasonMeetingScreen(BaseScreen):
             # coach_assessment` here raised ImportError -- that name
             # lives in season_meeting_helpers -- and killed the whole
             # expectations stage. Removed; it was never used.)
-            # expected_pace may not exist; use default
-            pace = {}
-            try:
-                expected_pace = _helpers.expected_pace
-                pace = expected_pace()
-            except ImportError:
-                pass
             for rung in expectation_options(self.team, self._board_exp):
                 label, desc = _EXPECT_LABELS.get(rung, (rung, ""))
-                p = pace.get(rung, 0.55) if pace else 0.55
                 self._option_button(
-                    f"{label} -- {desc}  (~{p:.3f} pace)",
-                    lambda r=rung: self._choose("expectations", r))
+                    label, lambda r=rung: self._choose("expectations", r),
+                    desc)
+            self._ask_him("expectations", "Where do you see us?")
         except Exception as e:
             self._set_prompt(f"Error loading expectations: {e}")
 
     def _stage_rookies(self):
-        self._set_prompt("Set the rookie playing-time stance.")
+        self._set_prompt("How much do the kids play?")
         self._clear_options()
         try:
             _ROOKIE_LABELS = _helpers._ROOKIE_LABELS
             for key in ("heavy", "earned", "sheltered", "none"):
                 label, desc = _ROOKIE_LABELS.get(key, (key, ""))
                 self._option_button(
-                    f"{label} -- {desc}",
-                    lambda k=key: self._choose("rookies", k))
+                    label, lambda k=key: self._choose("rookies", k), desc)
+            self._ask_him("rookies", "What would you do with the kids?")
         except Exception as e:
             self._set_prompt(f"Error loading rookie options: {e}")
 
     def _stage_tactics(self):
         self._set_prompt(
-            "Pick the tactical identity. The coach reacts to how well it "
-            "fits the way he coaches.")
+            "How should this team play?")
         self._clear_options()
         try:
             _identity_presets = _helpers._identity_presets
             for key, preset in _identity_presets().items():
                 name = preset.get("name", key)
                 tagline = preset.get("tagline", "")
-                label = f"{name} -- {tagline}" if tagline else name
                 self._option_button(
-                    label, lambda k=key: self._choose("tactics", k))
+                    name, lambda k=key: self._choose("tactics", k), tagline)
+            self._ask_him("tactics", "How would you want to play?")
         except Exception as e:
             self._set_prompt(f"Error loading tactics: {e}")
 
     def _stage_lines(self):
-        self._set_prompt("Who owns the lineup card?")
+        self._set_prompt("Who sets the lines?")
         self._clear_options()
-        self._option_button("I set the lines -- you deploy them.",
+        self._option_button("I set the lines. You run the bench.",
                             lambda: self._choose("lines", "gm"))
         self._option_button("The bench is yours.",
                             lambda: self._choose("lines", "coach"))
 
     def _stage_tactics_own(self):
-        self._set_prompt("Who owns the systems?")
+        self._set_prompt("Who decides the tactics?")
         self._clear_options()
         self._option_button("I set the tactical direction.",
                             lambda: self._choose("tactics_own", "gm"))
@@ -671,15 +622,13 @@ class SeasonMeetingScreen(BaseScreen):
 
     def _stage_deployer(self):
         self._set_prompt(
-            "He's deploying your vision this year. Address it directly -- "
-            "this beat is mandatory.")
+            "You've taken both from him. What do you say?")
         self._clear_options()
         try:
             _DEPLOYER_OPTIONS = _helpers._DEPLOYER_OPTIONS
             for key, label, full in _DEPLOYER_OPTIONS:
                 self._option_button(
-                    f'{label}: "{full}"',
-                    lambda k=key: self._choose("deployer", k))
+                    label, lambda k=key: self._choose("deployer", k), full)
         except Exception as e:
             self._set_prompt(f"Error loading options: {e}")
 
@@ -719,7 +668,7 @@ class SeasonMeetingScreen(BaseScreen):
             self._render_transcript()
 
         self._set_prompt(
-            "The agreement, as it stands. Seal it and the season begins.")
+            "This is what you've agreed.")
         self._clear_options()
 
         try:
@@ -732,13 +681,13 @@ class SeasonMeetingScreen(BaseScreen):
 
         sum_lbl = QLabel(summary or "No mandate details.")
         sum_lbl.setWordWrap(True)
-        style_text(sum_lbl, "muted", 12)
+        style_text(sum_lbl, "text", 14)
         self._options_layout.addWidget(sum_lbl)
-        self._option_button("Seal the agreement.",
+        self._option_button("Shake on it",
                             lambda: self._seal(mandate))
 
     def _render_done(self):
-        self._set_prompt("Meeting complete -- sealed agreement:")
+        self._set_prompt("What you agreed for the season")
         self._clear_options()
         try:
             mandate_summary_lines = _helpers.mandate_summary_lines
@@ -753,9 +702,9 @@ class SeasonMeetingScreen(BaseScreen):
 
         sum_lbl = QLabel(summary or "No mandate on file.")
         sum_lbl.setWordWrap(True)
-        style_text(sum_lbl, "muted", 12)
+        style_text(sum_lbl, "text", 14)
         self._options_layout.addWidget(sum_lbl)
-        self._option_button("Back to the hub.",
+        self._option_button("Back to Home",
                             lambda: self._navigate("hub"))
 
     def _navigate(self, name):
@@ -808,7 +757,7 @@ class SeasonMeetingScreen(BaseScreen):
             "expectations": f"Here's what I expect: {exp.lower()}.",
             "rookies": f"On rookies: {rook.lower()}.",
             "tactics": f"We'll play {ident}.",
-            "lines": "I'll set the lines -- you deploy them."
+            "lines": "I'll set the lines. You run the bench."
                      if key == "gm" else "The bench is yours.",
             "tactics_own": "I'll set the tactical direction."
                            if key == "gm" else "Your systems, your call.",
@@ -911,7 +860,7 @@ class SeasonMeetingScreen(BaseScreen):
             self._log("coach", text,
                       trust_delta=delta if delta else None)
         if note:
-            self._log("sys", note)
+            self.draft["notes"].append(note)
         if misaligned:
             self.draft["misaligned"] = True
         self._persist()
@@ -937,14 +886,14 @@ class SeasonMeetingScreen(BaseScreen):
             # Never mark done on a failed seal: the pending blocker
             # is still armed and the GM must be able to retry.
             self._set_prompt(
-                "Sealing failed -- the meeting is still open. "
-                "Try sealing again.")
+                "Sealing failed. The meeting is still open. "
+                "Try shaking on it again.")
             return
         self.draft = {"stage": "done",
                       "log": self.draft.get("log", []),
                       "choices": {}, "notes": []}
         self.draft["log"].append(
-            {"speaker": "sys", "text": "Agreement sealed.",
+            {"speaker": "sys", "text": "You shook on it.",
              "trust": None})
         try:
             if hasattr(self.team, "season_meeting_draft"):

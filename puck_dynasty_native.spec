@@ -310,6 +310,7 @@ _ENGINE_ALLOWLIST = [
     "native_ui.watch_ledger",
     "native_ui.widgets",
     "native_ui.widgets.attribute_bar",
+    "native_ui.widgets.conversation",
     "native_ui.widgets.context_menu",
     "native_ui.widgets.name_actions",
     "native_ui.widgets.matchup",

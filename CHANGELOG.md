@@ -9,6 +9,8 @@ America/Halifax time.
 - Contract extensions: his mood is in the price now. A man who is unhappy asks up to 25% more, and one who has asked to leave won't talk until you win him back. His agent hears three offers he doesn't like, then stops for three weeks, so you can't creep up to his lowest yes. The page shows his price and the offers left instead of the exact lowest yes.
 - Season goals: the lowest target is 80% of last season's numbers (it was 60%), so the reward has to be earned. The other clubs follow the same rule.
 - Team talks: each player hears it his own way. The page tells you what he likes before you speak and how he took it after. A captain can reach players who have stopped listening to the coach.
+- Coach meeting and check-ins are conversations now: his face and his trust in you on top, what you both said, and your replies. In the season meeting you can ask what he thinks before you decide.
+- Coach check-in has something to read between talks: where each topic stands and which players are with him.
 - Dressing Room is now part of Morale: whose voice counts, who sticks together and who is still settling in are on its Groups tab.
 - Online: a talk given on the Morale page now reaches the host.
 - Press conferences: you can call one a week instead of one a day, and a good one lifts the room at most every five days. One a day used to keep the players, the fans and the board near 100.

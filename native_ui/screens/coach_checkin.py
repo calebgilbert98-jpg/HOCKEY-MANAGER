@@ -1,30 +1,28 @@
-"""Coach check-in screen: the quarterly temperature check with the head coach.
+"""Coach check-in: a sit-down with the head coach after each quarter.
 
-Native port of web_ui/screens/coach_checkin.py + coach_checkin.js (itself
-a web port of the desktop CheckinView). Trust effects are the real
-situational deltas from coach_checkins.py, applied live per beat exactly
-like the desktop -- the voice lines are ported verbatim from the desktop
-window, flavor over the same mechanics.
-
-The web version queued answers through a command queue and polled for
-results with a nonce. Native calls the game object directly, so each
-answer resolves synchronously; a short QTimer delay keeps the
-"coach is thinking" beat of the conversation (answer -> result ->
-next beat) without blocking the UI.
+What each answer does to his trust comes from coach_checkins; the words are
+here. Every line is something he says, so it reads as a conversation.
 """
 import html
+import logging
 import random as _random
 
-from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QTextEdit,
-    QProgressBar, QSplitter, QFrame, QScrollArea,
-)
 from PySide6.QtCore import Qt, QTimer
+from PySide6.QtWidgets import (
+    QFrame, QHBoxLayout, QHeaderView, QLabel, QPushButton, QVBoxLayout,
+    QWidget,
+)
 
-from .base import BaseScreen, clear_layout
-from native_ui.wording import sentence
 from native_ui.safe import safe_call
+from native_ui.skin import QColor
 from native_ui.theme import TOKENS, style_text
+from native_ui.widgets.conversation import ChatLog, PersonHead, reply_button
+from .base import (
+    BaseScreen, SortItem, clear_layout, decorate_player_row,
+    head_like_column, make_table,
+)
+
+_log = logging.getLogger(__name__)
 
 
 def _ckm():
@@ -35,121 +33,91 @@ def _ckm():
         return None
 
 
-# ---------------------------------------------------------------------------
-# Ported verbatim from web_ui/screens/coach_checkin.py (itself verbatim from
-# the desktop coach_checkin_window.py): tone-keyed coach replies and the GM
-# framing options per beat.
-# ---------------------------------------------------------------------------
-
 _COACH_LINES = {
     "ahead_credit": [
-        "Credit where it's due, {name} says. The room bought in early and it's showing.",
-        "He nods -- the plan's working, and he's quick to say the players earned it.",
-    ],
+        "The players bought in early. That's the whole story. I'll tell them you noticed.",
+        "Thanks. I'd give the room the credit, but I'll take a good run any year."],
     "ahead_honest": [
-        "He keeps it level: good pace, but he's already thinking about the next stretch.",
-        "No victory laps. {name} is pleased, and already onto what's next.",
-    ],
+        "Good pace. I'm already worried about the next ten games, if I'm honest.",
+        "We're ahead of it. Nobody's handing out trophies yet, so we keep going."],
     "ahead_demand": [
-        "He blinks. \"We're winning and you want answers?\"",
-        "{name} doesn't love the tone -- the record, he figures, speaks.",
-    ],
+        "We're winning and you want answers? Check the standings.",
+        "I'd have thought the record spoke for itself."],
     "track_credit": [
-        "Right where we said we'd be, he says. Nobody's panicking in here.",
-        "Steady. He likes the trajectory even if the highlight reel doesn't.",
-    ],
+        "Right where we said we'd be. Nobody's panicking in there.",
+        "It isn't always pretty, but it's going the right way."],
     "track_honest": [
-        "On pace. He walks through the underlying numbers -- nothing alarming, nothing to celebrate.",
-        "He's honest about it: tracking, but the margins are thin.",
-    ],
+        "We're on pace, but the margins are thin. Two bad weeks and this is a different talk.",
+        "About where I had us. There's another gear. We haven't found it every night."],
     "track_demand": [
-        "He stiffens a little. \"On pace and I'm getting grilled?\"",
-        "{name} thinks the demand is premature -- the mandate's being met.",
-    ],
+        "We're on pace and I'm getting grilled?",
+        "We're doing what you asked for. I'm not sure what else you want to hear."],
     "behind_credit": [
-        "He appreciates the patience. \"We'll get there,\" he says, and he sounds like he believes it.",
-        "Your support steadies him. He lays out the fixes he's already working on.",
-    ],
+        "I appreciate the patience. We'll get there.",
+        "That helps. I've got a couple of fixes in already. Give them two weeks."],
     "behind_honest": [
-        "He doesn't dodge it. Behind the pace, and he knows which nights cost them.",
-        "{name} owns the gap -- no excuses, just the plan to close it.",
-    ],
+        "No argument. I can name you the nights that cost us.",
+        "We're behind, and that's on me. Here's how we close it."],
     "behind_demand": [
-        "He takes the heat. Not happily, but he takes it.",
-        "\"Fair,\" he says tightly. \"We'll answer it on the ice.\"",
-    ],
+        "Fair. We'll answer it on the ice.",
+        "I hear you. I don't love it, but I hear you."],
     "behind_deflect": [
-        "He points at the personnel, not the plan. The system works, he insists -- the finishers don't.",
-        "{name} deflects toward the roster. You note the deflection.",
-    ],
+        "The system works. I need people who can finish.",
+        "Look at who I've got out there. It isn't the plan that's short."],
     "far_credit": [
-        "Even your support can't hide how far off this is. He looks grateful, and worried.",
-        "He thanks you for the patience -- and admits the season's slipping.",
-    ],
+        "I don't deserve that right now, but thank you. It's slipping on us.",
+        "You're being kind. We both know how far off this is."],
     "far_honest": [
-        "The numbers are ugly and he doesn't pretend otherwise.",
-        "{name} is blunt: this isn't what either of you signed up for.",
-    ],
+        "It's ugly. I'm not going to pretend it isn't.",
+        "This isn't what either of us signed up for."],
     "far_demand": [
-        "He goes quiet. \"You're right to ask,\" he says finally.",
-        "No fight left in the answer -- just a coach who knows the seat is warm.",
-    ],
+        "You're right to ask.",
+        "I know what seat I'm sitting in. I know it's warm."],
     "far_demand_bristle": [
-        "\"You want answers?\" He bristles. \"I've got a system and a room -- what I need is time.\"",
-        "The demand lands badly. {name} is a proud man being asked to explain himself.",
-    ],
+        "You want answers? I've got a system and a room. What I need is time.",
+        "I've never had to explain myself like this, and I don't enjoy it."],
     "room_support": [
-        "He exhales. \"That means something, coming from you.\" The room hears it, he promises.",
-        "Your backing steadies him. He'll carry it into the room tomorrow.",
-    ],
+        "That means something, coming from you. I'll take it into the room tomorrow.",
+        "Thanks. Some of them needed to hear you're still behind us."],
     "room_direct": [
-        "He nods, jaw set. \"The standard doesn't move. I'll handle it.\"",
-        "Direct, and he respects direct. He takes the message without flinching.",
-    ],
+        "The standard doesn't move. I'll handle it.",
+        "Good. I'd rather you say it straight. Leave it with me."],
     "room_demand": [
-        "He hears the demand. Whether he agrees is another conversation.",
-        "\"Understood,\" he says -- clipped, professional, unreadable.",
-    ],
+        "Understood.",
+        "I'll do what I can. You don't fix a room by ordering it fixed."],
     "room_defiant": [
-        "\"This is MY room.\" The words come out flat and final.",
-        "He draws a line: nobody tells him how to run his room. The temperature drops.",
-    ],
+        "This is my room. Nobody tells me how to run it.",
+        "With respect, you stay upstairs and let me deal with my players."],
     "room_praise": [
-        "He smiles -- a rare one. \"They've earned that,\" he says of the room.",
-        "Credit for the room lands well. He passes it straight to the players.",
-    ],
+        "They've earned that. I'll pass it on.",
+        "It's the older guys. They took the kids in from day one."],
+    "room_skip": [
+        "Suits me. Nothing to fix in there.",
+        "Good room. Next."],
     "rookies_honored": [
-        "He's proud of the kids' progress. \"They're earning every shift.\"",
-        "\"This is how you build something,\" {name} says.",
-    ],
+        "They're earning every shift. This is how you build something.",
+        "I like these kids. They listen, and then they go out and do it."],
     "rookies_noted": [
-        "He nods at the acknowledgement. Nothing more to say -- the ice time speaks.",
-        "Noted. He moves on; the development plan is working.",
-    ],
+        "The plan's working. I'll keep them going.",
+        "Noted. Their ice time says it better than I can."],
     "rookies_accept": [
-        "He lays out his read: the kids aren't ready for more, and rushing them costs more than it buys.",
-        "{name} defends his usage -- development timeline, not stubbornness.",
-    ],
+        "They aren't ready for more. Rush them and it costs us two years.",
+        "I want them playing too. I'd rather they played when they can win the shift."],
     "rookies_press": [
-        "He doesn't like being pressed on his lineup. \"I play who earns it.\"",
-        "The pressure lands. He'll think about it -- he won't say he'll change it.",
-    ],
+        "I play who earns it.",
+        "I'll think about it. I won't promise you."],
     "tactics_stay": [
-        "\"The system works. We stay the course.\" He's sure of it.",
-        "He appreciates the vote of confidence in the approach.",
-    ],
+        "Good. Changing it now would be for the sake of changing it.",
+        "It works, and they believe in it. Let's leave it alone."],
     "tactics_fine": [
-        "A brief nod. The tactics conversation stays light.",
-        "Nothing to fix, so nothing much to say. He likes it that way.",
-    ],
+        "Nothing to fix, so nothing much to say.",
+        "I like it when this part is short."],
     "tactics_tweak": [
-        "He's already got adjustments in mind. \"We'll sharpen the details.\"",
-        "Tweaks, not panic. He walks through two or three small changes.",
-    ],
+        "I've got two or three small changes in mind. We'll sharpen the details.",
+        "The breakout, mostly. We start on it tomorrow."],
     "tactics_overhaul": [
-        "He goes very still. Overhauls mid-season are how coaches lose rooms, he says.",
-        "\"You hired me for a system,\" {name} says. \"Let me coach it.\"",
-    ],
+        "Tear it up in the middle of a season and you lose the room.",
+        "You hired me for a system. Let me coach it."],
 }
 
 # GM framing options per beat: (framing_key, button label, GM line).
@@ -158,9 +126,9 @@ _BEAT_FRAMINGS = {
         ("credit", "Share the credit",
          "The pace is the story. I wanted you to hear it from me: this is working."),
         ("honest", "Straight accounting",
-         "Let's be honest about where we are against what we set out to do."),
+         "Let's be honest about where we are."),
         ("demand", "Demand answers",
-         "I need answers. The mandate said one thing; the ice says another."),
+         "I need answers. This isn't what we agreed on."),
     ],
     "room_messy": [
         ("support", "I've got your back",
@@ -203,9 +171,9 @@ _BEAT_FRAMINGS = {
 }
 
 _BEAT_TITLES = {
-    "expectations": "Pace vs the mandate",
+    "expectations": "The season so far",
     "room": "The room",
-    "rookies": "Rookie usage",
+    "rookies": "The kids",
     "tactics": "Tactics",
 }
 BEAT_ORDER = ["expectations", "room", "rookies", "tactics"]
@@ -237,11 +205,10 @@ def _coach_name(coach):
 
 
 def checkin_line(tone, coach, seed=None):
-    """Pick the coach's reply for a beat tone (desktop _coach_line)."""
-    pool = _COACH_LINES.get(tone) or _COACH_LINES.get("track_honest")
+    """What he says back, by how he took it."""
+    pool = _COACH_LINES.get(tone) or _COACH_LINES["track_honest"]
     rng = _random.Random(seed) if seed is not None else _random
-    name = _coach_name(coach).split()[-1]
-    return rng.choice(pool).format(name=name)
+    return rng.choice(pool)
 
 
 def _framing_key_for(beat, situation):
@@ -369,13 +336,15 @@ class CoachCheckinScreen(BaseScreen):
         state["history"] = list(mandate.get("checkins", None) or
                                 mandate.get("history", None) or [])
         if not state["pending"]:
+            if state["mandate"] and state["game"]:
+                state["beats"] = self._read_topics(team, m)
             nxt = next((g for g in (20, 40, 60)
                         if state["game"] < g), None)
             state["message"] = (
                 "No check-in is due right now."
-                + (f" The next one arms around game {nxt} "
-                   f"({state['game']} played)." if nxt else
-                   " All three quarterly check-ins are behind you."))
+                + (f" The next one comes around game {nxt}, after "
+                   f"{nxt - state['game']} more." if nxt else
+                   " You've had all three this season."))
             return state
         q = safe_call(lambda: m.get_pending_quarter(team), context="coach_checkin/pending_quarter")
         state["quarter"] = q
@@ -391,74 +360,7 @@ class CoachCheckinScreen(BaseScreen):
         mandate = safe_call(lambda: m.get_active_mandate(team), {}, context="coach_checkin/active_mandate") or {}
         state["mandate"] = str(mandate.get("expectation", "playoffs"))
 
-        # Situational inputs (desktop CheckinView._load_context, same calls).
-        try:
-            band, actual, expected, _g = m.pace_band(team)
-        except Exception:
-            band, actual, expected = "track", 0.5, 0.55
-        try:
-            room = m.room_state(team) or {}
-        except Exception:
-            room = {"messy": False, "avg_morale": 70,
-                    "atmosphere_label": "Steady"}
-        try:
-            honored, share, stance = m.rookie_stance_honored(team)
-        except Exception:
-            honored, share, stance = True, 0.0, "none"
-        try:
-            working, tact_actual, tact_expected = m.tactics_working(team)
-        except Exception:
-            working, tact_actual, tact_expected = True, 0.5, 0.55
-
-        band_word = {"ahead": "ahead of", "track": "tracking",
-                     "behind": "behind",
-                     "far": "well behind"}.get(band, band)
-        state["beats"]["expectations"] = {
-            "title": _BEAT_TITLES["expectations"],
-            "intro": (f"we're {band_word} it -- {actual:.3f} against "
-                      f"{expected:.3f} expected."),
-            "options": _framing_options("expectations", {}),
-        }
-        messy = bool(room.get("messy"))
-        if messy:
-            intro = (f"it's a mess in there -- {room.get('atmosphere_label')}, "
-                     f"morale {room.get('avg_morale', 0):.0f}. "
-                     f"You can't not bring it up.")
-        else:
-            intro = f"it's in decent shape -- {room.get('atmosphere_label')}."
-        state["beats"]["room"] = {
-            "title": _BEAT_TITLES["room"],
-            "intro": intro,
-            "mandatory": messy,
-            "options": _framing_options("room", {"messy": messy}),
-        }
-        stance_word = {"heavy": "heavy rookie minutes",
-                       "earned": "earned ice time",
-                       "sheltered": "sheltered minutes",
-                       "none": "an AHL year for the kids"}.get(stance, stance)
-        if honored:
-            intro = (f"the plan was {stance_word}, and the kids are getting "
-                     f"their share ({share:.0%}).")
-        else:
-            intro = (f"the plan was {stance_word}, but the kids' share is "
-                     f"only {share:.0%}.")
-        state["beats"]["rookies"] = {
-            "title": _BEAT_TITLES["rookies"],
-            "intro": intro,
-            "options": _framing_options("rookies", {"honored": honored}),
-        }
-        if working:
-            intro = (f"the approach is delivering -- pace {tact_actual:.3f} "
-                     f"against {tact_expected:.3f} expected.")
-        else:
-            intro = (f"the approach isn't delivering -- pace "
-                     f"{tact_actual:.3f} against {tact_expected:.3f} "
-                     f"expected.")
-        state["beats"]["tactics"] = {
-            "title": _BEAT_TITLES["tactics"],
-            "intro": intro,
-            "options": _framing_options("tactics", {"working": working}),
-        }
+        state["beats"] = self._read_topics(team, m)
 
         # Resumable transcript (desktop replayed the in-progress draft).
         try:
@@ -479,111 +381,159 @@ class CoachCheckinScreen(BaseScreen):
             pass
         return state
 
+    @staticmethod
+    def _read_topics(team, m):
+        """Where the four things you talk about stand today."""
+        beats = {}
+        # Situational inputs (desktop CheckinView._load_context, same calls).
+        try:
+            band = m.pace_band(team)[0]
+        except Exception:
+            band = "track"
+        try:
+            room = m.room_state(team) or {}
+        except Exception:
+            room = {"messy": False, "avg_morale": 70,
+                    "atmosphere_label": "Steady"}
+        try:
+            honored, _share, stance = m.rookie_stance_honored(team)
+        except Exception:
+            honored, stance = True, ""
+        try:
+            working = m.tactics_working(team)[0]
+        except Exception:
+            working = True
+
+        beats["expectations"] = {
+            "title": _BEAT_TITLES["expectations"],
+            "intro": {"ahead": "We're ahead of what we agreed on.",
+                      "track": "We're about where we said we'd be.",
+                      "behind": "We're behind what we agreed on.",
+                      "far": "We're a long way off what we agreed on.",
+                      }.get(band, "") + " What did you want to say about it?",
+            "options": _framing_options("expectations", {}),
+        }
+        messy = bool(room.get("messy"))
+        intro = ("You've heard about the room. It isn't good in there."
+                 if messy else "The room's in a good place, I'd say.")
+        beats["room"] = {
+            "title": _BEAT_TITLES["room"],
+            "intro": intro,
+            "mandatory": messy,
+            "options": _framing_options("room", {"messy": messy}),
+        }
+        plan = {"heavy": "You wanted the kids playing big minutes.",
+                "earned": "We said the kids play when they earn it.",
+                "sheltered": "We said we'd shelter the kids.",
+                "none": "We said the kids stay in the minors this year.",
+                }.get(stance, "About the kids.")
+        intro = plan + (" That's what we're doing." if honored else
+                        " It hasn't worked out that way.")
+        beats["rookies"] = {
+            "title": _BEAT_TITLES["rookies"],
+            "intro": intro,
+            "options": _framing_options("rookies", {"honored": honored}),
+        }
+        intro = ("The system's working. The players like it." if working else
+                 "The system isn't giving us enough. I know it.")
+        beats["tactics"] = {
+            "title": _BEAT_TITLES["tactics"],
+            "intro": intro,
+            "options": _framing_options("tactics", {"working": working}),
+        }
+        return beats
+
     # ------------------------------------------------------------------
     # layout
     # ------------------------------------------------------------------
-    def _fit_transcript(self):
-        said = bool(self._transcript.toPlainText())
-        self._transcript.setVisible(said)
-        self._gap.setVisible(not said)
-
     def _build_body(self):
-        self._empty = QLabel("")
-        self._empty.setAlignment(Qt.AlignCenter)
-        self._empty.setWordWrap(True)
-        style_text(self._empty, "faint", 15, None, extra="padding: 40px;")
-        self._empty.hide()
-        self._layout.addWidget(self._empty)
-        self._empty_panels_host = QWidget()
-        self._empty_panels_lay = QVBoxLayout(self._empty_panels_host)
-        self._empty_panels_lay.setContentsMargins(0, 0, 0, 0)
-        self._layout.addWidget(self._empty_panels_host, 1)
+        self._head = PersonHead()
+        self._layout.addWidget(self._head)
+        body = QHBoxLayout()
+        body.setSpacing(12)
+        self._layout.addLayout(body, 1)
 
-        splitter = QSplitter(Qt.Horizontal)
-        self._splitter = splitter
-
-        # -- conversation column --
-        convo = QWidget()
-        cl = QVBoxLayout(convo)
-        cl.setContentsMargins(0, 0, 8, 0)
-
-        self._sub = QLabel("")
-        style_text(self._sub, "muted", 13)
-        cl.addWidget(self._sub)
-
-        self._transcript = QTextEdit()
-        self._transcript.setReadOnly(True)
-        # Nothing said yet: no empty box, the first question stands on top.
-        self._transcript.textChanged.connect(self._fit_transcript)
-        self._transcript.hide()
-        cl.addWidget(self._transcript, 1)
-
-        self._beat_box = QWidget()
-        self._beat_layout = QVBoxLayout(self._beat_box)
-        self._beat_layout.setContentsMargins(0, 0, 0, 0)
-        cl.addWidget(self._beat_box)
-
-        self._finish_box = QWidget()
-        fl = QVBoxLayout(self._finish_box)
-        fl.setContentsMargins(0, 0, 0, 0)
-        self._summary = QLabel("")
-        self._summary.setWordWrap(True)
-        style_text(self._summary, "muted", 13)
-        self._wrap_btn = QPushButton("Wrap Up the Check-In")
-        self._wrap_btn.setObjectName("primary-btn")
-        self._wrap_btn.clicked.connect(self._on_wrap_up)
-        fl.addWidget(self._summary)
-        fl.addWidget(self._wrap_btn)
-        self._finish_box.hide()
-        cl.addWidget(self._finish_box)
-
+        talk = QWidget()
+        col = QVBoxLayout(talk)
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(8)
+        self._chat = ChatLog()
+        col.addWidget(self._chat, 1)
+        self._beat_layout = QVBoxLayout()
+        self._beat_layout.setSpacing(6)
+        col.addLayout(self._beat_layout)
         self._result = QLabel("")
         self._result.setWordWrap(True)
         self._result.hide()
-        cl.addWidget(self._result)
-        self._gap = QWidget()
-        cl.addWidget(self._gap, 1)
+        col.addWidget(self._result)
+        body.addWidget(talk, 1)
+        self._talk = talk
+        # Nothing due: what you agreed and when you next sit down.
+        self._idle_page = QWidget()
+        idle = QVBoxLayout(self._idle_page)
+        idle.setContentsMargins(0, 0, 0, 0)
+        idle.setSpacing(10)
+        self._idle = self._card(idle, "Your next sit-down")
+        tiles = QHBoxLayout()
+        tiles.setSpacing(10)
+        self._topic_tiles = {
+            b: self._card(tiles, _BEAT_TITLES[b]) for b in BEAT_ORDER}
+        idle.addLayout(tiles)
+        self._with_him = QLabel("")
+        style_text(self._with_him, "text_strong", 14, 700)
+        idle.addWidget(self._with_him)
+        self._men = make_table(
+            ["Player", "Pos", "Morale", "With the coach",
+             "What he wants from a coach"], [230, 52, 76, 120, 260])
+        head = self._men.horizontalHeader()
+        for c, width in ((0, 230), (1, 52), (2, 76), (3, 120)):
+            head.setSectionResizeMode(c, QHeaderView.Interactive)
+            head.resizeSection(c, width)
+        head.setSectionResizeMode(4, QHeaderView.Stretch)
+        self._men._keep_stretch = True
+        self._men.cellClicked.connect(self._open_man)
+        idle.addWidget(self._men, 1)
+        links = QHBoxLayout()
+        for label, page in (("See the room", "morale"),
+                            ("Season meeting", "season_meeting"),
+                            ("Your staff", "staff")):
+            btn = QPushButton(label)
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.clicked.connect(
+                lambda _c=False, p=page: self.main_window.show_screen(p))
+            links.addWidget(btn)
+        links.addStretch()
+        idle.addLayout(links)
+        body.addWidget(self._idle_page, 1)
 
-        # -- sidebar --
-        side = QFrame()
-        side.setObjectName("tile")
-        side.setFixedWidth(280)
-        sl = QVBoxLayout(side)
-        side_title = QLabel("The check-in so far")
-        style_text(side_title, "muted", 11, 700, extra="letter-spacing: 1px;")
-        sl.addWidget(side_title)
+        side = QWidget()
+        side.setFixedWidth(330)
+        rail = QVBoxLayout(side)
+        rail.setContentsMargins(0, 0, 0, 0)
+        rail.setSpacing(10)
+        self._topics = self._card(rail, "You and the coach")
+        self._deal = self._card(rail, "What you agreed for the season")
+        self._past = self._card(rail, "Past check-ins")
+        rail.addStretch()
+        body.addWidget(side)
 
-        trust_row = QHBoxLayout()
-        trust_lbl = QLabel("Coach trust")
-        style_text(trust_lbl, "text_soft", 13)
-        trust_row.addWidget(trust_lbl)
-        self._trust_val = QLabel("—")
-        style_text(self._trust_val, None, 14, 700)
-        trust_row.addWidget(self._trust_val)
-        trust_row.addStretch()
-        sl.addLayout(trust_row)
-        self._trust_bar = QProgressBar()
-        self._trust_bar.setRange(0, 100)
-        self._trust_bar.setTextVisible(False)
-        self._trust_bar.setFixedHeight(8)
-        sl.addWidget(self._trust_bar)
-
-        self._beats_checklist = QVBoxLayout()
-        sl.addLayout(self._beats_checklist)
-
-        note = QLabel("Leave any time — the check-in waits for you here. "
-                      "Nothing here blocks the day.")
-        note.setWordWrap(True)
-        style_text(note, "faint", 12, None, extra="margin-top: 8px;")
-        sl.addWidget(note)
-        sl.addStretch()
-
-        splitter.addWidget(convo)
-        splitter.addWidget(side)
-        splitter.setStretchFactor(0, 1)
-        splitter.setStretchFactor(1, 0)
-        self._layout.addWidget(splitter, 1)
-        self._splitter.hide()
+    @staticmethod
+    def _card(col, title):
+        frame = QFrame()
+        frame.setObjectName("tile")
+        lay = QVBoxLayout(frame)
+        lay.setContentsMargins(12, 10, 12, 12)
+        head = QLabel(title)
+        head.setObjectName("section-subheader")
+        lay.addWidget(head)
+        text = QLabel("")
+        text.setWordWrap(True)
+        text.setTextFormat(Qt.RichText)
+        style_text(text, "text_soft", 13)
+        lay.addWidget(text)
+        lay.addStretch()
+        col.addWidget(frame)
+        return text
 
     # ------------------------------------------------------------------
     # rendering
@@ -594,165 +544,165 @@ class CoachCheckinScreen(BaseScreen):
         self._render()
 
     def _render(self):
+        from . import season_meeting_helpers as meeting
         s = self._state
-        if not s["pending"]:
-            self._empty.setText(s["message"] or
-                                "No check-in is due right now.")
-            self._empty.show()
-            self._splitter.hide()
-            from .base import clear_layout as _cl, empty_state_panels
-            _cl(self._empty_panels_lay)
-            _cl_rows = [
-                ("Head coach", s["coach_name"]),
-                ("Coach trust", f"{s['coach_trust']}/100"),
-                ("Games played", str(s["game"])),
-                ("Mandate", s["mandate"] or "not set yet"),
-                ("Check-ins done", str(len(s.get("history") or []))),
-            ]
-            _hist_rows = []
-            for h in (s.get("history") or [])[-6:]:
-                if isinstance(h, dict):
-                    _hist_rows.append((
-                        str(h.get("quarter_label") or h.get("quarter")
-                            or "Check-in"),
-                        ", ".join(str(t) for t in
-                                  (h.get("topics") or [])) or "recorded"))
-            if not _hist_rows:
-                _hist_rows = [("None yet",
-                               "first one arms around game 20")]
-            self._empty_panels_lay.addWidget(empty_state_panels(
-                self.game, "The room as it stands:",
-                panels=[("You and the coach", _cl_rows),
-                        ("Past check-ins", _hist_rows)]))
-            self._empty_panels_host.show()
-            return
-        self._empty.hide()
-        self._empty_panels_host.hide()
-        self._splitter.show()
-
-        self._sub.setText(f"Game {s['game']} · mandate: {s['mandate']} · "
-                          f"with {s['coach_name']}")
-        self._trust_val.setText(str(int(s["coach_trust"])))
-        self._trust_bar.setValue(int(max(0, min(100, s["coach_trust"]))))
-
-        # transcript
-        self._transcript.clear()
-        coach_last = s["coach_name"].split()[-1]
-        for r in s["transcript"]:
-            self._append_gm(r.get("gm_line", ""))
-            self._append_coach(coach_last, r.get("coach_line", ""))
-            delta = r.get("delta")
-            if delta:
-                self._append_note(
-                    f"Trust {'+' if delta >= 0 else ''}{delta}")
-        sb = self._transcript.verticalScrollBar()
-        sb.setValue(sb.maximum())
-
-        # beats checklist
-        clear_layout(self._beats_checklist)
-        self._beat_rows = {}
-        deltas = {r.get("beat"): r.get("delta") for r in s["transcript"]}
-        for b in BEAT_ORDER:
-            done = b in s["done_beats"]
-            title = _BEAT_TITLES[b]
-            if done:
-                d = deltas.get(b) or 0
-                txt = (f"✓  {title}   "
-                       f"({'+' if d >= 0 else ''}{d})")
-                color = TOKENS["good"]
-            else:
-                txt = f"○  {title}"
-                color = TOKENS["faint"]
-            lbl = QLabel(txt)
-            style_text(lbl, color, 13, None, extra="padding: 4px 0;")
-            self._beats_checklist.addWidget(lbl)
-            self._beat_rows[b] = lbl
-
-        # current beat or wrap-up
-        clear_layout(self._beat_layout)
-
-        if s["all_done"]:
-            self._beat_box.hide()
-            total = sum(int(r.get("delta") or 0) for r in s["transcript"])
-            self._summary.setText(
-                f"All four beats covered. Net coach trust "
-                f"{'+' if total >= 0 else ''}{total}.")
-            self._finish_box.show()
-        else:
-            self._finish_box.hide()
-            self._beat_box.show()
-            nxt = next((b for b in BEAT_ORDER
-                        if b not in s["done_beats"]), None)
-            if nxt:
-                self._render_beat(nxt, s["beats"][nxt])
+        team, m = self._team(), _ckm()
+        coach = self._head_coach(team, m) if team is not None else None
+        chips = (safe_call(lambda: meeting._personality_chips(coach), [])
+                 or []) if coach is not None else []
+        self._head.show_person(
+            coach, "  \u00b7  ".join(f"{k}: {v}" for k, v in chips),
+            s["coach_trust"] if coach is not None else None)
+        mandate = (safe_call(lambda: m.get_active_mandate(team), {})
+                   if m is not None and team is not None else {}) or {}
+        deal = meeting.mandate_summary_lines(
+            mandate, meeting._identity_presets()) if s["mandate"] else []
+        self._deal.setText("<br>".join(html.escape(x) for x in deal)
+                           or "Nothing yet. You settle it in the season "
+                              "meeting before camp.")
+        past = [h for h in s.get("history") or [] if isinstance(h, dict)]
+        self._past.setText("<br>".join(
+            f"<b>{m.quarter_label(h.get('quarter'))}</b>: " + ", ".join(
+                _BEAT_TITLES.get(t, str(t)).lower()
+                for t in h.get("topics") or []) for h in past[-3:])
+            or "None yet this season.")
+        pending = s["pending"]
+        self._talk.setVisible(pending)
+        self._idle_page.setVisible(not pending)
         self._result.hide()
+        if not pending:
+            self._idle.setText(s["message"])
+            self._fill_idle(s, team, coach)
+            self._topics.setText(
+                f"{s['game']} games played.<br>" + (
+                    "You have sat down with him "
+                    f"{len(past)} time{'s' if len(past) != 1 else ''} since "
+                    "the season started." if past else
+                    "You haven't sat down since the season started."))
+            return
+        deltas = {r.get("beat"): r.get("delta") or 0
+                  for r in s["transcript"]}
+        good, bad = TOKENS["good"], TOKENS["danger"]
+        rows = []
+        for b in BEAT_ORDER:
+            mark = ""
+            if b in deltas:
+                d = deltas[b]
+                mark = (f" <span style='color:{good if d > 0 else bad}'>"
+                        f"{d:+d} trust</span>" if d else " done")
+            rows.append(f"{'<b>' if b in deltas else ''}{_BEAT_TITLES[b]}"
+                        f"{'</b>' if b in deltas else ''}{mark}")
+        self._topics.setText(
+            "<br>".join(rows) + f"<br><br><span style='color:"
+            f"{TOKENS['muted']}'>You can leave any time. He'll pick it up "
+            "where you stopped.</span>")
+        self._render_talk(s)
 
-    def _render_beat(self, beat, spec):
-        head = QLabel(sentence(spec["title"]))
-        style_text(head, "text_soft", 13, 700, extra="letter-spacing: 1px;")
-        if spec.get("mandatory"):
-            head.setText(head.text() + "   •  BRING IT UP")
-        self._beat_layout.addWidget(head)
-        intro = QLabel(f"You open on {spec['title'].lower()}: "
-                       f"{spec['intro']}")
-        intro.setWordWrap(True)
-        style_text(intro, "muted", 13)
-        self._beat_layout.addWidget(intro)
-        for opt in spec["options"]:
-            btn = QPushButton(f"{opt['label']}\n{opt['line']}")
-            style_text(btn, None, None, None, extra="text-align: left; padding: 10px 12px;")
-            btn.setProperty("beat", beat)
-            btn.setProperty("framing", opt["key"])
-            btn.clicked.connect(self._on_option)
+    def _fill_idle(self, s, team, coach):
+        """Between talks: where each topic stands and who is with him."""
+        before = {"expectations": "The season hasn't started.",
+                  "room": "He'll tell you how they get on.",
+                  "rookies": "He'll tell you how the kids are doing.",
+                  "tactics": "You'll both know more once you have played."}
+        for b, lab in self._topic_tiles.items():
+            spec = s["beats"].get(b)
+            lab.setText(before[b] if spec is None else
+                        spec["intro"].replace(
+                            " What did you want to say about it?", ""))
+        from .room_tab import _COACH_WORD, mood_colour
+        men = []
+        try:
+            import reputation_system as rs
+            for p in list(getattr(team, "roster", None) or []):
+                r = rs.player_coach_response(p, coach, {"team": team}) \
+                    if coach is not None else {}
+                men.append((p, r.get("label", "Neutral"),
+                            r.get("engagement", "")))
+        except Exception:
+            _log.exception("coach check-in: players")
+        order = ["Quit on coach", "Tuning out", "Bought in", "Neutral"]
+        men.sort(key=lambda r: (
+            order.index(r[1]) if r[1] in order else 9,
+            getattr(r[0], "morale", 70) or 70))
+        lost = sum(r[1] in order[:2] for r in men)
+        won = sum(r[1] == "Bought in" for r in men)
+        self._with_him.setText(
+            "How the players take to him"
+            + (f": {won} bought in, {lost} tuning him out" if men else ""))
+        t = self._men
+        t.setSortingEnabled(False)
+        t.setRowCount(len(men))
+        for i, (p, label, wants) in enumerate(men):
+            name = SortItem(str(getattr(p, "full_name", "?")))
+            name.setData(Qt.UserRole + 1, p)
+            pos = getattr(getattr(p, "primary_position", None), "value",
+                          getattr(p, "position", ""))
+            level = int(getattr(p, "morale", 70) or 70)
+            mood = SortItem(f"{level}/100", level)
+            mood.setForeground(QColor(mood_colour(level)))
+            word, tone = _COACH_WORD.get(label, (label, "muted"))
+            stance = SortItem(word, order.index(label)
+                              if label in order else 9)
+            stance.setForeground(QColor(TOKENS[tone]))
+            for c, item in enumerate((
+                    name, SortItem(str(getattr(pos, "value", pos))), mood,
+                    stance, SortItem(str(wants).capitalize()))):
+                t.setItem(i, c, item)
+            decorate_player_row(t, i, p, 0, pos_col=1)
+        head_like_column(t)
+        t.horizontalHeader().setSortIndicator(-1, Qt.AscendingOrder)
+        t.setSortingEnabled(True)
+
+    def _open_man(self, row, col):
+        item = self._men.item(row, 0) if col == 0 else None
+        player = item.data(Qt.UserRole + 1) if item else None
+        if player is not None and self.main_window:
+            self.main_window.show_player(player)
+
+    def _render_talk(self, s):
+        self._chat.start_over()
+        self._chat.note(f"{s['quarter_label']} check-in, "
+                        f"{s['game']} games in")
+        for r in s["transcript"]:
+            self._chat.he_says(s["beats"][r["beat"]]["intro"])
+            self._chat.you_say(r.get("gm_line", ""))
+            self._chat.he_says(r.get("coach_line", ""), r.get("delta"))
+        clear_layout(self._beat_layout)
+        beat = next((b for b in BEAT_ORDER if b not in s["done_beats"]),
+                    None)
+        if beat is None:
+            total = sum(int(r.get("delta") or 0) for r in s["transcript"])
+            self._chat.he_says("That's everything from me. Good talk."
+                               if total >= 0 else
+                               "If that's all, I've got a practice to run.")
+            btn = QPushButton("Shake hands")
+            btn.setObjectName("primary-btn")
+            btn.clicked.connect(self._on_wrap_up)
             self._beat_layout.addWidget(btn)
-        hint = QLabel("Pick the approach that fits the room.")
-        style_text(hint, "faint", 12)
-        self._beat_layout.addWidget(hint)
-
-    # ------------------------------------------------------------------
-    # transcript helpers
-    # ------------------------------------------------------------------
-    def _append_gm(self, text):
-        self._transcript.append(
-            f"<div style='margin:8px 0 2px 0'>"
-            f"<b style='color:{TOKENS['accent_light']}'>You:</b> "
-            f"<span style='color:{TOKENS['text']}'>{html.escape(text or '')}</span>"
-            f"</div>")
-
-    def _append_coach(self, name, text):
-        self._transcript.append(
-            f"<div style='margin:2px 0 8px 0'>"
-            f"<b style='color:{TOKENS['gold']}'>{html.escape(name)}:</b> "
-            f"<span style='color:{TOKENS['text']}'>{html.escape(text or '')}</span>"
-            f"</div>")
-
-    def _append_note(self, text):
-        self._transcript.append(
-            f"<div style='color:{TOKENS['muted']};font-size:12px;margin:0 0 8px 0'>"
-            f"{html.escape(text)}</div>")
+            return
+        spec = s["beats"][beat]
+        self._chat.he_says(spec["intro"])
+        for opt in spec["options"]:
+            self._beat_layout.addWidget(reply_button(
+                opt["label"], opt["line"],
+                lambda f=opt["key"], b=beat: self._say(b, f)))
 
     def _show_result(self, ok, text):
         self._result.setText(text or "")
-        color = TOKENS["good"] if ok else TOKENS["danger"]
-        style_text(self._result, color, 13, None, extra=f"padding: 8px; border: 1px solid {color}; border-radius: 6px;")
+        style_text(self._result, "good" if ok else "danger", 13, 600)
         self._result.show()
 
     # ------------------------------------------------------------------
     # answer flow: option -> (QTimer) -> result -> next beat
     # ------------------------------------------------------------------
-    def _on_option(self):
-        if self._busy:
-            return
-        btn = self.sender()
-        beat = str(btn.property("beat") or "")
-        framing = str(btn.property("framing") or "")
-        if beat not in _BEAT_DELTA_FNS:
+    def _say(self, beat, framing):
+        if self._busy or beat not in _BEAT_DELTA_FNS:
             return
         self._busy = True
-        # disable all option buttons while the coach "thinks"
+        # He thinks for a moment; one answer at a time.
         for i in range(self._beat_layout.count()):
             w = self._beat_layout.itemAt(i).widget()
-            if isinstance(w, QPushButton):
+            if w is not None:
                 w.setEnabled(False)
 
         m = _ckm()
@@ -771,11 +721,7 @@ class CoachCheckinScreen(BaseScreen):
                 sit["working"] = bool(
                     safe_call(lambda: m.tactics_working(team)[0], True, context="coach_checkin/tactics_working"))
         gm_line = gm_line_for(beat, framing, sit)
-        self._append_gm(gm_line)
-        sb = self._transcript.verticalScrollBar()
-        sb.setValue(sb.maximum())
-        # The web polled for the queued result; native resolves it
-        # directly, but the short delay keeps the conversational beat.
+        self._chat.you_say(gm_line)
         QTimer.singleShot(350,
                           lambda: self._resolve_beat(beat, framing, gm_line))
 
@@ -801,7 +747,6 @@ class CoachCheckinScreen(BaseScreen):
                     coach.gm_trust = max(0.0, min(100.0, cur + delta))
             except Exception:
                 pass
-            trust = round(float(getattr(coach, "gm_trust", 70) or 70), 1)
 
             draft = self._draft(team, m)
             coach_line = checkin_line(tone, coach,
@@ -820,18 +765,12 @@ class CoachCheckinScreen(BaseScreen):
             except Exception:
                 pass
 
-            coach_last = _coach_name(coach).split()[-1]
-            self._append_coach(coach_last, coach_line)
-            self._append_note(f"Trust {'+' if delta >= 0 else ''}{delta}")
-            sb = self._transcript.verticalScrollBar()
-            sb.setValue(sb.maximum())
+            failed = ""
         except Exception as exc:
-            self._show_result(False, f"Could not apply the answer: {exc}")
-        finally:
-            self._busy = False
-            # reload state (draft may have advanced) and render next beat
-            self._state = self._load_state()
-            self._render()
+            failed = f"That didn't go through: {exc}"
+        self.refresh()
+        if failed:
+            self._show_result(False, failed)
 
     # ------------------------------------------------------------------
     # wrap-up
@@ -840,6 +779,7 @@ class CoachCheckinScreen(BaseScreen):
         if self._busy:
             return
         self._busy = True
+        done = False, ""
         m = _ckm()
         team = self._team()
         try:
@@ -866,8 +806,7 @@ class CoachCheckinScreen(BaseScreen):
                     fields["tactics_framing"] = f
             if self._mp_route("coach_checkin", {"fields": fields}):
                 team.checkin_draft = None
-                self._show_result(True, "Check-in sent to the host, who "
-                                        "records it in the season mandate.")
+                done = True, "Sent to the host, who keeps the record."
                 return
             entry = m.complete_checkin(team, fields, apply_trust=True,
                                        per_beat_applied=True)
@@ -881,14 +820,17 @@ class CoachCheckinScreen(BaseScreen):
                 pass
             total = sum(int(v) for v in draft.get("deltas", {}).values()
                         if isinstance(v, (int, float)))
-            sign = "+" if total >= 0 else ""
-            self._show_result(
-                True,
-                f"Check-in wrapped up. Net coach trust {sign}{total}. "
-                f"Recorded in the season mandate history.")
+            done = True, ("You're done. He trusts you more than when you "
+                          "sat down." if total > 0 else
+                          "You're done. He trusts you less than when you "
+                          "sat down." if total < 0 else
+                          "You're done. Nothing has changed between you.")
         except Exception as exc:
-            self._show_result(False, str(exc))
+            done = False, str(exc)
         finally:
-            self._busy = False
-            self._state = self._load_state()
-            self._render()
+            self.refresh()
+            if done[0] and not self._state["pending"]:
+                self._idle.setText(f"{done[1]}<br><br>{self._state['message']}")
+            else:
+                self._talk.show()
+                self._show_result(*done)

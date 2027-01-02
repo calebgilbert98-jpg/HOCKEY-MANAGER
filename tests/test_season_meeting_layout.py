@@ -77,7 +77,8 @@ def _screen(stage="expectations"):
 def _options(screen):
     from PySide6.QtWidgets import QPushButton
     return [b for b in screen.findChildren(QPushButton)
-            if b.isVisible() and b.objectName() == "primary-btn"]
+            if b.isVisible() and b.objectName() == "reply-btn"
+            and not b.text().startswith("What do you think")]
 
 
 def _assert_input_fits(screen, w, h):
