@@ -74,11 +74,12 @@ _PLANS = {
         "activated off LTIR, then activate them."),
     "salary_floor": (
         "Sign free agents on 1-year deals at their asking price until "
-        "payroll reaches the salary floor (the same enforcement AI "
-        "clubs get)."),
+        "payroll reaches the salary floor. With a full roster, first put "
+        "the injured on IR or send down a low-risk player."),
     "roster_limit_23": (
         "Demote waiver-exempt / low-risk players to the AHL until the "
-        "active roster is at 23."),
+        "active roster is at 23. If that is not enough, put the injured "
+        "on IR."),
     "dress_minimum": (
         "Run the emergency cascade: IR stash if needed, AHL recalls, "
         "waiver claims, cheapest fitting free-agent signings, league "
@@ -97,6 +98,17 @@ _PLANS = {
         "Draft to completion now. Your picks take your queue first, "
         "then the Assistant GM's recommendation; AI clubs use their "
         "head-scout boards. This cannot be undone."),
+}
+
+# What the GM can do himself when the delegate could not clear it.
+_NEXT_STEP = {
+    "salary_floor": (
+        "To clear it yourself, sign a free agent whose salary covers the "
+        "gap. If your roster is full, put an injured player on IR or send "
+        "someone down first."),
+    "roster_limit_23": (
+        "To clear it yourself, open Roster and choose who to waive, send "
+        "down or trade. Everyone left would be at risk on waivers."),
 }
 
 _INBOX_PLANS = {
@@ -495,7 +507,8 @@ def _snapshot(game):
     team = _user_team(game)
     league = _league(game)
     snap = {"team": team, "lists": {}, "players": {}, "contracts": {},
-            "others": {}}
+            "others": {},
+            "last_news": (getattr(game, "news_log", None) or [None])[-1]}
     if team is None:
         return snap
     for attr in _LIST_ATTRS:
@@ -543,7 +556,6 @@ def _snapshot(game):
     snap["line_control"] = getattr(team, "line_control", None)
     gm = getattr(game, "game_manager", None) or game
     snap["captaincy_pending"] = getattr(gm, "_captaincy_choice_pending", None)
-    snap["news_len"] = len(getattr(game, "news_log", None) or [])
     return snap
 
 
@@ -763,8 +775,14 @@ def run_delegate(game, blocker):
         lines.append(result)
     # The auto-action's own news lines are part of the report.
     try:
-        news = list(getattr(game, "news_log", None) or [])
-        for item in news[before.get("news_len", 0):]:
+        # By the last story, not by count: a full log drops old stories
+        # as new ones come in, so its length never grows.
+        news, last = [], before.get("last_news")
+        for item in reversed(getattr(game, "news_log", None) or []):
+            if item is last:
+                break
+            news.insert(0, item)
+        for item in news:
             story = str((item or {}).get("story") or "").strip()
             if story and story not in lines:
                 lines.append(story)
@@ -792,6 +810,8 @@ def run_delegate(game, blocker):
             lines.append("Still standing: " + "; ".join(remaining) + ".")
     elif cleared is False:
         lines.append(f"Blocker still standing: {title}.")
+        if bid in _NEXT_STEP:
+            lines.append(_NEXT_STEP[bid])
     # Never hidden: the feed carries the delegation too.
     try:
         game.add_news(
